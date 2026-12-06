@@ -101,7 +101,7 @@ function claudeErr(e){
 }
 const SCHEMA = `{"title": the place's real name (or a short name for the adventure, e.g. "Sunrise hike up Mount Batur"),
 "kind": one of ${KINDS.map(k => JSON.stringify(k)).join(', ')},
-"city": the town or nearest town, "area": the region of the country a traveler plans around (e.g. "Algarve", "Tuscany", "Hokkaido", "Bali", "Scottish Highlands", "Lisbon area"; for a big city use the city's name), spelled the same way for every place in that region, "country": the country, in English,
+"city": the town or nearest town, "area": for the United States the state's full name (e.g. "California"); elsewhere the region of the country a traveler plans around (e.g. "Algarve", "Tuscany", "Hokkaido", "Bali", "Scottish Highlands", "Lisbon area"; for a big city use the city's name), spelled the same way for every place in that region, "country": the country, in English,
 "summary": one or two plain sentences on what it is and what you do there,
 "why": [up to 3 short reasons it's worth going],
 "tips": [up to 4 short practical tips: when to go or arrive, what to bring or wear, what to order, how to beat the crowds, how to get there],
@@ -366,12 +366,13 @@ function render(){
   else if(r[0] === 'i' && r[1]) renderImport(r[1]);
   else if(r[0] === 'e' && r[1]) renderEditor(r[1]);
   else if(r[0] === 'trips') renderTrips();
+  else if(r[0] === 'c' || r[0] === 'all') renderIdeas();
   else if(r[0] === 't' && r[1]){ if(r[2] === 'pack') renderPack(r[1]); else if(r[2] === 'go') renderGo(r[1], r[3]); else if(r[2] === 'edit') renderTripEdit(r[1]); else renderTrip(r[1]); }
   else renderIdeas();
   if(same) window.scrollTo(sx, sy); else window.scrollTo(0, 0);
   if(r[0] !== 't' || r[2] !== 'go') releaseWake();
 }
-window.addEventListener('hashchange', () => { dirty = false; render(); });
+window.addEventListener('hashchange', () => { dirty = false; clearTimeout(renderIdeas.t); render(); });
 
 /* ---------- Ideas ---------- */
 function cardHTML(p){
@@ -399,8 +400,6 @@ function filtered(){
 }
 function renderIdeas(){
   const all = state.places, f = state.f;
-  const countries = {}; for(const p of all) if(p.country) countries[p.country] = (countries[p.country] || 0) + 1;
-  const clist = Object.entries(countries).sort((a, b) => b[1] - a[1]);
   const banner = canWrite() ? `<section class="banner"><div><h2>Found somewhere amazing?</h2><p>Paste a link from TikTok, Instagram, YouTube or any website. Next Stop finds every place in it, even a list of twenty, and you pick which to keep.</p></div>
     <form class="linkbox" id="quick" novalidate><div class="row"><input class="inp" id="qUrl" type="url" inputmode="url" placeholder="Paste a link…" autocomplete="off" aria-label="Link"><button class="btn primary" type="submit">Find places</button></div>
       <a href="#/add" style="color:#f4efe6;font-size:.86rem;opacity:.85">Add the caption or screenshots, or type a place in yourself →</a></form></section>` + importStrip() : '';
@@ -409,34 +408,65 @@ function renderIdeas(){
       ${canWrite() ? '<p><a class="btn" href="#/add">Type one in yourself</a></p>' : ''}</div>`;
     wireQuick(); return;
   }
-  const kinds = KINDS.filter(k => all.some(p => kindOf(p) === k));
-  view.innerHTML = banner + `
-    ${clist.length > 1 && !f.country && !f.q ? `<div class="sechead"><h2>Where you want to go</h2><span class="muted small">${clist.length} countries</span></div>
-      <div class="dests">${clist.slice(0, 12).map(([c, n]) => `<button class="dest" type="button" data-country="${esc(c)}" style="--h:${hue(c)}"><b>${esc(c)}</b><small>${n} idea${n === 1 ? '' : 's'}</small></button>`).join('')}</div>` : ''}
-    <div class="sechead"><h2>${f.country ? esc(f.country) : 'All ideas'}</h2>${f.country ? '<button class="btn small" type="button" data-country="">Show everywhere</button>' : ''}</div>
-    <div class="tools"><input class="inp search" id="q" type="search" placeholder="Search places, cities, tips…" value="${esc(f.q)}" aria-label="Search">
-      <select class="inp" id="fStatus" aria-label="Show"><option value="">Everything</option><option value="want"${f.status === 'want' ? ' selected' : ''}>Haven’t been yet</option><option value="been"${f.status === 'been' ? ' selected' : ''}>Been there</option><option value="fav"${f.status === 'fav' ? ' selected' : ''}>Favorites</option><option value="unplanned"${f.status === 'unplanned' ? ' selected' : ''}>Not in a trip yet</option></select>
-      <select class="inp" id="fCountry" aria-label="Country"><option value="">All countries</option>${clist.map(([c]) => `<option${f.country === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
-      <select class="inp" id="fSort" aria-label="Sort"><option value="place">By country & region</option><option value="recent"${f.sort === 'recent' ? ' selected' : ''}>Newest first</option><option value="name"${f.sort === 'name' ? ' selected' : ''}>A–Z</option></select></div>
-    <div class="chips">${['', ...kinds].map(k => `<button class="chip" type="button" data-kind="${esc(k)}" aria-pressed="${f.kind === k}">${k ? KIND_ICON[k] + ' ' + esc(k) : 'All kinds'}</button>`).join('')}</div>
-    ${canWrite() && state.sample && noPhoto().length ? `<p class="photohint"><span>${noPhoto().length} idea${noPhoto().length === 1 ? ' has' : 's have'} no photo yet.</span><button class="btn small" type="button" id="findPh">Find photos</button></p>` : ''}
-    <div id="gridHost"></div>`;
-  drawGrid(); wireQuick();
+  const r = route(), w = canWrite();
+  state.lastList = location.hash || '#/';
+  const tools = `<div class="tools"><input class="inp search" id="q" type="search" placeholder="Search places, cities, tips…" value="${esc(f.q)}" aria-label="Search">
+      <select class="inp" id="fStatus" aria-label="Show"><option value="">Everything</option><option value="want"${f.status === 'want' ? ' selected' : ''}>Haven’t been yet</option><option value="been"${f.status === 'been' ? ' selected' : ''}>Been there</option><option value="fav"${f.status === 'fav' ? ' selected' : ''}>Favorites</option><option value="unplanned"${f.status === 'unplanned' ? ' selected' : ''}>Not in a trip yet</option></select></div>`;
+  const hint = w && state.sample && noPhoto().length ? `<p class="photohint"><span>${noPhoto().length} idea${noPhoto().length === 1 ? ' has' : 's have'} no photo yet.</span><button class="btn small" type="button" id="findPh">Find photos</button></p>` : '';
+  const list = filtered();                              /* search, been/favorites filters apply at every level */
+  const groups = byCountryRegion(list);
+  const findC = c => groups.find(C => titleKey(C.name) === titleKey(c));
+  const crumbs = parts => `<nav class="crumbs" aria-label="Where you are">${parts.map(([t, h], i) => i === parts.length - 1 ? `<span aria-current="page">${esc(t)}</span>` : `<a href="${h}">${esc(t)}</a>`).join('<i aria-hidden="true">›</i>')}</nav>`;
+  const cHref = C => '#/c/' + encodeURIComponent(C.name), rHref = (C, R) => cHref(C) + '/' + encodeURIComponent(R.name);
+  let body;
+  if(r[0] === 'all'){                                  /* everything, newest first */
+    body = crumbs([['All countries', '#/'], ['Newest first', '']]) + tools + `<div class="grid">${list.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map(cardHTML).join('')}</div>`;
+  } else if(r[0] === 'c' && r[1]){
+    const C = findC(r[1]);
+    if(!C) body = crumbs([['All countries', '#/'], [r[1], '']]) + tools + '<p class="status">Nothing here matches. Try clearing the search or filter.</p>';
+    else {
+      const R = r[2] ? C.regions.find(x => titleKey(x.name) === titleKey(r[2])) : C.regions.length === 1 ? C.regions[0] : null;
+      if(!R){                                          /* a country: its states or regions */
+        const word = isUS(C.name) ? 'states' : 'regions';
+        body = crumbs([['All countries', '#/'], [C.name, '']]) + `<div class="lvhead"><h1>${flagOf(C.name)}${esc(C.name)}</h1><span class="muted">${C.n} place${C.n === 1 ? '' : 's'} in ${C.regions.length} ${word}</span></div>`
+          + tools + `<div class="tiles">${C.regions.map(R => tileHTML(R.name, R.items.map(x => x.p), rHref(C, R), cityLine(R))).join('')}</div>`;
+      } else {                                         /* a state or region: places under each city */
+        const cities = cityGroups(R);
+        const pick = r[3] ? cities.find(x => titleKey(x.name) === titleKey(r[3])) : null;
+        const show = pick ? [pick] : cities;
+        const trail = [['All countries', '#/'], [C.name, C.regions.length > 1 ? cHref(C) : ''], [R.name, pick ? rHref(C, R) : '']];
+        if(C.regions.length === 1) trail.splice(1, 2, [C.name + ' · ' + R.name, pick ? rHref(C, R) : '']);
+        if(pick) trail.push([pick.name, '']);
+        body = crumbs(trail.filter(x => x[0])) + `<div class="lvhead"><h1>${esc(pick ? pick.name : R.name)}</h1><span class="muted">${pick ? esc(R.name) + ', ' : ''}${flagOf(C.name)}${esc(C.name)} · ${(pick ? pick.items : R.items).length} place${(pick ? pick.items : R.items).length === 1 ? '' : 's'}</span></div>`
+          + tools + (cities.length > 1 ? `<div class="chips">${[['All cities', rHref(C, R), !pick], ...cities.map(x => [x.name + ' · ' + x.items.length, rHref(C, R) + '/' + encodeURIComponent(x.name), pick === x])].map(([t, h, on]) => `<a class="chip" href="${h}" aria-pressed="${on}">${esc(t)}</a>`).join('')}</div>` : '')
+          + show.map(x => `${show.length > 1 ? `<h3 class="rhead"><a href="${rHref(C, R)}/${encodeURIComponent(x.name)}">${esc(x.name)}</a> <small>${x.items.length}</small></h3>` : ''}<div class="grid">${x.items.map(i => cardHTML(i.p)).join('')}</div>`).join('');
+      }
+    }
+  } else if(f.q.trim()){                               /* searching from home: results by country and region */
+    body = tools + (groups.length ? groups.map(C => `<section class="cgroup"><h2 class="chead"><a href="${cHref(C)}">${flagOf(C.name)}${esc(C.name)}</a> <small>${C.n}</small></h2>${C.regions.map(R => `<h3 class="rhead"><a href="${rHref(C, R)}">${esc(R.name)}</a> <small>${R.items.length}</small></h3><div class="grid">${R.items.map(x => cardHTML(x.p)).join('')}</div>`).join('')}</section>`).join('') : '<p class="status">Nothing matches. Try a different search.</p>');
+  } else {                                             /* home: one tile per country */
+    body = `<div class="sechead"><h2>Where you want to go</h2><a class="muted small" href="#/all">Newest first →</a></div>` + tools + hint
+      + (groups.length ? `<div class="tiles big">${groups.map(C => tileHTML(flagOf(C.name) + C.name, C.regions.flatMap(R => R.items.map(x => x.p)), cHref(C), C.regions.length + (isUS(C.name) ? (C.regions.length === 1 ? ' state' : ' states') : (C.regions.length === 1 ? ' region' : ' regions')))).join('')}</div>` : '<p class="status">Nothing matches that filter.</p>');
+  }
+  view.innerHTML = (r[0] === 'c' || r[0] === 'all' ? '' : banner) + body;
+  wireQuick();
   const fp = $('#findPh'); if(fp) fp.onclick = () => findMissingPhotos(fp);
-  $('#q').addEventListener('input', e => { f.q = e.target.value; drawGrid(); });
-  $('#fStatus').onchange = e => { f.status = e.target.value; drawGrid(); };
-  $('#fCountry').onchange = e => { f.country = e.target.value; render(); };
-  $('#fSort').onchange = e => { f.sort = e.target.value; drawGrid(); };
-  $$('[data-kind]').forEach(b => b.onclick = () => { f.kind = b.dataset.kind; $$('[data-kind]').forEach(x => x.setAttribute('aria-pressed', x === b)); drawGrid(); });
-  $$('[data-country]').forEach(b => b.onclick = () => { f.country = b.dataset.country; render(); });
+  const q = $('#q'); if(q){ q.addEventListener('input', e => { f.q = e.target.value; clearTimeout(renderIdeas.t); renderIdeas.t = setTimeout(() => { if(!$('#q')) return; renderIdeas(); const n = $('#q'); if(n){ n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 250); }); }
+  const st = $('#fStatus'); if(st) st.onchange = e => { f.status = e.target.value; renderIdeas(); };
 }
-function drawGrid(){
-  const host = $('#gridHost'); if(!host) return; const list = filtered();
-  if(!list.length){ host.innerHTML = '<p class="status">Nothing matches. Try a different search or filter.</p>'; return; }
-  if(state.f.sort !== 'place'){ host.innerHTML = `<div class="grid">${list.map(cardHTML).join('')}</div>`; return; }
-  const groups = byCountryRegion(list), one = groups.length === 1;
-  host.innerHTML = groups.map(C => `<section class="cgroup">${one && state.f.country ? '' : `<h2 class="chead">${flagOf(C.name)}${esc(C.name)} <small>${C.n} idea${C.n === 1 ? '' : 's'}</small></h2>`}
-    ${C.regions.map(R => `<h3 class="rhead">${esc(R.name)} <small>${R.items.length}</small></h3><div class="grid">${R.items.map(x => cardHTML(x.p)).join('')}</div>`).join('')}</section>`).join('');
+const isUS = c => /^(united states( of america)?|usa|us|america)$/.test(titleKey(c));
+/* A tile: the best photo among its places, its name and a count */
+function tileHTML(name, places, href, sub){
+  const withPhoto = places.filter(p => p.photoId).sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0))[0];
+  const n = places.length;
+  return `<a class="tile" href="${href}" style="--h:${hue(name)}">${withPhoto ? `<img src="/_blob/${esc(withPhoto.photoId)}" alt="" loading="lazy">` : ''}<span class="tl"><b>${esc(name)}</b><small>${n} place${n === 1 ? '' : 's'}${sub ? ' · ' + esc(sub) : ''}</small></span></a>`;
+}
+const cityLine = R => { const c = cityGroups(R).map(x => x.name); return c.length > 3 ? c.slice(0, 2).join(', ') + ' +' + (c.length - 2) : c.join(', '); };
+function cityGroups(R){
+  const m = new Map();
+  for(const x of R.items){ const name = String(x.p.city || '').trim() || 'Around ' + R.name, k = titleKey(name);
+    if(!m.has(k)) m.set(k, { name, items: [] }); m.get(k).items.push(x); }
+  return [...m.values()].sort((a, b) => b.items.length - a.items.length || a.name.localeCompare(b.name));
 }
 function wireQuick(){
   const q = $('#quick'); if(!q) return;
@@ -461,7 +491,7 @@ function renderPlace(id){
   const planned = inTrips(p.id);
   const tlist = state.trips.slice().sort((a, b) => (a.start || '9') < (b.start || '9') ? -1 : 1);
   const w = canWrite();
-  view.innerHTML = `<div class="backbar"><a class="btn small" href="#/">← All ideas</a></div>
+  view.innerHTML = `<div class="backbar"><a class="btn small" href="${esc(state.lastList || '#/')}">← Back</a></div>
   <section class="hero">
     <div>${thumbHTML(p, true)}${p.photoCredit ? `<p class="muted small" style="margin:6px 4px 0">Photo: ${esc(p.photoCredit)}</p>` : ''}${w && !p.photoId && !isFilling(p) && state.sample ? '<p style="margin:8px 4px 0"><button class="btn small" type="button" id="onePh">Find a photo</button></p>' : ''}</div>
     <div>
