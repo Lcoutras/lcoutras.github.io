@@ -1008,7 +1008,7 @@ function renderTripMap(id){
       if(d.k && xy.length > 1) L.polyline(xy.map(p => [p.lat, p.lng]), { color, weight: 3, opacity: .75, dashArray: '6 6' }).addTo(layer);
       xy.filter(p => !hotels.includes(p)).forEach(p => { const n = d.places.indexOf(p) + 1; L.marker([p.lat, p.lng], { icon: pinIcon(L, d.hue ?? 210, d.k ? n : '•', !!d.k), title: p.title }).bindPopup(`<small>${esc(d.label)}${d.k ? ' · stop ' + n : ''}</small><br>` + pinPopup(p)).addTo(layer); pts.push([p.lat, p.lng]); }); }
     hotels.filter(hasXY).forEach(h => { const n = nightsAt(h); L.marker([h.lat, h.lng], { icon: L.divIcon({ className: '', html: '<span class="hotelpin">🛏️</span>', iconSize: [32, 32], iconAnchor: [16, 16], popupAnchor: [0, -14] }), title: h.title, zIndexOffset: 500 })
-      .bindPopup(`<small>Nights ${n.length > 2 ? n[0] + '–' + n[n.length - 1] : n.join(' & ')}</small><br>` + pinPopup(h)).addTo(layer); pts.push([h.lat, h.lng]); });
+      .bindPopup(`<small>Night${n.length > 1 ? "s" : ""} ${n.length > 2 ? n[0] + '–' + n[n.length - 1] : n.join(' & ')}</small><br>` + pinPopup(h)).addTo(layer); pts.push([h.lat, h.lng]); });
     return pts; });
   if(off.length && canWrite()) ensureCoords(off);
 }
