@@ -264,19 +264,52 @@ Keep every place's text short. If the link can't be read and nothing else says w
   const opts = { web: true, importId: imp, maxSearch: 6, maxFetch: 4, link: url || '' }; if(images.length) opts.images = images.slice(0, 4);
   return state.sample.json(prompt, opts).catch(async e => { if(e && e.code === 'rate_limited'){ await sleep(20000); return state.sample.json(prompt, opts); } throw e; });
 }
+/* A message pasted from a group chat, a text, an email or notes: pick out the places it mentions */
+function askMessage(text, imp, kinds){
+  kinds = (kinds || []).filter(k => KINDS.includes(k) && k !== 'Other');
+  const prompt = `Someone pasted a message into a travel app: from a group chat, a text from a friend, an email or their own notes. Find EVERY distinct place it recommends or mentions as somewhere to go (restaurants, bars, stays, sights, beaches, hikes, shops, experiences), and describe each one for planning a trip.
+Message:
+"""
+${String(text || '').slice(0, 8000)}
+"""
+Messages are casual: names may be misspelled, shortened or nicknamed ("da michele", "the pink palace in sintra"), and the town may only be clear from the rest of the message. Use web_search to confirm the real name and location of places you are unsure of; you don't need to search every place. Keep the places in the order the message gives them. List each place once. Don't add places the message doesn't mention, and skip things that aren't places to go (flights, dates, people, prices).
+${kinds.length ? `They only want ${kinds.join(', ')}, so return ONLY places whose kind is ${kinds.length > 1 ? 'one of ' : ''}${kinds.map(k => JSON.stringify(k)).join(', ')}. Leave out everything else.` : ''}
+Return ONLY a JSON object:
+{"source": "a short description of the message, e.g. 'Naples tips from the group chat'",
+ "places": [ one object per place, each with these keys:
+${SCHEMA}
+ ]}
+Keep every place's text short. If the message names no places at all, return {"error": "short reason"}.`;
+  const opts = { web: true, importId: imp, maxSearch: 6, maxFetch: 2 };
+  return state.sample.json(prompt, opts).catch(async e => { if(e && e.code === 'rate_limited'){ await sleep(20000); return state.sample.json(prompt, opts); } throw e; });
+}
 const reading = new Set();
 /* A link, or words: "Mount Everest", "best beaches in the Algarve" */
 const isLinky = t => /^https?:\/\//i.test(t) || (/^\S+\.[a-z]{2,}(\/\S*)?$/i.test(t) && !!normUrl(t));
-async function startImport(url, caption, images, kinds){
-  const typed = String(url || '').trim(); let query = '';
-  if(typed && !isLinky(typed)){ query = typed.slice(0, 300); url = ''; } else url = normUrl(typed);
-  caption = String(caption || '').trim().slice(0, 6000); images = images || [];
+/* Text with a link in it ("Check out this video! https://vm.tiktok.com/…") → the link, with the words kept as notes */
+const URL_IN = /https?:\/\/[^\s<>"']+/i;
+function splitPaste(t){ t = String(t || '').trim(); const m = t.match(URL_IN); if(!m) return { url: '', rest: t };
+  return { url: m[0].replace(/[),.!?;:]+$/, ''), rest: t.replace(m[0], ' ').replace(/[ \t]+/g, ' ').trim() }; }
+/* A long paste is a message from a chat or notes, not a search */
+const looksLikeMessage = t => /\n/.test(t) || t.length > 100 || (t.length > 50 && /[.!?]\s+\S/.test(t));
+async function startImport(url, caption, images, kinds, how){
+  const typed = String(url || '').trim(); let query = '', message = !!(how && how.message);
+  caption = String(caption || '').trim(); images = images || [];
+  if(typed && !isLinky(typed)){
+    const sp = splitPaste(typed);
+    if(sp.url && normUrl(sp.url)){ url = normUrl(sp.url); caption = [sp.rest, caption].filter(Boolean).join('\n'); }
+    else if(message || looksLikeMessage(typed)){ message = true; url = ''; caption = [typed, caption].filter(Boolean).join('\n'); }
+    else { query = typed.slice(0, 300); url = ''; }
+  } else url = normUrl(typed);
+  if(message && !url){ const sp = splitPaste(caption); if(sp.url && normUrl(sp.url)){ url = normUrl(sp.url); caption = sp.rest; } }   /* a message with a link: read the link, with the message as notes */
+  message = message && !url && !images.length;
+  caption = caption.slice(0, 6000);
   if(!url && !query && !caption && !images.length){ toast('Paste a link or type a place first'); return; }
   if(state.claude === 'checking') await Promise.race([state.sampleReady, sleep(10000)]);   /* in the first moments after opening, wait for Claude */
   if(!state.sample){ toast('Claude isn’t available right now. You can still type places in yourself.'); return; }
   const id = newId('m');
-  kinds = query ? (kinds || []).filter(k => KINDS.includes(k) && k !== 'Other') : [];
-  await bdoc('imports/' + id).set({ url, query, kinds, platform: url ? platform(url) : '', caption, shots: images.length, status: 'reading', claim: Date.now(), imp: newImportId(), addedBy: state.me, createdAt: Date.now() });
+  kinds = query || message ? (kinds || []).filter(k => KINDS.includes(k) && k !== 'Other') : [];
+  await bdoc('imports/' + id).set({ url, query, message, kinds, platform: url ? platform(url) : '', caption, shots: images.length, status: 'reading', claim: Date.now(), imp: newImportId(), addedBy: state.me, createdAt: Date.now() });
   location.hash = '#/i/' + id;
   runImport(id, images);
 }
@@ -286,10 +319,10 @@ async function runImport(id, images){
   const up = patch => bdoc('imports/' + id).update(patch).catch(() => {});
   await up({ status: 'reading', claim: Date.now(), error: '' });
   try{
-    const out = m.query && !m.url && !(images || []).length ? await askSearch([m.query, m.caption].filter(Boolean).join('. '), m.imp, null, m.kinds) : await askList(m.url, m.caption || '', images || [], m.imp);
+    const out = m.message && !m.url ? await askMessage(m.caption || '', m.imp, m.kinds) : m.query && !m.url && !(images || []).length ? await askSearch([m.query, m.caption].filter(Boolean).join('. '), m.imp, null, m.kinds) : await askList(m.url, m.caption || '', images || [], m.imp);
     const all = (out && Array.isArray(out.places) ? out.places : []).map(fieldsFrom).filter(f => f.title);
     const found = all.filter(f => kindWanted(m, f)).slice(0, 40);
-    if(!found.length) await up({ status: 'failed', error: all.length ? 'Nothing of the kind you picked (' + m.kinds.join(', ') + ') turned up. Try other words, or pick Anything.' : (out && out.error) ? String(out.error).slice(0, 300) : 'No places were found in this link.' });
+    if(!found.length) await up({ status: 'failed', error: all.length ? 'Nothing of the kind you picked (' + m.kinds.join(', ') + ') turned up. Try other words, or pick Anything.' : (out && out.error) ? String(out.error).slice(0, 300) : (m.message ? 'No places were found in this message.' : 'No places were found in this link.') });
     else await up({ status: 'ready', source: String((out && out.source) || '').slice(0, 160), places: found });
   }catch(e){ await up({ status: 'failed', error: claudeErr(e) }); }
   reading.delete(id);
@@ -421,7 +454,7 @@ async function findMissingPhotos(btn){
 function importStrip(){
   const open = state.imports.filter(m => m.status === 'reading' || m.status === 'ready' || m.status === 'failed').sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   if(!open.length || !canWrite()) return '';
-  return `<div class="imports">${open.map(m => { const what = esc(m.source || (m.query ? '“' + m.query + '”' : m.url ? hostOf(m.url) + ' link' : 'Your screenshots'));
+  return `<div class="imports">${open.map(m => { const what = esc(m.source || (m.query ? '“' + m.query + '”' : m.url ? hostOf(m.url) + ' link' : m.message ? 'your message' : 'Your screenshots'));
     const s = importBusy(m) ? `<span class="spin"></span> ${m.query ? 'Searching for' : 'Reading'} ${what}…` : m.status === 'ready' ? `<b>${(m.places || []).length} place${(m.places || []).length === 1 ? '' : 's'} found</b> ${m.query ? 'for' : 'in'} ${what}` : `<span class="bad">Couldn’t ${m.query ? 'find' : 'read'} ${what}</span>`;
     return `<a class="impchip${m.status === 'ready' ? ' ready' : ''}" href="#/i/${esc(m.id)}">${s}<span class="go">${m.status === 'ready' ? 'Review →' : importBusy(m) ? '' : 'Fix →'}</span></a>`; }).join('')}</div>`;
 }
@@ -429,7 +462,7 @@ function renderImport(id){
   const m = state.imports.find(x => x.id === id);
   if(!m){ view.innerHTML = '<div class="backbar"><a class="btn small" href="#/">← All ideas</a></div><p class="status">This link isn’t here anymore.</p>'; return; }
   const back = '<div class="backbar"><a class="btn small" href="#/">← All ideas</a></div>';
-  const src = m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.platform || hostOf(m.url))} ↗</a>` : m.query ? 'Search' + ((m.kinds || []).length ? ' · only ' + m.kinds.map(k => KIND_ICON[k] + ' ' + k).join(', ') : '') : 'your screenshots';
+  const src = m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.platform || hostOf(m.url))} ↗</a>` : m.query ? 'Search' + ((m.kinds || []).length ? ' · only ' + m.kinds.map(k => KIND_ICON[k] + ' ' + k).join(', ') : '') : m.message ? 'your message' + ((m.kinds || []).length ? ' · only ' + m.kinds.map(k => KIND_ICON[k] + ' ' + k).join(', ') : '') : 'your screenshots';
   if(importBusy(m)){ view.innerHTML = back + `<div class="box readbox"><h1><span class="spin"></span> ${m.query ? 'Searching…' : 'Finding the places…'}</h1><p>${m.query ? `Claude is searching the web for “${esc(m.query)}” and checking the details of each place. This usually takes under a minute.` : `Claude is reading ${src} and checking each place it mentions. A list of many places can take a minute or two.`}</p><p class="muted small">You can keep browsing. Keep Next Stop open until it finishes; the list will wait for you on the Ideas page.</p></div>`; return; }
   if((m.status === 'failed' || m.status === 'reading') && m.query && !m.url){
     view.innerHTML = back + `<div class="box readbox editor"><h1>Nothing found</h1><p class="note">${esc(m.status === 'reading' ? 'The search stopped part way (the app was closed or lost its connection).' : (m.error || 'Something went wrong.'))}</p>
@@ -442,10 +475,10 @@ function renderImport(id){
   if(m.status === 'failed' || m.status === 'reading'){
     const err = m.status === 'reading' ? 'Reading stopped part way (the app was closed or lost its connection).' : (m.error || 'Something went wrong.');
     view.innerHTML = back + `<div class="box readbox editor"><h1>Couldn’t find the places</h1><p class="note">${esc(err)}</p>
-      <p>Facebook, Instagram and TikTok sometimes hide a post from apps. Paste the caption (it often lists the places), or add screenshots of the places named in the video. Trying again doesn’t use another import.</p>
-      <label class="f"><span>Caption or notes</span><textarea class="inp" id="rCap" placeholder="Paste the caption, or type the places you remember">${esc(m.caption || '')}</textarea></label>
+      <p>${m.message ? 'Check the message below. Names with their town work best, like “Da Michele in Naples”. Trying again doesn’t use another import.' : 'Facebook, Instagram and TikTok sometimes hide a post from apps. Paste the caption (it often lists the places), or add screenshots of the places named in the video. Trying again doesn’t use another import.'}</p>
+      <label class="f"><span>${m.message ? 'Message' : 'Caption or notes'}</span><textarea class="inp" id="rCap" placeholder="Paste the caption, or type the places you remember">${esc(m.caption || '')}</textarea></label>
       <div class="f"><div class="row"><label class="btn small"><input type="file" id="rShots" accept="image/*" multiple hidden>Add screenshots</label><div class="shots" id="shots"></div></div></div>
-      <div class="row"><button class="btn primary" type="button" id="rGo">Try again</button><button class="btn ghost danger" type="button" id="rDrop">Forget this link</button></div></div>`;
+      <div class="row"><button class="btn primary" type="button" id="rGo">Try again</button><button class="btn ghost danger" type="button" id="rDrop">Forget this ${m.message ? 'message' : 'link'}</button></div></div>`;
     let shots = []; const draw = () => { $('#shots').innerHTML = shots.map((f, i) => `<figure><img src="${URL.createObjectURL(f)}" alt="Screenshot ${i + 1}"><button type="button" data-sx="${i}" aria-label="Remove screenshot ${i + 1}">×</button></figure>`).join('');
       $$('[data-sx]').forEach(b => b.onclick = () => { shots.splice(+b.dataset.sx, 1); draw(); }); };
     $('#rShots').onchange = e => { shots = [...shots, ...e.target.files].filter(f => /^image\//.test(f.type)).slice(0, 4); e.target.value = ''; draw(); };
@@ -523,7 +556,8 @@ function render(){
   if(!state.loadedP || !state.loadedT){ view.innerHTML = '<p class="status"><span class="spin"></span> Opening your trip book…</p>'; return; }
   render.drawn = location.hash;
   if(r[0] === 'p' && r[1]) renderPlace(r[1]);
-  else if(r[0] === 'add') renderEditor(null);
+  else if(r[0] === 'add'){ if(r[1] === 'msg' || r[1] === 'link' || r[1] === 'form') renderEditor.mode = r[1]; renderEditor(null); }
+  else if(r[0] === 'share') renderShareHelp();
   else if(r[0] === 'i' && r[1]) renderImport(r[1]);
   else if(r[0] === 'e' && r[1]) renderEditor(r[1]);
   else if(r[0] === 'trips') renderTrips();
@@ -584,9 +618,9 @@ function filtered(){
 function renderIdeas(){
   const all = state.places, f = state.f;
   const banner = canWrite() ? `<section class="banner"><div><h2>Found somewhere amazing?</h2><p>Paste a link from TikTok, Instagram, Facebook, YouTube or any website, or just type a place (“Mount Everest”) or an idea (“best beaches in the Algarve”). Claude finds the places and you pick which to keep.</p></div>
-    <form class="linkbox" id="quick" novalidate><div class="row"><input class="inp" id="qUrl" type="text" enterkeyhint="search" placeholder="Paste a link, or type a place…" autocomplete="off" aria-label="Link, place or idea" value="${esc(state.quickVal || '')}"><button class="btn primary" type="submit">Find places</button></div>
+    <form class="linkbox" id="quick" novalidate>${sharedBox()}<div class="row"><input class="inp" id="qUrl" type="text" enterkeyhint="search" placeholder="Paste a link, or type a place…" autocomplete="off" aria-label="Link, place or idea" value="${esc(state.quickVal || '')}"><button class="btn primary" type="submit">Find places</button></div>
       <div class="findkinds" role="group" aria-label="Only find"><span>Only find:</span>${[['', 'Anything'], ...KINDS.filter(k => k !== 'Other').map(k => [k, KIND_ICON[k] + ' ' + k])].map(([k, t]) => `<button type="button" data-fkind="${esc(k)}" aria-pressed="${k ? state.findKinds.includes(k) : !state.findKinds.length}">${esc(t)}</button>`).join('')}</div>
-      <a href="#/add" style="color:#f4efe6;font-size:.86rem;opacity:.85">Add the caption or screenshots, or type a place in yourself →</a></form></section>` + importStrip() : '';
+      <div class="qlinks"><a href="#/add/msg">💬 Paste a message from a chat</a><a href="#/share">📲 Save from the Share button</a><a href="#/add/link">Add a caption or screenshots →</a></div></form></section>` + importStrip() : '';
   if(!all.length){
     view.innerHTML = banner + `<div class="empty"><h2>Your idea board is empty</h2><p>Save the places you keep seeing: a hike, a beach bar, a ryokan, a food market. When you plan a trip, they’ll be waiting.</p>
       ${canWrite() ? '<p><a class="btn" href="#/add">Type one in yourself</a></p>' : ''}</div>`;
@@ -678,8 +712,20 @@ function cityGroups(R){
     if(!m.has(k)) m.set(k, { name, items: [] }); m.get(k).items.push(x); }
   return [...m.values()].sort((a, b) => (/^Around /.test(a.name) - /^Around /.test(b.name)) || abc(a.name, b.name));
 }
+/* Something sent with the Share button (kept by shim.js until the Ideas page can use it) */
+function pendingShare(){ try{ const v = JSON.parse(localStorage.getItem('ns:shared') || 'null'); if(v && v.text && Date.now() - (v.at || 0) < 864e5) return v; localStorage.removeItem('ns:shared'); }catch{} return null; }
+function sharedBox(){
+  const v = pendingShare(); if(!v) return '';
+  const sp = splitPaste(v.text), what = sp.url ? (platform(sp.url) || hostOf(sp.url)) + ' link' : 'Message';
+  return `<div class="sharedbox"><div><b>📥 Shared to Next Stop</b> <span class="muted small">${esc(what)}</span></div><p>${esc((sp.url ? [sp.rest, sp.url] : [v.text]).filter(Boolean).join(' ').slice(0, 220))}</p>
+    <div class="row"><button class="btn primary small" type="button" id="shGo">Find the places</button><button class="btn small" type="button" id="shNo">Not now</button></div></div>`;
+}
 function wireQuick(){
   const q = $('#quick'); if(!q) return;
+  const sg = $('#shGo'); if(sg){ sg.onclick = async () => { const v = pendingShare(); try{ localStorage.removeItem('ns:shared'); }catch{} if(!v) return render(); sg.disabled = true;
+      const sp = splitPaste(v.text);
+      try{ await startImport(sp.url || '', sp.url ? sp.rest : v.text, [], state.findKinds, { message: !sp.url }); }catch(err){ toast('Couldn’t read it: ' + (err.message || 'try again')); sg.disabled = false; } };
+    $('#shNo').onclick = () => { try{ localStorage.removeItem('ns:shared'); }catch{} render(); }; }
   $('#qUrl').addEventListener('input', e => { state.quickVal = e.target.value; });   /* survives a redraw from a background sync */
   $$('[data-fkind]').forEach(b => b.onclick = () => { const k = b.dataset.fkind;
     state.findKinds = !k ? [] : state.findKinds.includes(k) ? state.findKinds.filter(x => x !== k) : [...state.findKinds, k];
@@ -690,6 +736,34 @@ function wireQuick(){
 view.addEventListener('click', async e => {
   const fav = e.target.closest('[data-fav]'); if(fav){ e.preventDefault(); e.stopPropagation(); const p = byId(fav.dataset.fav); if(p) bdoc('places/' + p.id).update({ favorite: !p.favorite }).catch(() => toast('Couldn’t save')); return; }
 });
+
+/* ---------- saving from the Share button ---------- */
+function renderShareHelp(){
+  const base = location.origin + location.pathname, link = base + '?text=', ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const iphone = `<section class="box sharehelp"><h2>📱 iPhone and iPad</h2>
+    <p>iPhone doesn’t let web apps join the Share menu by themselves, so you make a small Apple Shortcut once. It takes about two minutes.</p>
+    <ol>
+      <li>Open the <b>Shortcuts</b> app and tap <b>＋</b>. Name the new shortcut <b>Save to Next Stop</b>.</li>
+      <li>Tap <b>ⓘ</b> (or the name at the top, then <b>Details</b>) and turn on <b>Show in Share Sheet</b>. Back in the editor, set the first line to receive <b>URLs</b> and <b>Text</b> from the Share Sheet.</li>
+      <li>Add the action <b>URL Encode</b>. It encodes the <b>Shortcut Input</b>.</li>
+      <li>Add the action <b>Text</b>. Paste the address below into it, then, straight after it with no space, insert the <b>URL Encoded Text</b> variable.
+        <div class="copyrow"><code id="shLink">${esc(link)}</code><button class="btn small" type="button" id="shCopy">Copy</button></div></li>
+      <li>Add the action <b>Open URLs</b>. It opens the Text. Tap <b>Done</b>.</li>
+    </ol>
+    <p><b>To use it:</b> in TikTok, tap <b>Share</b>, then <b>More</b> (or <b>Share to</b>) and pick <b>Save to Next Stop</b>. In Instagram, tap the paper plane, then <b>Share to…</b>. In Safari, tap <b>Share</b>. The first time, you may need to scroll to the end of the list and tap <b>Edit Actions</b> to show it.</p>
+    <p class="muted small">It opens Next Stop in Safari with the link ready, so sign in to Next Stop in Safari once.</p></section>`;
+  const android = `<section class="box sharehelp"><h2>🤖 Android</h2>
+    <ol>
+      <li>Open Next Stop in <b>Chrome</b>, tap <b>⋮</b>, then <b>Add to Home screen</b> (or <b>Install app</b>).</li>
+      <li>That’s it. When you tap <b>Share</b> in TikTok, Instagram, YouTube, Chrome or a chat, <b>Next Stop</b> is in the list.</li>
+    </ol>
+    <p class="muted small">If it isn’t there straight away, open Next Stop from the home screen once, then try again.</p></section>`;
+  view.innerHTML = `<div class="backbar"><a class="btn small" href="#/">← Ideas</a></div>
+    <div class="sechead"><div><h1>Save from the Share button</h1><p class="muted" style="margin:4px 0 0">See a place in TikTok, Instagram or a group chat, tap Share, pick Next Stop. It opens with the link or message ready: tap <b>Find the places</b>.</p></div></div>
+    ${ios ? iphone + android : android + iphone}
+    <section class="box sharehelp"><h2>💬 Messages work too</h2><p>Share a message, or copy it and use <a href="#/add/msg">Paste a message</a>. Claude picks out every place it mentions.</p></section>`;
+  $('#shCopy').onclick = async () => { try{ await navigator.clipboard.writeText(link); toast('Copied'); }catch{ const r = document.createRange(); r.selectNodeContents($('#shLink')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); toast('Selected: copy it'); } };
+}
 
 /* ---------- one place ---------- */
 async function loadNames(ids){
@@ -763,8 +837,13 @@ function renderEditor(id){
   view.innerHTML = `<div class="backbar"><a class="btn small" href="${p ? '#/p/' + esc(p.id) : '#/'}">← ${p ? 'Back' : 'Cancel'}</a></div>
   <div class="editor">
     <h1>${p ? 'Edit place' : 'Save a place'}</h1>
-    ${p ? '' : `<span class="seg" role="group" aria-label="How to add it"><button type="button" data-mode="link" aria-pressed="${mode === 'link'}">From a link or screenshots</button><button type="button" data-mode="form" aria-pressed="${mode === 'form'}">Type it in</button></span>`}
-    ${mode === 'link' ? `
+    ${p ? '' : `<span class="seg" role="group" aria-label="How to add it"><button type="button" data-mode="link" aria-pressed="${mode === 'link'}">From a link or screenshots</button><button type="button" data-mode="msg" aria-pressed="${mode === 'msg'}">From a message</button><button type="button" data-mode="form" aria-pressed="${mode === 'form'}">Type it in</button></span>`}
+    ${mode === 'msg' ? `
+      ${state.sample ? '' : '<p class="note">Claude isn’t available right now, so messages can’t be read. You can still type the place in.</p>'}
+      <p class="muted">Paste a message from WhatsApp, iMessage, an email or your notes, like “you have to try Da Michele in Naples, and walk Spaccanapoli at sunset”. Claude picks out every place it mentions and you choose which to keep.</p>
+      <label class="f"><span>Message</span><textarea class="inp msgbox" id="mText" maxlength="6000" placeholder="Paste the message here"></textarea></label>
+      <div class="row"><button class="btn primary" type="button" id="mGo" ${state.sample ? '' : 'disabled'}>Find the places</button><span class="muted small">${esc(importsLine())}</span></div>`
+    : mode === 'link' ? `
       ${state.sample ? '' : '<p class="note">Claude isn’t available right now, so links can’t be read. You can still type the place in.</p>'}
       <label class="f"><span>Link</span><input class="inp" id="lUrl" type="url" inputmode="url" placeholder="https://www.tiktok.com/@…/video/…" autocomplete="off" value="${esc(state.prefill || '')}"></label>
       <p class="muted small" id="wallNote" ${walled(state.prefill) ? '' : 'hidden'}><span id="wallName">${esc(platform(state.prefill || '') || 'Facebook')}</span> sometimes hides posts from apps. Claude will try the link first; pasting the caption makes it certain.</p>
@@ -788,6 +867,9 @@ function renderEditor(id){
       <div class="row"><button class="btn primary" type="button" id="fSave">${p ? 'Save changes' : 'Save place'}</button></div>`}
   </div>`;
   $$('[data-mode]').forEach(b => b.onclick = () => { renderEditor.mode = b.dataset.mode; renderEditor(null); });
+  if(mode === 'msg'){ $('#mText').focus();
+    $('#mGo').onclick = async () => { const t = $('#mText').value.trim(); if(!t){ toast('Paste a message first'); return; } const b = $('#mGo'); b.disabled = true;
+      try{ await startImport('', t, [], [], { message: true }); }catch(err){ toast('Couldn’t read it: ' + (err.message || 'try again')); b.disabled = false; } }; return; }
   if(mode === 'link'){
     const draw = () => { $('#shots').innerHTML = state.shots.map((f, i) => `<figure><img src="${URL.createObjectURL(f)}" alt="Screenshot ${i + 1}"><button type="button" data-sx="${i}" aria-label="Remove screenshot ${i + 1}">×</button></figure>`).join('');
       $$('[data-sx]').forEach(b => b.onclick = () => { state.shots.splice(+b.dataset.sx, 1); draw(); }); };

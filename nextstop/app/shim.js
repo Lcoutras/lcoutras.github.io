@@ -18,6 +18,10 @@
   if(url.searchParams.get('join')) LS.set('ns:join', String(url.searchParams.get('join')).replace(/[^A-Za-z0-9]/g, '').slice(0, 40));
   const wantSignup = url.searchParams.get('signup') === '1';   /* the marketing page's "Create a free account" button */
   if(url.searchParams.has('fresh') || url.searchParams.has('join') || url.searchParams.has('signup')){ url.searchParams.delete('fresh'); url.searchParams.delete('join'); url.searchParams.delete('signup'); history.replaceState(null, '', url.pathname + url.search + url.hash); }
+  /* The Share button: Android's share sheet (the manifest's share_target) and the iPhone Shortcut open …/app/?url=…&text=…&title=….
+     Keep what was shared for the Ideas page, even if they have to sign in first, and tidy it out of the address bar. */
+  { const SK = ['title', 'text', 'url'], sh = SK.map(k => String(url.searchParams.get(k) || '').trim()).filter(Boolean);
+    if(sh.length){ LS.set('ns:shared', { text: [...new Set(sh)].join('\n').slice(0, 6000), at: Date.now() }); SK.forEach(k => url.searchParams.delete(k)); history.replaceState(null, '', url.pathname + url.search + url.hash); } }
 
   /* ---------- the session ---------- */
   let session = LS.get('ns:session', null);
@@ -463,6 +467,7 @@
         + (b.id === activeBook ? '' : '<button class="svbtn small" type="button" data-open="' + esc(b.id) + '">Open</button>') + '</div>').join('') + '</div>'
       + '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="svbtn small" type="button" id="acNew">+ New trip book</button>'
       + (cur.role === 'owner' || cur.role === 'admin' ? '<button class="svbtn small" type="button" id="acRename">Rename this book</button>' : '') + '<button class="svbtn small" type="button" id="acShare">Share & members</button></div>'
+      + '<h4>Save from your phone</h4><p class="svfine">Send links from TikTok, Instagram and other apps straight to Next Stop with the Share button.</p><button class="svbtn small" type="button" id="acPhone">Set up the Share button</button>'
       + '<h4>Place imports</h4><p class="svfine">' + (unlimited ? 'Your account has no import limit.' : (importsLeft != null ? 'You have ' + importsLeft + ' of your ' + weeklyLimit + ' free place imports left this week. An import is one place added with Claude from a link or screenshots, drafts, photos and retries included. Adding places by hand is always free and unlimited. It resets every Monday.' : '')) + '</p>'
       + '<button class="svbtn danger" type="button" id="acOut">Sign out</button>', 'Your account');
     m.querySelector('#acSave').onclick = async () => { const v = m.querySelector('#acName').value.trim(); if(!v) return; try{ await window.NextStopPeople.setName(v); toast('Name saved'); m.remove(); location.reload(); }catch{ toast('Couldn’t save'); } };
@@ -470,6 +475,7 @@
     m.querySelector('#acNew').onclick = async () => { const n = prompt('Name for the new trip book (for example, Family trips or Japan 2027)'); if(n == null) return; try{ await rpc('ns_new_book', { book_name: n }); location.hash = ''; location.reload(); }catch(e){ toast(e.message === 'too_many_books' ? 'You have the most books allowed' : 'Couldn’t create it'); } };
     const rn = m.querySelector('#acRename'); if(rn) rn.onclick = async () => { const n = prompt('New name for this trip book', cur.name || ''); if(!n) return; try{ await rpc('ns_rename_book', { book: activeBook, new_name: n }); location.reload(); }catch{ toast('Couldn’t rename'); } };
     m.querySelector('#acShare').onclick = () => { m.remove(); openShare(); };
+    m.querySelector('#acPhone').onclick = () => { m.remove(); location.hash = '#/share'; };
     m.querySelector('#acOut').onclick = async () => { try{ await realFetch(AUTH + 'logout', { method: 'POST', headers: { apikey: CFG.supabaseKey, Authorization: 'Bearer ' + (session ? session.access_token : '') } }); }catch{}
       saveSession(null); clearPhotoCache(); try{ Object.keys(localStorage).filter(k => k.startsWith('nextstop:') || k.startsWith('ns:since')).forEach(k => localStorage.removeItem(k)); }catch{} setTimeout(() => { location.hash = ''; location.reload(); }, 150); };
   }
