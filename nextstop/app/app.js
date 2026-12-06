@@ -14,7 +14,7 @@ const newImportId = () => 'i' + Date.now().toString(36) + Math.random().toString
 
 const state = { db: null, user: null, assets: null, sample: null, claude: 'checking',
   book: '', bookName: '', role: '', me: '', places: [], trips: [], loadedP: false, loadedT: false,
-  f: { q: '', kinds: [], country: '', status: '', sort: 'place' }, target: {}, stop: {}, shots: [], names: {}, imports: [], pick: {} };
+  findKinds: [], f: { q: '', kinds: [], country: '', status: '', sort: 'place' }, target: {}, stop: {}, shots: [], names: {}, imports: [], pick: {} };
 const canWrite = () => state.role && state.role !== 'viewer';
 const bdoc = p => state.db.doc('books/' + state.book + '/' + p);
 const byId = id => state.places.find(p => p.id === id);
@@ -225,12 +225,14 @@ async function savePlace(fields){
    (books/<id>/imports/<id>): Claude finds every place in it, you tick the ones you want, and each becomes
    its own idea. The whole link counts as one import, however many places it has. */
 const alreadySaved = f => state.places.find(p => titleKey(p.title) === titleKey(f.title) && (!f.country || !p.country || titleKey(p.country) === titleKey(f.country)));
-const askSearch = (query, imp, exclude) => {
+const askSearch = (query, imp, exclude, kinds) => {
+  kinds = (kinds || []).filter(k => KINDS.includes(k) && k !== 'Other');
   const prompt = `Someone typed this into the search box of a travel app: "${query.slice(0, 300)}"
 If it names one particular place (for example "Mount Everest", "Pena Palace", "Noma Copenhagen"), return just that place; if the name could mean several places, return the most famous one.
 If it asks for ideas (for example "best beaches in the Algarve", "things to do in Kyoto", "where to eat in Mexico City", "hikes near Denver"), use web_search to find what reputable guides and travelers recommend most, and return many distinct places, best first: 15 to 25 for a broad ask (a whole country, a big city, several places, "things to do in Rome"), 8 to 15 for a narrow one ("rooftop bars in Lisbon"). Mix famous highlights with well-loved lesser-known spots.
 If it names more than one place (for example "Rome, France" or "Paris and London"), cover each of them, with a good share of places for each.
-Stick strictly to what was asked for: if they ask for food ("food experiences in Naples", "where to eat in Rome"), return only places to eat and drink, never sights, museums or beaches; if they ask for museums, return only museums and galleries; and so on. Stay inside the place they named (a city means that city, not the whole region).
+Stick strictly to what was asked for: if they ask for food ("food experiences in Naples", "where to eat in Rome"), return only places to eat and drink, never sights, museums or beaches; if they ask for museums, return only museums and galleries; and so on. Stay inside the place they named (a city means that city, not the whole region).${kinds.length ? `
+They have filtered the app to ${kinds.join(', ')}, so return ONLY places whose kind is ${kinds.length > 1 ? 'one of ' : ''}${kinds.map(k => JSON.stringify(k)).join(', ')} (for example "Naples" with Food & drink means places to eat and drink in Naples). Leave out everything else, even famous sights. If they named one particular place of another kind, return {"error": "short reason"}.` : ''}
 Use web_search to confirm each place's real name, location and current details.${exclude && exclude.length ? `
 They already have these, so return only OTHER places (aim for 15 more): ${exclude.slice(0, 120).join('; ')}.` : ''}
 Return ONLY a JSON object:
@@ -260,7 +262,7 @@ Keep every place's text short. If the link can't be read and nothing else says w
 const reading = new Set();
 /* A link, or words: "Mount Everest", "best beaches in the Algarve" */
 const isLinky = t => /^https?:\/\//i.test(t) || (/^\S+\.[a-z]{2,}(\/\S*)?$/i.test(t) && !!normUrl(t));
-async function startImport(url, caption, images){
+async function startImport(url, caption, images, kinds){
   const typed = String(url || '').trim(); let query = '';
   if(typed && !isLinky(typed)){ query = typed.slice(0, 300); url = ''; } else url = normUrl(typed);
   caption = String(caption || '').trim().slice(0, 6000); images = images || [];
@@ -268,7 +270,8 @@ async function startImport(url, caption, images){
   if(state.claude === 'checking') await Promise.race([state.sampleReady, sleep(10000)]);   /* in the first moments after opening, wait for Claude */
   if(!state.sample){ toast('Claude isn’t available right now. You can still type places in yourself.'); return; }
   const id = newId('m');
-  await bdoc('imports/' + id).set({ url, query, platform: url ? platform(url) : '', caption, shots: images.length, status: 'reading', claim: Date.now(), imp: newImportId(), addedBy: state.me, createdAt: Date.now() });
+  kinds = query ? (kinds || []).filter(k => KINDS.includes(k) && k !== 'Other') : [];
+  await bdoc('imports/' + id).set({ url, query, kinds, platform: url ? platform(url) : '', caption, shots: images.length, status: 'reading', claim: Date.now(), imp: newImportId(), addedBy: state.me, createdAt: Date.now() });
   location.hash = '#/i/' + id;
   runImport(id, images);
 }
@@ -278,9 +281,10 @@ async function runImport(id, images){
   const up = patch => bdoc('imports/' + id).update(patch).catch(() => {});
   await up({ status: 'reading', claim: Date.now(), error: '' });
   try{
-    const out = m.query && !m.url && !(images || []).length ? await askSearch([m.query, m.caption].filter(Boolean).join('. '), m.imp) : await askList(m.url, m.caption || '', images || [], m.imp);
-    const found = (out && Array.isArray(out.places) ? out.places : []).map(fieldsFrom).filter(f => f.title).slice(0, 40);
-    if(!found.length) await up({ status: 'failed', error: (out && out.error) ? String(out.error).slice(0, 300) : 'No places were found in this link.' });
+    const out = m.query && !m.url && !(images || []).length ? await askSearch([m.query, m.caption].filter(Boolean).join('. '), m.imp, null, m.kinds) : await askList(m.url, m.caption || '', images || [], m.imp);
+    const all = (out && Array.isArray(out.places) ? out.places : []).map(fieldsFrom).filter(f => f.title);
+    const found = all.filter(f => kindWanted(m, f)).slice(0, 40);
+    if(!found.length) await up({ status: 'failed', error: all.length ? 'Nothing of the kind you picked (' + m.kinds.join(', ') + ') turned up. Try other words, or pick Anything.' : (out && out.error) ? String(out.error).slice(0, 300) : 'No places were found in this link.' });
     else await up({ status: 'ready', source: String((out && out.source) || '').slice(0, 160), places: found });
   }catch(e){ await up({ status: 'failed', error: claudeErr(e) }); }
   reading.delete(id);
@@ -292,14 +296,15 @@ async function findMore(id){
   findingMore.add(id); render();
   try{
     const have = m.places || [], seen = new Set(have.map(f => titleKey(f.title)));
-    const out = await askSearch([m.query, m.caption].filter(Boolean).join('. '), m.imp, have.map(f => f.title + (f.city ? ' (' + f.city + ')' : '')));
-    const extra = (out && Array.isArray(out.places) ? out.places : []).map(fieldsFrom).filter(f => f.title && !seen.has(titleKey(f.title)) && seen.add(titleKey(f.title)));
+    const out = await askSearch([m.query, m.caption].filter(Boolean).join('. '), m.imp, have.map(f => f.title + (f.city ? ' (' + f.city + ')' : '')), m.kinds);
+    const extra = (out && Array.isArray(out.places) ? out.places : []).map(fieldsFrom).filter(f => f.title && kindWanted(m, f) && !seen.has(titleKey(f.title)) && seen.add(titleKey(f.title)));
     if(!extra.length) toast('No more places turned up. Try different words.');
     else { const places = [...have, ...extra].slice(0, 80); const pick = state.pick[id]; if(pick) extra.forEach((f, j) => { if(!alreadySaved(f) && have.length + j < 80) pick.add(have.length + j); });
       await bdoc('imports/' + id).update({ places }); m.places = places; toast('Found ' + extra.length + ' more'); }
   }catch(e){ toast(claudeErr(e)); }
   findingMore.delete(id); render();
 }
+const kindWanted = (m, f) => !(m.kinds || []).length || m.kinds.includes(kindOf(f));
 const importBusy = m => m.status === 'reading' && (reading.has(m.id) || Date.now() - (m.claim || 0) < 240000);
 async function saveFromImport(m, picks){
   const ids = [];
@@ -338,7 +343,7 @@ function renderImport(id){
   const m = state.imports.find(x => x.id === id);
   if(!m){ view.innerHTML = '<div class="backbar"><a class="btn small" href="#/">← All ideas</a></div><p class="status">This link isn’t here anymore.</p>'; return; }
   const back = '<div class="backbar"><a class="btn small" href="#/">← All ideas</a></div>';
-  const src = m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.platform || hostOf(m.url))} ↗</a>` : m.query ? 'Search' : 'your screenshots';
+  const src = m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.platform || hostOf(m.url))} ↗</a>` : m.query ? 'Search' + ((m.kinds || []).length ? ' · only ' + m.kinds.map(k => KIND_ICON[k] + ' ' + k).join(', ') : '') : 'your screenshots';
   if(importBusy(m)){ view.innerHTML = back + `<div class="box readbox"><h1><span class="spin"></span> ${m.query ? 'Searching…' : 'Finding the places…'}</h1><p>${m.query ? `Claude is searching the web for “${esc(m.query)}” and checking the details of each place. This usually takes under a minute.` : `Claude is reading ${src} and checking each place it mentions. A list of many places can take a minute or two.`}</p><p class="muted small">You can keep browsing. Keep Next Stop open until it finishes; the list will wait for you on the Ideas page.</p></div>`; return; }
   if((m.status === 'failed' || m.status === 'reading') && m.query && !m.url){
     view.innerHTML = back + `<div class="box readbox editor"><h1>Nothing found</h1><p class="note">${esc(m.status === 'reading' ? 'The search stopped part way (the app was closed or lost its connection).' : (m.error || 'Something went wrong.'))}</p>
@@ -494,6 +499,7 @@ function renderIdeas(){
   const all = state.places, f = state.f;
   const banner = canWrite() ? `<section class="banner"><div><h2>Found somewhere amazing?</h2><p>Paste a link from TikTok, Instagram, Facebook, YouTube or any website, or just type a place (“Mount Everest”) or an idea (“best beaches in the Algarve”). Claude finds the places and you pick which to keep.</p></div>
     <form class="linkbox" id="quick" novalidate><div class="row"><input class="inp" id="qUrl" type="text" enterkeyhint="search" placeholder="Paste a link, or type a place…" autocomplete="off" aria-label="Link, place or idea"><button class="btn primary" type="submit">Find places</button></div>
+      <div class="findkinds" role="group" aria-label="Only find"><span>Only find:</span>${[['', 'Anything'], ...KINDS.filter(k => k !== 'Other').map(k => [k, KIND_ICON[k] + ' ' + k])].map(([k, t]) => `<button type="button" data-fkind="${esc(k)}" aria-pressed="${k ? state.findKinds.includes(k) : !state.findKinds.length}">${esc(t)}</button>`).join('')}</div>
       <a href="#/add" style="color:#f4efe6;font-size:.86rem;opacity:.85">Add the caption or screenshots, or type a place in yourself →</a></form></section>` + importStrip() : '';
   if(!all.length){
     view.innerHTML = banner + `<div class="empty"><h2>Your idea board is empty</h2><p>Save the places you keep seeing: a hike, a beach bar, a ryokan, a food market. When you plan a trip, they’ll be waiting.</p>
@@ -577,8 +583,11 @@ function cityGroups(R){
 }
 function wireQuick(){
   const q = $('#quick'); if(!q) return;
+  $$('[data-fkind]').forEach(b => b.onclick = () => { const k = b.dataset.fkind;
+    state.findKinds = !k ? [] : state.findKinds.includes(k) ? state.findKinds.filter(x => x !== k) : [...state.findKinds, k];
+    $$('[data-fkind]').forEach(x => x.setAttribute('aria-pressed', x.dataset.fkind ? state.findKinds.includes(x.dataset.fkind) : !state.findKinds.length)); });
   q.onsubmit = async e => { e.preventDefault(); const b = q.querySelector('button[type=submit]'); b.disabled = true;
-    try{ await startImport($('#qUrl').value, '', []); }catch(err){ toast('Couldn’t read it: ' + (err.message || 'try again')); } b.disabled = false; };
+    try{ await startImport($('#qUrl').value, '', [], state.findKinds); }catch(err){ toast('Couldn’t read it: ' + (err.message || 'try again')); } b.disabled = false; };
 }
 view.addEventListener('click', async e => {
   const fav = e.target.closest('[data-fav]'); if(fav){ e.preventDefault(); e.stopPropagation(); const p = byId(fav.dataset.fav); if(p) bdoc('places/' + p.id).update({ favorite: !p.favorite }).catch(() => toast('Couldn’t save')); return; }

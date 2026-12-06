@@ -338,3 +338,7 @@ a.chip{text-decoration:none;display:inline-flex;align-items:center}
 .chips.kinds .chip{white-space:nowrap}
 .qnote{margin:-8px 0 14px}
 .findmore{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:18px 0 8px}
+.findkinds{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:2px 0 4px}
+.findkinds span{font-size:.84rem;color:#f4efe6;opacity:.85;margin-right:2px}
+.findkinds button{background:rgba(244,239,230,.08);border:1px solid rgba(244,239,230,.35);color:#f4efe6;border-radius:999px;padding:3px 10px;font:inherit;font-size:.8rem;cursor:pointer;white-space:nowrap}
+.findkinds button[aria-pressed="true"]{background:#f4efe6;color:var(--band,#17384f);border-color:#f4efe6;font-weight:600}
