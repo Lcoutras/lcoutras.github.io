@@ -14,7 +14,7 @@ const newImportId = () => 'i' + Date.now().toString(36) + Math.random().toString
 
 const state = { db: null, user: null, assets: null, sample: null, claude: 'checking',
   book: '', bookName: '', role: '', me: '', places: [], trips: [], loadedP: false, loadedT: false,
-  f: { q: '', kind: '', country: '', status: '', sort: 'recent' }, target: {}, stop: {}, shots: [], names: {} };
+  f: { q: '', kind: '', country: '', status: '', sort: 'place' }, target: {}, stop: {}, shots: [], names: {}, imports: [], pick: {} };
 const canWrite = () => state.role && state.role !== 'viewer';
 const bdoc = p => state.db.doc('books/' + state.book + '/' + p);
 const byId = id => state.places.find(p => p.id === id);
@@ -34,6 +34,22 @@ const safeUrl = u => normUrl(u);
 const hostOf = u => { try{ return new URL(u).hostname.replace(/^www\./, ''); }catch{ return ''; } };
 const platform = u => { const h = hostOf(u); return /tiktok/.test(h) ? 'TikTok' : /instagram/.test(h) ? 'Instagram' : /youtu/.test(h) ? 'YouTube' : /facebook|fb\.watch/.test(h) ? 'Facebook' : h; };
 const whereOf = p => { const out = []; for(const x of [p.city, p.area, p.country]) { const v = String(x || '').trim(); if(v && !out.some(o => o.toLowerCase() === v.toLowerCase())) out.push(v); } return out.join(', '); };
+const titleKey = t => String(t || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/^(the|a|an)\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
+/* Group places by country, then by region inside each country. Countries and regions with more places come first. */
+const regionOf = p => String(p.area || p.city || '').trim();
+function byCountryRegion(list){
+  const cs = new Map(), known = new Map();   /* a place with no region joins the region of another place in the same town */
+  for(const p of [...list, ...state.places]) if(p.area && p.city) known.set(titleKey(p.country) + '|' + titleKey(p.city), String(p.area).trim());
+  for(const [i, p] of list.entries()){ const c = String(p.country || '').trim() || 'Somewhere else', r = String(p.area || '').trim() || known.get(titleKey(p.country) + '|' + titleKey(p.city)) || regionOf(p) || 'Other places';
+    const ck = titleKey(c), rk = titleKey(r);
+    if(!cs.has(ck)) cs.set(ck, { name: c, regions: new Map(), n: 0 }); const C = cs.get(ck); C.n++;
+    if(!C.regions.has(rk)) C.regions.set(rk, { name: r, items: [] }); C.regions.get(rk).items.push({ p, i }); }
+  const last = n => /^(Somewhere else|Other places)$/.test(n) ? 1 : 0;
+  return [...cs.values()].sort((a, b) => last(a.name) - last(b.name) || b.n - a.n || a.name.localeCompare(b.name))
+    .map(C => ({ name: C.name, n: C.n, regions: [...C.regions.values()].sort((a, b) => last(a.name) - last(b.name) || b.items.length - a.items.length || a.name.localeCompare(b.name)) }));
+}
+const FLAGS = { 'united states': 'US', usa: 'US', 'united kingdom': 'GB', uk: 'GB', england: 'GB', scotland: 'GB', wales: 'GB', portugal: 'PT', spain: 'ES', france: 'FR', italy: 'IT', greece: 'GR', germany: 'DE', japan: 'JP', mexico: 'MX', canada: 'CA', iceland: 'IS', indonesia: 'ID', thailand: 'TH', vietnam: 'VN', croatia: 'HR', switzerland: 'CH', austria: 'AT', netherlands: 'NL', ireland: 'IE', norway: 'NO', australia: 'AU', 'new zealand': 'NZ', peru: 'PE', morocco: 'MA', turkey: 'TR', turkiye: 'TR', 'costa rica': 'CR', brazil: 'BR', argentina: 'AR', chile: 'CL', colombia: 'CO', 'south korea': 'KR', china: 'CN', india: 'IN', egypt: 'EG', 'south africa': 'ZA', philippines: 'PH', malta: 'MT', belgium: 'BE', denmark: 'DK', sweden: 'SE', finland: 'FI', 'czech republic': 'CZ', czechia: 'CZ', hungary: 'HU', poland: 'PL', slovenia: 'SI', montenegro: 'ME', albania: 'AL', cyprus: 'CY', 'united arab emirates': 'AE', jordan: 'JO', 'sri lanka': 'LK', maldives: 'MV', cambodia: 'KH', singapore: 'SG', malaysia: 'MY', taiwan: 'TW', kenya: 'KE', tanzania: 'TZ', jamaica: 'JM', 'puerto rico': 'PR', 'dominican republic': 'DO', bahamas: 'BS', ecuador: 'EC', bolivia: 'BO', guatemala: 'GT', belize: 'BZ', panama: 'PA', cuba: 'CU', estonia: 'EE', latvia: 'LV', lithuania: 'LT', romania: 'RO', bulgaria: 'BG', georgia: 'GE', 'saudi arabia': 'SA', oman: 'OM', qatar: 'QA', israel: 'IL', nepal: 'NP', fiji: 'FJ', 'french polynesia': 'PF' };
+const flagOf = c => { const m = FLAGS[titleKey(c)]; return m ? String.fromCodePoint(...[...m].map(ch => 0x1F1A5 + ch.charCodeAt(0))) + ' ' : ''; };
 const mapsQuery = p => p.address ? (p.title ? p.title + ', ' : '') + p.address : [p.title, p.city || p.area, p.country].filter(Boolean).join(', ');
 const mapsUrl = p => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(mapsQuery(p));
 const dirUrl = p => 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(mapsQuery(p));
@@ -84,7 +100,7 @@ function claudeErr(e){
 }
 const SCHEMA = `{"title": the place's real name (or a short name for the adventure, e.g. "Sunrise hike up Mount Batur"),
 "kind": one of ${KINDS.map(k => JSON.stringify(k)).join(', ')},
-"city": the town or nearest town, "area": the wider region, island or park (e.g. "Amalfi Coast", "Banff National Park") or "", "country": the country, in English,
+"city": the town or nearest town, "area": the region of the country a traveler plans around (e.g. "Algarve", "Tuscany", "Hokkaido", "Bali", "Scottish Highlands", "Lisbon area"; for a big city use the city's name), spelled the same way for every place in that region, "country": the country, in English,
 "summary": one or two plain sentences on what it is and what you do there,
 "why": [up to 3 short reasons it's worth going],
 "tips": [up to 4 short practical tips: when to go or arrive, what to bring or wear, what to order, how to beat the crowds, how to get there],
@@ -173,10 +189,11 @@ async function fillPlace(id, { name, url, caption, images } = {}){
   await up(fail ? { fillStatus: 'failed', fillError: fail } : { fillStatus: 'done', fillError: '' });
   filling.delete(id);
 }
-const isFilling = p => p && (p.fillStatus === 'working' || p.fillStatus === 'draft') && (filling.has(p.id) || Date.now() - (p.fillClaim || 0) < 180000);
+const isFilling = p => p && (p.fillStatus === 'working' || p.fillStatus === 'draft' || p.fillStatus === 'photo') && (filling.has(p.id) || Date.now() - (p.fillClaim || 0) < 180000);
 const fillStalled = p => p && (p.fillStatus === 'working' || p.fillStatus === 'draft') && !isFilling(p);
 function fillNote(p){
-  if(isFilling(p)) return `<span class="filling"><span class="spin"></span> ${p.fillStatus === 'draft' ? 'Draft ready · checking the details…' : 'Filling in with Claude…'}</span>`;
+  if(isFilling(p)) return `<span class="filling"><span class="spin"></span> ${p.fillStatus === 'photo' ? 'Finding a photo…' : p.fillStatus === 'draft' ? 'Draft ready · checking the details…' : 'Filling in with Claude…'}</span>`;
+  if(p.fillStatus === 'photo') return '';
   if(p.fillStatus === 'failed' || fillStalled(p)) return `<span class="filling bad">${esc(p.fillError || 'Filling in stopped part way.')}</span>`;
   return '';
 }
@@ -187,15 +204,122 @@ async function savePlace(fields){
   await bdoc('places/' + id).set({ title: '', kind: 'Other', favorite: false, been: false, ...fields, addedBy: state.me, createdAt: Date.now(), updatedAt: Date.now() });
   return id;
 }
-async function quickSave(url, name, caption, images){
-  url = normUrl(url); name = String(name || '').trim().slice(0, 120);
-  if(!url && !name && !(images || []).length) { toast('Paste a link or type what it is'); return; }
-  if(state.claude === 'checking') await Promise.race([state.sampleReady, sleep(10000)]);   /* saved in the first moments after opening: wait for Claude to answer */
-  const id = await savePlace({ title: name || (url ? 'Saved from ' + platform(url) : 'New place'), sourceUrl: url, platform: url ? platform(url) : '',
-    fillCaption: String(caption || '').slice(0, 4000), fillStatus: state.sample ? 'working' : '', fillClaim: Date.now() });
-  location.hash = '#/p/' + id;
-  if(state.sample) fillPlace(id, { name, url, caption, images });
-  else toast('Saved. Claude isn’t available right now, so add the details yourself.');
+/* ---------- one link, many places ----------
+   A post like "12 hidden beaches in the Algarve" holds many places. Reading a link makes an import
+   (books/<id>/imports/<id>): Claude finds every place in it, you tick the ones you want, and each becomes
+   its own idea. The whole link counts as one import, however many places it has. */
+const alreadySaved = f => state.places.find(p => titleKey(p.title) === titleKey(f.title) && (!f.country || !p.country || titleKey(p.country) === titleKey(f.country)));
+function askList(url, caption, images, imp){
+  const prompt = `Someone saved a link in a travel app. It may be about one place, or it may be a list or a video covering many places (for example "12 hidden beaches in the Algarve", "where to eat in Tokyo", "a 5-day Iceland road trip"). Find EVERY distinct place, restaurant, stay, sight, hike or experience it recommends, and describe each one for planning a trip.
+Link: ${url || '(none)'}
+${caption ? 'Caption or notes they pasted:\n"""\n' + caption.slice(0, 8000) + '\n"""' : ''}
+${images.length ? `Attached: ${images.length} screenshot(s) of the post. Read the on-screen text, captions, location tags, signs and landmarks.` : ''}
+Read the link with web_fetch first. TikTok, Instagram and Facebook pages usually can't be read; then use the caption, the screenshots and the words in the link, and search for the creator's post or video description. Use web_search to confirm the real name and location of places you are unsure of; you don't need to search every place. Keep the places in the order the post gives them. List each place once, and don't add places the post doesn't mention.
+Return ONLY a JSON object:
+{"source": "a short description of what the link is, e.g. '12 hidden beaches in the Algarve (TikTok)'",
+ "places": [ one object per place, each with these keys:
+${SCHEMA}
+ ]}
+Keep every place's text short. If the link can't be read and nothing else says which places it covers, return {"error": "short reason"}.`;
+  const opts = { web: true, importId: imp, maxSearch: 6, maxFetch: 4 }; if(images.length) opts.images = images.slice(0, 4);
+  return state.sample.json(prompt, opts).catch(async e => { if(e && e.code === 'rate_limited'){ await sleep(20000); return state.sample.json(prompt, opts); } throw e; });
+}
+const reading = new Set();
+async function startImport(url, caption, images){
+  url = normUrl(url); caption = String(caption || '').trim().slice(0, 6000); images = images || [];
+  if(!url && !caption && !images.length){ toast('Paste a link first'); return; }
+  if(state.claude === 'checking') await Promise.race([state.sampleReady, sleep(10000)]);   /* in the first moments after opening, wait for Claude */
+  if(!state.sample){ toast('Claude isn’t available right now. You can still type places in yourself.'); return; }
+  const id = newId('m');
+  await bdoc('imports/' + id).set({ url, platform: url ? platform(url) : '', caption, shots: images.length, status: 'reading', claim: Date.now(), imp: newImportId(), addedBy: state.me, createdAt: Date.now() });
+  location.hash = '#/i/' + id;
+  runImport(id, images);
+}
+async function runImport(id, images){
+  const m = state.imports.find(x => x.id === id) || (await bdoc('imports/' + id).get()).data();
+  if(!m || reading.has(id)) return; reading.add(id);
+  const up = patch => bdoc('imports/' + id).update(patch).catch(() => {});
+  await up({ status: 'reading', claim: Date.now(), error: '' });
+  try{
+    const out = await askList(m.url, m.caption || '', images || [], m.imp);
+    const found = (out && Array.isArray(out.places) ? out.places : []).map(fieldsFrom).filter(f => f.title).slice(0, 40);
+    if(!found.length) await up({ status: 'failed', error: (out && out.error) ? String(out.error).slice(0, 300) : 'No places were found in this link.' });
+    else await up({ status: 'ready', source: String((out && out.source) || '').slice(0, 160), places: found });
+  }catch(e){ await up({ status: 'failed', error: claudeErr(e) }); }
+  reading.delete(id);
+}
+const importBusy = m => m.status === 'reading' && (reading.has(m.id) || Date.now() - (m.claim || 0) < 240000);
+async function saveFromImport(m, picks){
+  const ids = [];
+  for(const i of picks){ const f = m.places[i]; if(!f) continue;
+    ids.push(await savePlace({ ...f, sourceUrl: m.url || '', platform: m.platform || '', fromImport: m.id, fromSource: m.source || '', fillStatus: 'photo', fillClaim: Date.now() })); }
+  await bdoc('imports/' + m.id).update({ status: 'done', saved: ids, savedAt: Date.now() });
+  findPhotosFor(ids, m.imp);
+  return ids;
+}
+/* Photos for newly saved places, a few at a time, in the background */
+async function findPhotosFor(ids, imp){
+  const queue = ids.slice();
+  const one = async () => { while(queue.length){ const id = queue.shift(); const p = byId(id) || (await bdoc('places/' + id).get()).data() || {};
+    try{ if(!p.photoId && window.NextStopWeb.findPhotos){ const pages = photoPages(p).filter(u => u !== p.sourceUrl || queue.length === ids.length - 1);
+      if(pages.length) await photoFromList(id, await window.NextStopWeb.findPhotos(pages, p.title, imp), ''); } }catch{}
+    await bdoc('places/' + id).update({ fillStatus: 'done' }).catch(() => {}); } };
+  await Promise.all([one(), one(), one()]);
+}
+function importStrip(){
+  const open = state.imports.filter(m => m.status === 'reading' || m.status === 'ready' || m.status === 'failed').sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  if(!open.length || !canWrite()) return '';
+  return `<div class="imports">${open.map(m => { const what = esc(m.source || (m.url ? hostOf(m.url) + ' link' : 'Your screenshots'));
+    const s = importBusy(m) ? `<span class="spin"></span> Reading ${what}…` : m.status === 'ready' ? `<b>${(m.places || []).length} place${(m.places || []).length === 1 ? '' : 's'} found</b> in ${what}` : `<span class="bad">Couldn’t read ${what}</span>`;
+    return `<a class="impchip${m.status === 'ready' ? ' ready' : ''}" href="#/i/${esc(m.id)}">${s}<span class="go">${m.status === 'ready' ? 'Review →' : importBusy(m) ? '' : 'Fix →'}</span></a>`; }).join('')}</div>`;
+}
+function renderImport(id){
+  const m = state.imports.find(x => x.id === id);
+  if(!m){ view.innerHTML = '<div class="backbar"><a class="btn small" href="#/">← All ideas</a></div><p class="status">This link isn’t here anymore.</p>'; return; }
+  const back = '<div class="backbar"><a class="btn small" href="#/">← All ideas</a></div>';
+  const src = m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.platform || hostOf(m.url))} ↗</a>` : 'your screenshots';
+  if(importBusy(m)){ view.innerHTML = back + `<div class="box readbox"><h1><span class="spin"></span> Finding the places…</h1><p>Claude is reading ${src} and checking each place it mentions. A list of many places can take a minute or two.</p><p class="muted small">You can keep browsing. Keep Next Stop open until it finishes; the list will wait for you on the Ideas page.</p></div>`; return; }
+  if(m.status === 'failed' || m.status === 'reading'){
+    const err = m.status === 'reading' ? 'Reading stopped part way (the app was closed or lost its connection).' : (m.error || 'Something went wrong.');
+    view.innerHTML = back + `<div class="box readbox editor"><h1>Couldn’t find the places</h1><p class="note">${esc(err)}</p>
+      <p>TikTok and Instagram don’t let outsiders read their posts. Paste the caption (it often lists the places), or add screenshots of the places named in the video.</p>
+      <label class="f"><span>Caption or notes</span><textarea class="inp" id="rCap" placeholder="Paste the caption, or type the places you remember">${esc(m.caption || '')}</textarea></label>
+      <div class="f"><div class="row"><label class="btn small"><input type="file" id="rShots" accept="image/*" multiple hidden>Add screenshots</label><div class="shots" id="shots"></div></div></div>
+      <div class="row"><button class="btn primary" type="button" id="rGo">Try again</button><button class="btn ghost danger" type="button" id="rDrop">Forget this link</button></div></div>`;
+    let shots = []; const draw = () => { $('#shots').innerHTML = shots.map((f, i) => `<figure><img src="${URL.createObjectURL(f)}" alt="Screenshot ${i + 1}"><button type="button" data-sx="${i}" aria-label="Remove screenshot ${i + 1}">×</button></figure>`).join('');
+      $$('[data-sx]').forEach(b => b.onclick = () => { shots.splice(+b.dataset.sx, 1); draw(); }); };
+    $('#rShots').onchange = e => { shots = [...shots, ...e.target.files].filter(f => /^image\//.test(f.type)).slice(0, 4); e.target.value = ''; draw(); };
+    $('#rGo').onclick = async () => { await bdoc('imports/' + id).update({ caption: $('#rCap').value.trim().slice(0, 6000), shots: shots.length }).catch(() => {}); m.caption = $('#rCap').value.trim(); runImport(id, shots); render(); };
+    $('#rDrop').onclick = async () => { await bdoc('imports/' + id).delete().catch(() => {}); location.hash = '#/'; };
+    return;
+  }
+  if(m.status === 'done'){
+    const saved = (m.saved || []).map(byId).filter(Boolean);
+    view.innerHTML = back + `<div class="sechead"><h1>Saved ${saved.length} place${saved.length === 1 ? '' : 's'}</h1></div><p class="muted">From ${esc(m.source || '')} · ${src}</p>${byCountryRegion(saved).map(C => `<section class="cgroup"><h2 class="chead">${flagOf(C.name)}${esc(C.name)}</h2>${C.regions.map(R => `<h3 class="rhead">${esc(R.name)}</h3><div class="grid">${R.items.map(x => cardHTML(x.p)).join('')}</div>`).join('')}</section>`).join('')}`; return;
+  }
+  const list = m.places || [];
+  const dup = list.map(f => alreadySaved(f));
+  const picked = state.pick[id] || (state.pick[id] = new Set(list.map((_, i) => i).filter(i => !dup[i])));
+  view.innerHTML = back + `<div class="sechead"><div><h1>${list.length} place${list.length === 1 ? '' : 's'} found</h1><p class="muted" style="margin:4px 0 0">${esc(m.source || '')}${m.source ? ' · ' : ''}${src}</p></div></div>
+    <div class="row" style="margin:12px 0"><button class="btn small" type="button" id="all">Select all</button><button class="btn small" type="button" id="none">Select none</button><span class="muted small" style="margin-left:auto">Untick anything you don’t want.</span></div>
+    ${byCountryRegion(list).map(C => `<section class="cgroup"><label class="chead pickall"><input type="checkbox" data-group="${C.regions.flatMap(R => R.items.map(x => x.i)).join(',')}" aria-label="Select all in ${esc(C.name)}">${flagOf(C.name)}${esc(C.name)} <small>${C.n} place${C.n === 1 ? '' : 's'}</small></label>
+      ${C.regions.map(R => `<label class="rhead pickall"><input type="checkbox" data-group="${R.items.map(x => x.i).join(',')}" aria-label="Select all in ${esc(R.name)}">${esc(R.name)} <small>${R.items.length}</small></label>
+      <ul class="found">${R.items.map(({ p: f, i }) => `<li><label class="${picked.has(i) ? 'on' : ''}"><input type="checkbox" data-pick="${i}" ${picked.has(i) ? 'checked' : ''}>
+      <span class="mini">${coverHTML(f)}</span>
+      <span class="ft"><b>${esc(f.title)}</b><small>${esc([kindOf(f), f.city && titleKey(f.city) !== titleKey(R.name) ? f.city : '', f.cost, f.duration].filter(Boolean).join(' · '))}</small>${f.summary ? `<span>${esc(f.summary)}</span>` : ''}${dup[i] ? `<em>Already in your ideas</em>` : ''}${f.bookAhead ? '<em class="warn">Book ahead</em>' : ''}</span></label></li>`).join('')}</ul>`).join('')}</section>`).join('')}
+    <div class="savebar"><button class="btn primary" type="button" id="saveSel"></button><button class="btn ghost danger" type="button" id="drop">Discard all</button></div>`;
+  const label = () => { const n = picked.size; const b = $('#saveSel'); b.textContent = n ? 'Save ' + n + ' place' + (n === 1 ? '' : 's') : 'Pick places to save'; b.disabled = !n; };
+  const groupState = () => $$('[data-group]').forEach(g => { const ix = g.dataset.group.split(',').map(Number); const n = ix.filter(i => picked.has(i)).length; g.checked = n === ix.length; g.indeterminate = n > 0 && n < ix.length; });
+  label(); groupState();
+  $$('[data-pick]').forEach(c => c.onchange = () => { const i = +c.dataset.pick; if(c.checked) picked.add(i); else picked.delete(i); c.closest('label').classList.toggle('on', c.checked); label(); groupState(); });
+  $$('[data-group]').forEach(g => g.onchange = () => { for(const i of g.dataset.group.split(',').map(Number)){ if(g.checked) picked.add(i); else picked.delete(i);
+    const c = $(`[data-pick="${i}"]`); if(c){ c.checked = g.checked; c.closest('label').classList.toggle('on', g.checked); } } label(); groupState(); });
+  $('#all').onclick = () => { list.forEach((_, i) => picked.add(i)); render(); };
+  $('#none').onclick = () => { picked.clear(); render(); };
+  $('#saveSel').onclick = async () => { const b = $('#saveSel'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Saving…';
+    try{ const ids = await saveFromImport(m, [...picked].sort((a, b) => a - b)); delete state.pick[id]; toast('Saved ' + ids.length + ' place' + (ids.length === 1 ? '' : 's') + '. Finding photos…'); location.hash = '#/'; }
+    catch(err){ toast('Couldn’t save: ' + (err.message || 'try again')); label(); } };
+  $('#drop').onclick = async () => { if(!confirm('Discard everything found in this link?')) return; await bdoc('imports/' + id).delete().catch(() => {}); location.hash = '#/'; };
 }
 const trips = () => state.trips;
 function inTrips(pid){ const out = []; for(const t of state.trips) for(const [iid, it] of Object.entries(t.items || {})) if(it && it.placeId === pid) out.push({ t, iid, it }); return out; }
@@ -226,6 +350,7 @@ function render(){
   render.drawn = location.hash;
   if(r[0] === 'p' && r[1]) renderPlace(r[1]);
   else if(r[0] === 'add') renderEditor(null);
+  else if(r[0] === 'i' && r[1]) renderImport(r[1]);
   else if(r[0] === 'e' && r[1]) renderEditor(r[1]);
   else if(r[0] === 'trips') renderTrips();
   else if(r[0] === 't' && r[1]){ if(r[2] === 'pack') renderPack(r[1]); else if(r[2] === 'go') renderGo(r[1], r[3]); else if(r[2] === 'edit') renderTripEdit(r[1]); else renderTrip(r[1]); }
@@ -256,17 +381,16 @@ function filtered(){
     if(q && ![p.title, p.city, p.area, p.country, p.summary, p.kind, p.myNotes, (p.tips || []).join(' ')].join(' ').toLowerCase().includes(q)) return false;
     return true; });
   const by = { recent: (a, b) => (b.createdAt || 0) - (a.createdAt || 0), name: (a, b) => (a.title || '').localeCompare(b.title || ''),
-    place: (a, b) => (a.country || '~').localeCompare(b.country || '~') || (a.city || '').localeCompare(b.city || '') };
+    place: (a, b) => (a.city || '').localeCompare(b.city || '') || (a.title || '').localeCompare(b.title || '') };
   return list.sort(by[f.sort] || by.recent);
 }
 function renderIdeas(){
   const all = state.places, f = state.f;
   const countries = {}; for(const p of all) if(p.country) countries[p.country] = (countries[p.country] || 0) + 1;
   const clist = Object.entries(countries).sort((a, b) => b[1] - a[1]);
-  const banner = canWrite() ? `<section class="banner"><div><h2>Found somewhere amazing?</h2><p>Paste the link from TikTok, Instagram, YouTube or any website. Next Stop works out where it is and saves the details.</p></div>
-    <form class="linkbox" id="quick" novalidate><input class="inp" id="qUrl" type="url" inputmode="url" placeholder="Paste a link…" autocomplete="off" aria-label="Link">
-      <div class="row"><input class="inp" id="qName" placeholder="What is it? e.g. Blue Lagoon, Iceland" autocomplete="off" aria-label="What is it"><button class="btn primary" type="submit">Save it</button></div>
-      <a href="#/add" style="color:#f4efe6;font-size:.86rem;opacity:.85">Add a caption, screenshots, or type a place in yourself →</a></form></section>` : '';
+  const banner = canWrite() ? `<section class="banner"><div><h2>Found somewhere amazing?</h2><p>Paste a link from TikTok, Instagram, YouTube or any website. Next Stop finds every place in it, even a list of twenty, and you pick which to keep.</p></div>
+    <form class="linkbox" id="quick" novalidate><div class="row"><input class="inp" id="qUrl" type="url" inputmode="url" placeholder="Paste a link…" autocomplete="off" aria-label="Link"><button class="btn primary" type="submit">Find places</button></div>
+      <a href="#/add" style="color:#f4efe6;font-size:.86rem;opacity:.85">Add the caption or screenshots, or type a place in yourself →</a></form></section>` + importStrip() : '';
   if(!all.length){
     view.innerHTML = banner + `<div class="empty"><h2>Your idea board is empty</h2><p>Save the places you keep seeing: a hike, a beach bar, a ryokan, a food market. When you plan a trip, they’ll be waiting.</p>
       ${canWrite() ? '<p><a class="btn" href="#/add">Type one in yourself</a></p>' : ''}</div>`;
@@ -280,7 +404,7 @@ function renderIdeas(){
     <div class="tools"><input class="inp search" id="q" type="search" placeholder="Search places, cities, tips…" value="${esc(f.q)}" aria-label="Search">
       <select class="inp" id="fStatus" aria-label="Show"><option value="">Everything</option><option value="want"${f.status === 'want' ? ' selected' : ''}>Haven’t been yet</option><option value="been"${f.status === 'been' ? ' selected' : ''}>Been there</option><option value="fav"${f.status === 'fav' ? ' selected' : ''}>Favorites</option><option value="unplanned"${f.status === 'unplanned' ? ' selected' : ''}>Not in a trip yet</option></select>
       <select class="inp" id="fCountry" aria-label="Country"><option value="">All countries</option>${clist.map(([c]) => `<option${f.country === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
-      <select class="inp" id="fSort" aria-label="Sort"><option value="recent">Newest first</option><option value="place"${f.sort === 'place' ? ' selected' : ''}>By country</option><option value="name"${f.sort === 'name' ? ' selected' : ''}>A–Z</option></select></div>
+      <select class="inp" id="fSort" aria-label="Sort"><option value="place">By country & region</option><option value="recent"${f.sort === 'recent' ? ' selected' : ''}>Newest first</option><option value="name"${f.sort === 'name' ? ' selected' : ''}>A–Z</option></select></div>
     <div class="chips">${['', ...kinds].map(k => `<button class="chip" type="button" data-kind="${esc(k)}" aria-pressed="${f.kind === k}">${k ? KIND_ICON[k] + ' ' + esc(k) : 'All kinds'}</button>`).join('')}</div>
     <div id="gridHost"></div>`;
   drawGrid(); wireQuick();
@@ -293,12 +417,16 @@ function renderIdeas(){
 }
 function drawGrid(){
   const host = $('#gridHost'); if(!host) return; const list = filtered();
-  host.innerHTML = list.length ? `<div class="grid">${list.map(cardHTML).join('')}</div>` : '<p class="status">Nothing matches. Try a different search or filter.</p>';
+  if(!list.length){ host.innerHTML = '<p class="status">Nothing matches. Try a different search or filter.</p>'; return; }
+  if(state.f.sort !== 'place'){ host.innerHTML = `<div class="grid">${list.map(cardHTML).join('')}</div>`; return; }
+  const groups = byCountryRegion(list), one = groups.length === 1;
+  host.innerHTML = groups.map(C => `<section class="cgroup">${one && state.f.country ? '' : `<h2 class="chead">${flagOf(C.name)}${esc(C.name)} <small>${C.n} idea${C.n === 1 ? '' : 's'}</small></h2>`}
+    ${C.regions.map(R => `<h3 class="rhead">${esc(R.name)} <small>${R.items.length}</small></h3><div class="grid">${R.items.map(x => cardHTML(x.p)).join('')}</div>`).join('')}</section>`).join('');
 }
 function wireQuick(){
   const q = $('#quick'); if(!q) return;
   q.onsubmit = async e => { e.preventDefault(); const b = q.querySelector('button[type=submit]'); b.disabled = true;
-    try{ await quickSave($('#qUrl').value, $('#qName').value, '', []); }catch(err){ toast('Couldn’t save: ' + (err.message || 'try again')); } b.disabled = false; };
+    try{ await startImport($('#qUrl').value, '', []); }catch(err){ toast('Couldn’t read it: ' + (err.message || 'try again')); } b.disabled = false; };
 }
 view.addEventListener('click', async e => {
   const fav = e.target.closest('[data-fav]'); if(fav){ e.preventDefault(); e.stopPropagation(); const p = byId(fav.dataset.fav); if(p) bdoc('places/' + p.id).update({ favorite: !p.favorite }).catch(() => toast('Couldn’t save')); return; }
@@ -328,6 +456,7 @@ function renderPlace(id){
       ${fillNote(p) ? `<p>${fillNote(p)}</p>` : ''}
       ${w && (p.fillStatus === 'failed' || fillStalled(p)) && state.sample ? '<p class="row"><button class="btn small primary" type="button" id="retry">Try again</button><a class="btn small" href="#/e/' + esc(p.id) + '">Edit the name</a></p>' : ''}
       ${p.summary ? `<p class="summary">${esc(p.summary)}</p>` : ''}
+      ${p.fromSource ? `<p class="muted small" style="margin-top:-6px">From <a href="#/i/${esc(p.fromImport)}">${esc(p.fromSource)}</a></p>` : ''}
       ${facts.length || p.bookAhead ? `<div class="facts">${facts.map(([k, v]) => `<span class="fact"><b>${k}</b>${esc(v)}</span>`).join('')}${p.bookAhead ? `<span class="fact warn"><b>Book ahead</b>${esc(p.bookingNote || 'Reserve before you go')}</span>` : ''}</div>` : ''}
       <div class="row"><a class="btn sea" href="${esc(mapsUrl(p))}" target="_blank" rel="noopener">Open in Maps ↗</a>${p.website ? `<a class="btn" href="${esc(p.website)}" target="_blank" rel="noopener">Website ↗</a>` : ''}${p.sourceUrl ? `<a class="btn" href="${esc(p.sourceUrl)}" target="_blank" rel="noopener">Original post ↗</a>` : ''}</div>
       ${w ? `<div class="addtrip" style="margin-top:16px">${tlist.length ? `<b>Add to a trip</b><div class="row"><select class="inp" id="atTrip" aria-label="Trip">${tlist.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select><select class="inp" id="atDay" aria-label="Day"></select><button class="btn primary small" type="button" id="atGo">Add</button></div>` : `<b>Planning a trip?</b><span class="small">Make one, then add this place to a day.</span>`}
@@ -378,15 +507,14 @@ function renderEditor(id){
     ${mode === 'link' ? `
       ${state.sample ? '' : '<p class="note">Claude isn’t available right now, so links can’t be read. You can still type the place in.</p>'}
       <label class="f"><span>Link</span><input class="inp" id="lUrl" type="url" inputmode="url" placeholder="https://www.tiktok.com/@…/video/…" autocomplete="off"></label>
-      <label class="f"><span>What is it? <b>(helps a lot for TikTok and Instagram)</b></span><input class="inp" id="lName" placeholder="e.g. Cliff jumping at Ponta da Piedade, Lagos" autocomplete="off"></label>
-      <label class="f"><span>Caption or notes (optional)</span><textarea class="inp" id="lCap" placeholder="Paste the caption, or anything you remember: the town, the name on the sign…"></textarea></label>
-      <div class="f"><span class="muted small">Screenshots (optional): the location tag, the caption, a sign. Up to 4.</span>
+      <label class="f"><span>Caption (optional, but it helps a lot for TikTok and Instagram, which can’t be read from outside)</span><textarea class="inp" id="lCap" placeholder="Paste the post’s caption. It often lists every place."></textarea></label>
+      <div class="f"><span class="muted small">Screenshots (optional): the places named in the video, location tags, the caption. Up to 4.</span>
         <div class="row"><label class="btn small"><input type="file" id="lShots" accept="image/*" multiple hidden>Add screenshots</label><div class="shots" id="shots"></div></div></div>
-      <div class="row"><button class="btn primary" type="button" id="lGo" ${state.sample ? '' : 'disabled'}>Save and fill in with Claude</button><span class="muted small">${esc(importsLine())}</span></div>`
+      <div class="row"><button class="btn primary" type="button" id="lGo" ${state.sample ? '' : 'disabled'}>Find the places</button><span class="muted small">${esc(importsLine())}</span></div>`
     : `
       <div class="formgrid">${field('title', 'Name', 'e.g. Pena Palace')}
         <label class="f"><span>Kind</span><select class="inp" id="f_kind">${KINDS.map(k => `<option${kindOf(d) === k ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select></label></div>
-      <div class="formgrid">${field('city', 'Town or city', 'Sintra')}${field('area', 'Region, island or park', 'Lisbon coast')}${field('country', 'Country', 'Portugal')}</div>
+      <div class="formgrid">${field('city', 'Town or city', 'Sintra')}${field('area', 'Region', 'Algarve')}${field('country', 'Country', 'Portugal')}</div>
       <label class="f"><span>What is it?</span><textarea class="inp" id="f_summary" placeholder="A sentence or two">${esc(d.summary || '')}</textarea></label>
       <div class="formgrid"><label class="f"><span>Why go (one per line)</span><textarea class="inp" id="f_why">${esc((d.why || []).join('\n'))}</textarea></label>
         <label class="f"><span>Tips (one per line)</span><textarea class="inp" id="f_tips">${esc((d.tips || []).join('\n'))}</textarea></label></div>
@@ -405,7 +533,7 @@ function renderEditor(id){
     $('#lShots').onchange = e => { state.shots = [...state.shots, ...e.target.files].filter(f => /^image\//.test(f.type)).slice(0, 4); e.target.value = ''; draw(); };
     draw();
     $('#lGo').onclick = async () => { const b = $('#lGo'); b.disabled = true; const shots = state.shots; state.shots = [];
-      try{ await quickSave($('#lUrl').value, $('#lName').value, $('#lCap').value, shots); }catch(err){ toast('Couldn’t save: ' + (err.message || 'try again')); b.disabled = false; } };
+      try{ await startImport($('#lUrl').value, $('#lCap').value, shots); }catch(err){ toast('Couldn’t read it: ' + (err.message || 'try again')); b.disabled = false; } };
     return;
   }
   let photo = null, dropPhoto = false;
@@ -429,7 +557,7 @@ function renderEditor(id){
     }catch(err){ b.disabled = false; b.textContent = 'Save'; toast('Couldn’t save: ' + (err.message || 'try again')); }
   };
 }
-function importsLine(){ const i = window.NextStopWeb.imports(); return i.unlimited ? '' : i.left != null ? i.left + ' of ' + i.limit + ' free imports left this week' : ''; }
+function importsLine(){ const i = window.NextStopWeb.imports(); return i.unlimited ? '' : i.left != null ? i.left + ' of ' + i.limit + ' free link imports left this week (one link counts once, however many places it has)' : ''; }
 
 /* ---------- trips ---------- */
 function tripCover(t){ for(const it of Object.values(t.items || {})){ const p = it && byId(it.placeId); if(p && p.photoId) return p.photoId; } return ''; }
@@ -729,6 +857,7 @@ async function start(){
   $('#bookName').textContent = bk.list.length > 1 ? state.bookName : '';
   const err = () => { view.innerHTML = '<p class="status">Couldn’t load your trip book. Check your connection and refresh.</p>'; };
   state.db.collection('books/' + state.book + '/places').onSnapshot(s => { state.places = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(p => p && p.createdAt); state.loadedP = true; schedule(); }, err);
+  state.db.collection('books/' + state.book + '/imports').onSnapshot(s => { state.imports = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(m => m && m.createdAt); schedule(); }, () => {});
   state.db.collection('books/' + state.book + '/trips').onSnapshot(s => { state.trips = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => t && t.createdAt); state.loadedT = true; schedule(); }, err);
   state.sampleReady = window.claude.use('sample').then(s => { state.sample = s || null; state.claude = s ? 'on' : 'off'; schedule(); }).catch(() => { state.claude = 'off'; });
   $('#acctBtn').onclick = $('#bnAcct').onclick = () => window.NextStopWeb.openAccount();

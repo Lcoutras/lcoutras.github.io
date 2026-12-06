@@ -213,11 +213,11 @@ Deno.serve(async (req: Request) => {
   const lim = (v: unknown, d: number) => { const n = Number(v); return Number.isFinite(n) ? Math.min(d, Math.max(1, Math.round(n))) : d; };
   const fast = !!body.fast; // a quick draft: the small model, no web search
   const tools = body.web && !fast
-    ? [{ type: "web_search_20260209", name: "web_search", max_uses: lim(body.maxSearch, 5) }, { type: "web_fetch_20260209", name: "web_fetch", max_uses: lim(body.maxFetch, 4) }]
+    ? [{ type: "web_search_20260209", name: "web_search", max_uses: lim(body.maxSearch, 8) }, { type: "web_fetch_20260209", name: "web_fetch", max_uses: lim(body.maxFetch, 6) }]
     : undefined;
   // For lookups, research is the job: without this, Claude sometimes answers from memory.
   const system = tools
-    ? "You are the travel researcher for a shared trip-planning app. Before you describe any place you always use web_search to confirm it is real and find current details (exact name, location, prices, hours, booking needs, best time to go), and web_fetch to read the best one or two pages, such as the official site or a reputable guide. Never answer from memory alone. List the pages you used in basedOn."
+    ? "You are the travel researcher for a shared trip-planning app. Before you describe any place you always use web_search to confirm it is real and find current details (exact name, location, prices, hours, booking needs, best time to go), and web_fetch to read the best one or two pages, such as the official site or a reputable guide. Never answer from memory alone. When a link covers many places, read the link first, list every place it recommends, and search to confirm the ones whose name or location is unclear. List the pages you used in basedOn."
     : undefined;
   const client = new Anthropic({ apiKey });
   try {
@@ -245,7 +245,7 @@ Deno.serve(async (req: Request) => {
       if (tools && body.nudge !== false && !searched && !nudged && response.stop_reason === "end_turn") {
         nudged = true;
         messages.push({ role: "assistant", content: response.content as Anthropic.Beta.BetaContentBlockParam[] });
-        messages.push({ role: "user", content: "You answered without searching. Use web_search now to confirm this place and find its current details (official site first, then a reputable guide), read the best page with web_fetch, then send the complete JSON again based on what you found, with basedOn listing those pages." });
+        messages.push({ role: "user", content: "You answered without searching. Use web_search now to confirm the place or places and find their current details (official site first, then a reputable guide), read the best page with web_fetch, then send the complete JSON again based on what you found, with basedOn listing those pages." });
         continue;
       }
       break;

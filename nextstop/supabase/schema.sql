@@ -388,7 +388,7 @@ begin
   select * into r from ns_imports where user_id = u and import_key = import_id;
   select count(*) into used from ns_imports where user_id = u and week = wk;
   if r.import_key is not null then   -- this import already started: more steps of the same place
-    if r.calls >= 15 then raise exception 'import_calls'; end if;
+    if r.calls >= 40 then raise exception 'import_calls'; end if;
     update ns_imports set calls = calls + 1 where user_id = u and import_key = import_id;
     return jsonb_build_object('left', greatest(0, lim - used), 'limit', lim);
   end if;

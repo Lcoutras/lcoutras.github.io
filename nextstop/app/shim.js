@@ -277,7 +277,7 @@
     return out;
   }
   const sample = async (input, opts = {}) => {
-    const r = await callClaude({ prompt: toPrompt(input), images: await toImages(opts.images), web: !!opts.web, ...(opts.importId ? { import_id: opts.importId } : {}), ...(opts.fast ? { fast: true } : {}), ...(opts.web ? { effort: 'low', maxSearch: 3, maxFetch: 2 } : {}) });
+    const r = await callClaude({ prompt: toPrompt(input), images: await toImages(opts.images), web: !!opts.web, ...(opts.importId ? { import_id: opts.importId } : {}), ...(opts.fast ? { fast: true } : {}), ...(opts.web ? { effort: opts.effort || 'low', maxSearch: opts.maxSearch || 3, maxFetch: opts.maxFetch || 2 } : {}) });
     const text = r.text || '';
     if(typeof opts.onText === 'function'){ try{ opts.onText({ text, delta: text }); }catch{} }
     return { text, truncated: !!r.truncated };
