@@ -113,6 +113,25 @@ async function getJson(u: string): Promise<any> {
   const r = await fetchLimited(new URL(u), 1_000_000, "application/json"); if (!r) return null;
   try { return JSON.parse(new TextDecoder().decode(r.bytes)); } catch { return null; }
 }
+/* Map coordinates for saved places, from OpenStreetMap's place search (Nominatim): one request a second, as its rules ask.
+   Each place tries its full name first ("Pena Palace, Sintra, Portugal"), then just the town. */
+type GeoAsk = { id: string; q: string[] };
+async function geocode(asks: GeoAsk[]): Promise<{ id: string; lat: number; lng: number; exact: boolean }[]> {
+  const out: { id: string; lat: number; lng: number; exact: boolean }[] = [];
+  let last = 0;
+  const one = async (q: string) => {
+    const wait = 1100 - (Date.now() - last); if (wait > 0) await new Promise((r) => setTimeout(r, wait)); last = Date.now();
+    const j = await getJson("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=" + encodeURIComponent(q));
+    const r = Array.isArray(j) && j[0]; const lat = r ? Number(r.lat) : NaN, lng = r ? Number(r.lon) : NaN;
+    return isFinite(lat) && isFinite(lng) ? { lat, lng } : null;
+  };
+  const started = Date.now();
+  for (const a of asks) {
+    if (Date.now() - started > 40000) break;            // stay well inside the function's time limit; the app asks again for the rest
+    for (const [i, q] of a.q.entries()) { const hit = await one(q).catch(() => null); if (hit) { out.push({ id: a.id, ...hit, exact: i === 0 }); break; } }
+  }
+  return out;
+}
 async function wikiImages(place: string): Promise<Found[]> {
   const q = place.replace(/[^\p{L}\p{N} ,'&.-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 120); if (!q) return [];
   const name = q.split(",")[0].trim();
@@ -231,7 +250,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return reply(405, { code: "invalid_argument", message: "POST only" });
 
-  let body: { prompt?: string; images?: { media_type: string; data: string }[]; ping?: boolean; web?: boolean; photos?: string[]; dish?: string; place?: string; effort?: string; maxSearch?: number; maxFetch?: number; nudge?: boolean; fast?: boolean; import_id?: string; link?: string };
+  let body: { prompt?: string; images?: { media_type: string; data: string }[]; ping?: boolean; web?: boolean; photos?: string[]; dish?: string; place?: string; effort?: string; maxSearch?: number; maxFetch?: number; nudge?: boolean; fast?: boolean; import_id?: string; link?: string; geocode?: { id?: string; q?: string[] }[] };
   try { body = await req.json(); } catch { return reply(400, { code: "invalid_argument", message: "Bad JSON" }); }
 
   // Only a signed-in person's own token gets in.
@@ -252,6 +271,10 @@ Deno.serve(async (req: Request) => {
     return null;
   };
 
+  if (Array.isArray(body.geocode)) {
+    const asks = body.geocode.slice(0, 25).map((a) => ({ id: String(a && a.id || "").slice(0, 60), q: (Array.isArray(a && a.q) ? a.q : []).map((x) => String(x).replace(/[\r\n]/g, " ").slice(0, 200)).filter(Boolean).slice(0, 3) })).filter((a) => a.id && a.q.length);
+    return ok200({ places: await geocode(asks) });
+  }
   if (Array.isArray(body.photos)) { const over = await charge(); if (over) return over; }
   if (Array.isArray(body.photos)) return ok200({ photos: await findPhotos(body.photos.map(String), Deno.env.get("ANTHROPIC_API_KEY"), String(body.dish || "").slice(0, 120), String(body.place || "").slice(0, 200)) });
 

@@ -38,6 +38,7 @@ const whereOf = p => { const out = []; for(const x of [p.city, p.area, p.country
 const titleKey = t => String(t || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/^(the|a|an)\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
 /* Group places by country, then by region inside each country. Countries and regions with more places come first. */
 const regionOf = p => String(p.area || p.city || '').trim();
+const abc = (a, b) => titleKey(a).localeCompare(titleKey(b)) || String(a || '').localeCompare(String(b || ''));
 function byCountryRegion(list){
   const cs = new Map(), known = new Map();   /* a place with no region joins the region of another place in the same town */
   for(const p of [...list, ...state.places]) if(p.area && p.city) known.set(titleKey(p.country) + '|' + titleKey(p.city), String(p.area).trim());
@@ -46,8 +47,10 @@ function byCountryRegion(list){
     if(!cs.has(ck)) cs.set(ck, { name: c, regions: new Map(), n: 0 }); const C = cs.get(ck); C.n++;
     if(!C.regions.has(rk)) C.regions.set(rk, { name: r, items: [] }); C.regions.get(rk).items.push({ p, i }); }
   const last = n => /^(Somewhere else|Other places)$/.test(n) ? 1 : 0;
-  return [...cs.values()].sort((a, b) => last(a.name) - last(b.name) || b.n - a.n || a.name.localeCompare(b.name))
-    .map(C => ({ name: C.name, n: C.n, regions: [...C.regions.values()].sort((a, b) => last(a.name) - last(b.name) || b.items.length - a.items.length || a.name.localeCompare(b.name)) }));
+  /* everything in alphabetical order: countries, then states or regions, then the places in each ("Somewhere else" and "Other places" go last) */
+  return [...cs.values()].sort((a, b) => last(a.name) - last(b.name) || abc(a.name, b.name))
+    .map(C => ({ name: C.name, n: C.n, regions: [...C.regions.values()].sort((a, b) => last(a.name) - last(b.name) || abc(a.name, b.name))
+      .map(R => ({ ...R, items: R.items.slice().sort((x, y) => abc(x.p.title, y.p.title)) })) }));
 }
 const FLAGS = { 'united states': 'US', usa: 'US', 'united kingdom': 'GB', uk: 'GB', england: 'GB', scotland: 'GB', wales: 'GB', portugal: 'PT', spain: 'ES', france: 'FR', italy: 'IT', greece: 'GR', germany: 'DE', japan: 'JP', mexico: 'MX', canada: 'CA', iceland: 'IS', indonesia: 'ID', thailand: 'TH', vietnam: 'VN', croatia: 'HR', switzerland: 'CH', austria: 'AT', netherlands: 'NL', ireland: 'IE', norway: 'NO', australia: 'AU', 'new zealand': 'NZ', peru: 'PE', morocco: 'MA', turkey: 'TR', turkiye: 'TR', 'costa rica': 'CR', brazil: 'BR', argentina: 'AR', chile: 'CL', colombia: 'CO', 'south korea': 'KR', china: 'CN', india: 'IN', egypt: 'EG', 'south africa': 'ZA', philippines: 'PH', malta: 'MT', belgium: 'BE', denmark: 'DK', sweden: 'SE', finland: 'FI', 'czech republic': 'CZ', czechia: 'CZ', hungary: 'HU', poland: 'PL', slovenia: 'SI', montenegro: 'ME', albania: 'AL', cyprus: 'CY', 'united arab emirates': 'AE', jordan: 'JO', 'sri lanka': 'LK', maldives: 'MV', cambodia: 'KH', singapore: 'SG', malaysia: 'MY', taiwan: 'TW', kenya: 'KE', tanzania: 'TZ', jamaica: 'JM', 'puerto rico': 'PR', 'dominican republic': 'DO', bahamas: 'BS', ecuador: 'EC', bolivia: 'BO', guatemala: 'GT', belize: 'BZ', panama: 'PA', cuba: 'CU', estonia: 'EE', latvia: 'LV', lithuania: 'LT', romania: 'RO', bulgaria: 'BG', georgia: 'GE', 'saudi arabia': 'SA', oman: 'OM', qatar: 'QA', israel: 'IL', nepal: 'NP', fiji: 'FJ', 'french polynesia': 'PF' };
 const flagOf = c => { const m = FLAGS[titleKey(c)]; return m ? String.fromCodePoint(...[...m].map(ch => 0x1F1A5 + ch.charCodeAt(0))) + ' ' : ''; };
@@ -101,7 +104,7 @@ function claudeErr(e){
 }
 const SCHEMA = `{"title": the place's real name (or a short name for the adventure, e.g. "Sunrise hike up Mount Batur"),
 "kind": one of ${KINDS.map(k => JSON.stringify(k)).join(', ')},
-"city": the town or nearest town, "area": for the United States ALWAYS the state's full name (e.g. "California", "Florida"), never a city, county or metro area; elsewhere the region of the country a traveler plans around (e.g. "Algarve", "Tuscany", "Hokkaido", "Bali", "Scottish Highlands", "Lisbon area"; for a big city use the city's name), spelled the same way for every place in that region, "country": the country, in English,
+"city": the town or nearest town, "area": for the United States ALWAYS the state's full name (e.g. "California", "Florida"), never a city, county or metro area; elsewhere the region of the country a traveler plans around (e.g. "Algarve", "Tuscany", "Hokkaido", "Bali", "Scottish Highlands", "Lisbon area"; for a big city use the city's name), spelled the same way for every place in that region, "country": the country, in English, "lat": the place's latitude as a number and "lng": its longitude as a number (the place itself, to 4 decimals; your best estimate if you aren't sure),
 "summary": one or two plain sentences on what it is and what you do there,
 "why": [up to 3 short reasons it's worth going],
 "tips": [up to 4 short practical tips: when to go or arrive, what to bring or wear, what to order, how to beat the crowds, how to get there],
@@ -156,6 +159,8 @@ function fieldsFrom(out){
   if(out.kind) f.kind = KINDS.includes(out.kind) ? out.kind : 'Other';
   for(const k of ['city', 'area', 'country', 'duration', 'bestTime', 'costNote', 'bookingNote', 'address', 'hours']) if(s(out[k])) f[k] = s(out[k]);
   if(isUS(f.country)){ const st = usState(f); if(st) f.area = st; }
+  const lat = Number(out.lat), lng = Number(out.lng);
+  if(isFinite(lat) && isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat || lng)){ f.lat = Math.round(lat * 1e5) / 1e5; f.lng = Math.round(lng * 1e5) / 1e5; f.geo = 'claude'; }
   if(s(out.summary)) f.summary = s(out.summary, 700);
   if(arr(out.why, 3).length) f.why = arr(out.why, 3);
   if(arr(out.tips, 4).length) f.tips = arr(out.tips, 4);
@@ -314,6 +319,85 @@ async function saveFromImport(m, picks){
   findPhotosFor(ids, m.imp);
   return ids;
 }
+/* ---------- map coordinates ----------
+   New places get them from Claude; anything without them is looked up on OpenStreetMap by the server, 25 at a time. */
+const hasXY = p => p && isFinite(p.lat) && isFinite(p.lng) && p.lat !== null && p.lng !== null && p.lat !== '' && p.lng !== '';
+const geoBusy = new Set();
+async function ensureCoords(places){
+  if(!canWrite() || !window.NextStopWeb || !window.NextStopWeb.geocode) return 0;
+  const week = Date.now() - 7 * 864e5;
+  const todo = places.filter(p => p && !hasXY(p) && !geoBusy.has(p.id) && !((p.geoMiss || 0) > week) && (p.title || p.city));
+  let found = 0;
+  for(let i = 0; i < todo.length; i += 25){
+    const batch = todo.slice(i, i + 25); batch.forEach(p => geoBusy.add(p.id));
+    const asks = batch.map(p => ({ id: p.id, q: [[p.title, p.city || p.area, p.country], [p.city, p.area, p.country], [p.area, p.country]].map(a => a.filter(Boolean).join(', ')).filter((x, j, arr) => x && arr.indexOf(x) === j) }));
+    let got = []; try{ got = await window.NextStopWeb.geocode(asks); }catch{ batch.forEach(p => geoBusy.delete(p.id)); break; }
+    const byPid = new Map(got.map(g => [g.id, g]));
+    await Promise.all(batch.map(p => { const g = byPid.get(p.id); geoBusy.delete(p.id);
+      if(g){ found++; return bdoc('places/' + p.id).update({ lat: g.lat, lng: g.lng, geo: g.exact ? 'osm' : 'osm-town' }).catch(() => {}); }
+      return bdoc('places/' + p.id).update({ geoMiss: Date.now() }).catch(() => {}); }));
+  }
+  return found;
+}
+/* The map: Leaflet, shipped with the app, and OpenStreetMap tiles. One map element is kept and moved into each new page,
+   so a background sync redrawing the page doesn't throw away where you've panned or zoomed. */
+const KIND_HUE = { 'Sight': 28, 'Arts & museums': 280, 'Outdoors': 130, 'Beach': 190, 'Food & drink': 4, 'Nightlife': 320, 'Stay': 220, 'Activity': 45, 'Shopping': 340, 'Day trip': 160, 'Other': 210 };
+const DAY_HUES = [8, 210, 140, 280, 40, 180, 330, 95, 250, 20];
+let leafletP = null;
+const loadLeaflet = () => leafletP || (leafletP = new Promise((res, rej) => {
+  if(window.L) return res(window.L);
+  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'vendor/leaflet/leaflet.css'; document.head.append(css);
+  const js = document.createElement('script'); js.src = 'vendor/leaflet/leaflet.js'; js.onload = () => res(window.L); js.onerror = () => { leafletP = null; rej(new Error('map')); }; document.head.append(js);
+}));
+const mapKeep = { el: null, map: null, layer: null, key: '' };
+async function drawMap(hostSel, key, draw){
+  const host = $(hostSel); if(!host) return;
+  let L; try{ L = await loadLeaflet(); }catch{ host.innerHTML = '<p class="status">The map couldn’t load. Check your connection.</p>'; return; }
+  if(!$(hostSel)) return;
+  if(!mapKeep.el){ mapKeep.el = document.createElement('div'); mapKeep.el.className = 'leafmap';
+    mapKeep.map = L.map(mapKeep.el, { zoomControl: true, worldCopyJump: true }).setView([30, 0], 2);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' }).addTo(mapKeep.map);
+    mapKeep.layer = L.layerGroup().addTo(mapKeep.map); }
+  $(hostSel).replaceChildren(mapKeep.el); mapKeep.map.invalidateSize();
+  mapKeep.layer.clearLayers();
+  const pts = draw(L, mapKeep.layer) || [];
+  if(mapKeep.key !== key){ mapKeep.key = key;
+    if(pts.length === 1) mapKeep.map.setView(pts[0], 13); else if(pts.length) mapKeep.map.fitBounds(L.latLngBounds(pts).pad(0.15), { maxZoom: 14 }); }
+  setTimeout(() => mapKeep.map && mapKeep.map.invalidateSize(), 60);
+}
+const pinIcon = (L, hue, text, big) => L.divIcon({ className: '', html: `<span class="pin${big ? ' big' : ''}" style="--h:${hue}"><b>${text}</b></span>`, iconSize: [30, 30], iconAnchor: [15, 30], popupAnchor: [0, -28] });
+const pinPopup = p => `<a class="popl" href="#/p/${esc(p.id)}"><b>${esc(p.title || 'Untitled')}</b></a><br><small>${esc([KIND_ICON[kindOf(p)] + ' ' + kindOf(p), p.city || p.area].filter(Boolean).join(' · '))}</small>`;
+function placesMap(list, key){
+  const on = list.filter(hasXY), off = list.filter(p => !hasXY(p));
+  const note = $('#mapNote');
+  if(note) note.textContent = off.length ? `${off.length} place${off.length === 1 ? ' isn’t' : 's aren’t'} on the map yet${canWrite() ? ': finding where they are…' : '.'}` : '';
+  drawMap('#map', key, (L, layer) => on.map(p => { L.marker([p.lat, p.lng], { icon: pinIcon(L, KIND_HUE[kindOf(p)] ?? 210, KIND_ICON[kindOf(p)]), title: p.title }).bindPopup(pinPopup(p)).addTo(layer); return [p.lat, p.lng]; }));
+  if(off.length && canWrite()) ensureCoords(off).then(n => { if(!n && note) note.textContent = `${off.length} place${off.length === 1 ? ' couldn’t' : 's couldn’t'} be found on the map. Adding an address on Edit helps.`; });
+}
+/* "Plan a trip here": make a trip from the places you're looking at and let Claude sort them into days */
+function planTripHere(places, name){
+  places = places.slice(0, 60);
+  if(!places.length){ toast('Nothing here to plan yet'); return; }
+  const n = places.length, days = Math.max(1, Math.min(30, Math.ceil(n / 3)));
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<form class="panel" role="dialog" aria-modal="true" aria-label="Plan a trip here"><h3>Plan a trip: ${esc(name)}</h3>
+    <p class="muted small">${n} place${n === 1 ? '' : 's'} go into a new trip${state.sample ? ', and Claude sorts them into days along a route that doesn’t double back' : ''}. You can change anything after.</p>
+    <label class="f"><span>Trip name</span><input class="inp" id="ptName" value="${esc(name)}" maxlength="80"></label>
+    <div class="formgrid"><label class="f"><span>How many days</span><input class="inp" id="ptDays" type="number" min="1" max="30" value="${days}"></label>
+      <label class="f"><span>First day (optional)</span><input class="inp" id="ptStart" type="date"></label></div>
+    <div class="row"><button class="btn primary" type="submit">Plan it</button><button class="btn" type="button" data-n>Cancel</button></div></form>`;
+  document.body.append(m);
+  const close = () => m.remove();
+  m.onclick = e => { if(e.target === m || e.target.closest('[data-n]')) close(); };
+  m.querySelector('#ptDays').focus();
+  m.querySelector('form').onsubmit = async e => { e.preventDefault(); const b = m.querySelector('[type=submit]'); b.disabled = true;
+    const nDays = Math.max(1, Math.min(30, +m.querySelector('#ptDays').value || days)), start = m.querySelector('#ptStart').value;
+    const end = start ? iso(new Date(fromIso(start).getTime() + (nDays - 1) * 864e5 + 3600e3)) : '';
+    const id = newId('t'), items = {}; places.forEach((p, i) => { items[newId('i')] = { day: '', order: i, placeId: p.id, time: '' }; });
+    try{ await bdoc('trips/' + id).set({ name: m.querySelector('#ptName').value.trim() || name, destination: name, start: start || '', end, nDays, items, packing: {}, notes: '', addedBy: state.me, createdAt: Date.now() });
+      close(); if(state.sample && n >= 2) state.autoSort = id; location.hash = '#/t/' + id; }
+    catch(err){ toast('Couldn’t create it: ' + (err.message || 'try again')); b.disabled = false; } };
+}
 /* Photos for newly saved places, a few at a time, in the background */
 async function findPhotosFor(ids, imp){
   const queue = ids.slice();
@@ -431,7 +515,7 @@ view.addEventListener('focusout', () => setTimeout(() => { if(dirty && !editing(
 const route = () => location.hash.replace(/^#\/?/, '').split('?')[0].split('/').map(decodeURIComponent);
 function render(){
   const r = route(); const sx = window.scrollX, sy = window.scrollY, same = render.last === location.hash; render.last = location.hash;
-  const tab = r[0] === 'trips' || r[0] === 't' ? 'trips' : r[0] === 'add' ? 'add' : 'ideas';
+  const tab = r[0] === 'trips' || r[0] === 't' ? 'trips' : r[0] === 'add' ? 'add' : r[0] === 'map' ? 'map' : 'ideas';
   $$('[data-tab]').forEach(a => { if(a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   $('#addBtn').hidden = $('#bnAdd').hidden = !canWrite();
   if(!state.loadedP || !state.loadedT){ view.innerHTML = '<p class="status"><span class="spin"></span> Opening your trip book…</p>'; return; }
@@ -441,8 +525,8 @@ function render(){
   else if(r[0] === 'i' && r[1]) renderImport(r[1]);
   else if(r[0] === 'e' && r[1]) renderEditor(r[1]);
   else if(r[0] === 'trips') renderTrips();
-  else if(r[0] === 'c' || r[0] === 'all') renderIdeas();
-  else if(r[0] === 't' && r[1]){ if(r[2] === 'pack') renderPack(r[1]); else if(r[2] === 'go') renderGo(r[1], r[3]); else if(r[2] === 'edit') renderTripEdit(r[1]); else renderTrip(r[1]); }
+  else if(r[0] === 'c' || r[0] === 'all' || r[0] === 'map') renderIdeas();
+  else if(r[0] === 't' && r[1]){ if(r[2] === 'pack') renderPack(r[1]); else if(r[2] === 'go') renderGo(r[1], r[3]); else if(r[2] === 'edit') renderTripEdit(r[1]); else if(r[2] === 'map') renderTripMap(r[1]); else renderTrip(r[1]); }
   else renderIdeas();
   if(same) window.scrollTo(sx, sy); else window.scrollTo(0, 0);
   if(r[0] !== 't' || r[2] !== 'go') releaseWake();
@@ -509,7 +593,7 @@ function renderIdeas(){
   const r = route(), w = canWrite();
   state.lastList = location.hash || '#/';
   /* Kind chips count what's in the part of the world you're looking at, so in Naples "Food & drink · 4" means four in Naples */
-  const scope = (() => { const g = byCountryRegion(filteredNoKind()); if(r[0] !== 'c' || !r[1]) return g.flatMap(C => C.regions.flatMap(R => R.items.map(x => x.p)));
+  const scope = (() => { const g = byCountryRegion(filteredNoKind()); if((r[0] !== 'c' && r[0] !== 'map') || !r[1]) return g.flatMap(C => C.regions.flatMap(R => R.items.map(x => x.p)));
     const C = g.find(x => titleKey(x.name) === titleKey(r[1])); if(!C) return [];
     const R = r[2] ? C.regions.find(x => titleKey(x.name) === titleKey(r[2])) : null; if(!R) return r[2] ? [] : C.regions.flatMap(R => R.items.map(x => x.p));
     const city = r[3] ? cityGroups(R).find(x => titleKey(x.name) === titleKey(r[3])) : null; return (city || R).items.map(x => x.p); })();
@@ -519,16 +603,25 @@ function renderIdeas(){
   const kindChips = chipKinds.length > 1 || f.kinds.length ? `<div class="chips kinds" role="group" aria-label="Show only">${[['', 'All kinds', !f.kinds.length], ...chipKinds.map(k => [k, KIND_ICON[k] + ' ' + k + ' · ' + (kindN.get(k) || 0), f.kinds.includes(k)])]
       .map(([k, t, on]) => `<button class="chip" type="button" data-kind="${esc(k)}" aria-pressed="${on}">${esc(t)}</button>`).join('')}</div>` : '';
   const qNote = qKinds.size ? `<p class="muted small qnote">Showing only ${[...qKinds].map(k => KIND_ICON[k] + ' ' + esc(k)).join(', ')} because of “${esc(f.q.trim())}”.</p>` : '';
+  const where = r[0] === 'c' || r[0] === 'map' ? r.slice(1).filter(Boolean) : [];
+  const listHref = where.length ? '#/c/' + where.map(encodeURIComponent).join('/') : '#/', mapHref = '#/map' + where.map(x => '/' + encodeURIComponent(x)).join('');
+  const hereActs = r[0] === 'all' ? '' : `<div class="hereacts">${r[0] === 'map' ? `<a class="btn small" href="${listHref}">☰ List</a>` : `<a class="btn small" href="${mapHref}">🗺️ Map</a>`}${w ? `<button class="btn small" type="button" id="planHere">✈️ Plan a trip here</button>` : ''}</div>`;
   const tools = `<div class="tools"><input class="inp search" id="q" type="search" placeholder="Search: food naples, museums, beaches…" value="${esc(f.q)}" aria-label="Search">
-      <select class="inp" id="fStatus" aria-label="Show"><option value="">Everything</option><option value="want"${f.status === 'want' ? ' selected' : ''}>Haven’t been yet</option><option value="been"${f.status === 'been' ? ' selected' : ''}>Been there</option><option value="fav"${f.status === 'fav' ? ' selected' : ''}>Favorites</option><option value="unplanned"${f.status === 'unplanned' ? ' selected' : ''}>Not in a trip yet</option></select></div>` + kindChips + qNote;
+      <select class="inp" id="fStatus" aria-label="Show"><option value="">Everything</option><option value="want"${f.status === 'want' ? ' selected' : ''}>Haven’t been yet</option><option value="been"${f.status === 'been' ? ' selected' : ''}>Been there</option><option value="fav"${f.status === 'fav' ? ' selected' : ''}>Favorites</option><option value="unplanned"${f.status === 'unplanned' ? ' selected' : ''}>Not in a trip yet</option></select></div>` + kindChips + qNote + hereActs;
   const hint = w && state.sample && noPhoto().length ? `<p class="photohint"><span>${noPhoto().length} idea${noPhoto().length === 1 ? ' has' : 's have'} no photo yet.</span><button class="btn small" type="button" id="findPh">Find photos</button></p>` : '';
   const list = filtered();                              /* search, been/favorites filters apply at every level */
+  const inScope = new Set(scope.map(p => p.id)), here = list.filter(p => inScope.has(p.id));   /* what this page shows: the map and "Plan a trip here" use it */
   const groups = byCountryRegion(list);
   const findC = c => groups.find(C => titleKey(C.name) === titleKey(c));
   const crumbs = parts => `<nav class="crumbs" aria-label="Where you are">${parts.map(([t, h], i) => i === parts.length - 1 ? `<span aria-current="page">${esc(t)}</span>` : `<a href="${h}">${esc(t)}</a>`).join('<i aria-hidden="true">›</i>')}</nav>`;
   const cHref = C => '#/c/' + encodeURIComponent(C.name), rHref = (C, R) => cHref(C) + '/' + encodeURIComponent(R.name);
   let body;
-  if(r[0] === 'all'){                                  /* everything, newest first */
+  if(r[0] === 'map'){                                  /* every place on a map, same filters */
+    const title = where.length ? where[where.length - 1] : 'All your places';
+    body = crumbs([['All countries', '#/'], ...where.map((x, i) => [x, '#/c/' + where.slice(0, i + 1).map(encodeURIComponent).join('/')]), ['Map', '']])
+      + `<div class="lvhead"><h1>🗺️ ${esc(title)}</h1><span class="muted">${here.length} place${here.length === 1 ? '' : 's'}</span></div>` + tools
+      + `<div class="mapbox" id="map"></div><p class="muted small" id="mapNote"></p>`;
+  } else if(r[0] === 'all'){                                  /* everything, newest first */
     body = crumbs([['All countries', '#/'], ['Newest first', '']]) + tools + `<div class="grid">${list.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map(cardHTML).join('')}</div>`;
   } else if(r[0] === 'c' && r[1]){
     const C = findC(r[1]);
@@ -559,8 +652,10 @@ function renderIdeas(){
     body = `<div class="sechead"><h2>Where you want to go</h2><a class="muted small" href="#/all">Newest first →</a></div>` + tools + hint
       + (groups.length ? `<div class="tiles big">${groups.map(C => tileHTML(flagOf(C.name) + C.name, C.regions.flatMap(R => R.items.map(x => x.p)), cHref(C), C.regions.length + (isUS(C.name) ? (C.regions.length === 1 ? ' state' : ' states') : (C.regions.length === 1 ? ' region' : ' regions')))).join('')}</div>` : '<p class="status">Nothing matches that filter.</p>');
   }
-  view.innerHTML = (r[0] === 'c' || r[0] === 'all' ? '' : banner) + body;
+  view.innerHTML = (r[0] === 'c' || r[0] === 'all' || r[0] === 'map' ? '' : banner) + body;
   wireQuick();
+  if(r[0] === 'map') placesMap(here, location.hash.split('?')[0] + '|' + f.q + '|' + f.kinds.join() + '|' + f.status);
+  const ph = $('#planHere'); if(ph) ph.onclick = () => planTripHere(here, where.length ? where[where.length - 1] : here.length && new Set(here.map(p => p.country)).size === 1 ? here[0].country : 'My trip');
   const fp = $('#findPh'); if(fp) fp.onclick = () => findMissingPhotos(fp);
   const q = $('#q'); if(q){ q.addEventListener('input', e => { f.q = e.target.value; clearTimeout(renderIdeas.t); renderIdeas.t = setTimeout(() => { if(!$('#q')) return; renderIdeas(); const n = $('#q'); if(n){ n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 250); }); }
   const st = $('#fStatus'); if(st) st.onchange = e => { f.status = e.target.value; renderIdeas(); };
@@ -579,7 +674,7 @@ function cityGroups(R){
   const m = new Map();
   for(const x of R.items){ const name = String(x.p.city || '').trim() || 'Around ' + R.name, k = titleKey(name);
     if(!m.has(k)) m.set(k, { name, items: [] }); m.get(k).items.push(x); }
-  return [...m.values()].sort((a, b) => b.items.length - a.items.length || a.name.localeCompare(b.name));
+  return [...m.values()].sort((a, b) => (/^Around /.test(a.name) - /^Around /.test(b.name)) || abc(a.name, b.name));
 }
 function wireQuick(){
   const q = $('#quick'); if(!q) return;
@@ -766,7 +861,7 @@ function tripHead(t, sub){
   return `<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div>
   <div class="triphead"><div><h1>${esc(t.name || 'Trip')}</h1><div class="muted">${esc([t.destination, tripDates(t)].filter(Boolean).join(' · '))}${cd ? ` · <span class="countdown">${esc(cd)}</span>` : ''}</div></div>
     ${canWrite() ? `<div class="row"><a class="btn small" href="#/t/${esc(t.id)}/edit">Edit trip</a></div>` : ''}</div>
-  <nav class="subtabs" aria-label="Trip sections"><a href="#/t/${esc(t.id)}" ${sub === 'plan' ? 'aria-current="page"' : ''}>Plan</a><a href="#/t/${esc(t.id)}/pack" ${sub === 'pack' ? 'aria-current="page"' : ''}>Packing${npack.length ? ' · ' + done + '/' + npack.length : ''}</a><a href="#/t/${esc(t.id)}/go" ${sub === 'go' ? 'aria-current="page"' : ''}>On the day</a></nav>`;
+  <nav class="subtabs" aria-label="Trip sections"><a href="#/t/${esc(t.id)}" ${sub === 'plan' ? 'aria-current="page"' : ''}>Plan</a><a href="#/t/${esc(t.id)}/pack" ${sub === 'pack' ? 'aria-current="page"' : ''}>Packing${npack.length ? ' · ' + done + '/' + npack.length : ''}</a><a href="#/t/${esc(t.id)}/map" ${sub === 'map' ? 'aria-current="page"' : ''}>Map</a><a href="#/t/${esc(t.id)}/go" ${sub === 'go' ? 'aria-current="page"' : ''}>On the day</a></nav>`;
 }
 const notFoundTrip = () => { view.innerHTML = '<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div><p class="status">This trip isn’t here anymore.</p>'; };
 function matchesDest(t, p){
@@ -845,6 +940,25 @@ function renderTrip(id){
   view.querySelectorAll('[data-time]').forEach(b => b.onclick = () => setTime(t, b.dataset.time));
   wireDrag(t);
   const sd = $('#sortDays'); if(sd) sd.onclick = () => sortIntoDays(t, sd);
+  if(state.autoSort === id){ state.autoSort = null; if(sd) setTimeout(() => sortIntoDays(t, sd), 50); }
+}
+/* The trip on a map: each day its own colour, stops numbered in order and joined by a line */
+function renderTripMap(id){
+  const t = tripById(id); if(!t) return notFoundTrip();
+  const keys = dayKeys(t);
+  const days = [...keys.map((k, i) => ({ k, label: 'Day ' + (i + 1) + (fromIso(k) ? ' · ' + fmt(k) : ''), hue: DAY_HUES[i % DAY_HUES.length], list: itemsOf(t, k) })), { k: '', label: 'Not scheduled', hue: null, list: itemsOf(t, '') }]
+    .map(d => ({ ...d, places: d.list.map(it => it.placeId && byId(it.placeId)).filter(Boolean) })).filter(d => d.places.length);
+  const all = days.flatMap(d => d.places), off = all.filter(p => !hasXY(p));
+  view.innerHTML = tripHead(t, 'map') + (all.length ? `<div class="maplegend" role="list">${days.map(d => `<span role="listitem"><i style="--h:${d.hue ?? 0}"${d.hue == null ? ' class="grey"' : ''}></i>${esc(d.label)} · ${d.places.length}</span>`).join('')}</div>
+    <div class="mapbox" id="map"></div><p class="muted small" id="mapNote">${off.length ? `${off.length} place${off.length === 1 ? ' isn’t' : 's aren’t'} on the map yet.` : 'Numbers show the order of each day’s stops. Tap a pin for the place.'}</p>`
+    : '<p class="status">Add places to this trip to see them on a map.</p>');
+  if(!all.length) return;
+  drawMap('#map', 'trip|' + id, (L, layer) => { const pts = [];
+    for(const d of days){ const xy = d.places.filter(hasXY); const color = d.hue == null ? '#8a96a0' : `hsl(${d.hue} 70% 42%)`;
+      if(d.k && xy.length > 1) L.polyline(xy.map(p => [p.lat, p.lng]), { color, weight: 3, opacity: .75, dashArray: '6 6' }).addTo(layer);
+      xy.forEach(p => { const n = d.places.indexOf(p) + 1; L.marker([p.lat, p.lng], { icon: pinIcon(L, d.hue ?? 210, d.k ? n : '•', !!d.k), title: p.title }).bindPopup(`<small>${esc(d.label)}${d.k ? ' · stop ' + n : ''}</small><br>` + pinPopup(p)).addTo(layer); pts.push([p.lat, p.lng]); }); }
+    return pts; });
+  if(off.length && canWrite()) ensureCoords(off);
 }
 async function moveItem(t, iid, day){
   const list = itemsOf(t, day).filter(x => x.iid !== iid);
@@ -886,17 +1000,20 @@ async function sortIntoDays(t, btn){
   const entries = Object.entries(t.items || {}).filter(([, it]) => it && it.placeId && byId(it.placeId));
   if(entries.length < 2){ toast('Add at least two places first'); return; }
   const places = entries.map(([iid, it]) => ({ iid, p: byId(it.placeId), it }));
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Planning…';
+  await Promise.race([ensureCoords(places.map(x => x.p)), sleep(25000)]).catch(() => {});      /* coordinates make the route */
+  places.forEach(x => { x.p = byId(x.p.id) || x.p; });
   const reg = regionsById(places.map(x => x.p)), regOf = p => (reg.get(p.id) || {}).region || '?';
   const regions = [...new Set(places.map(x => regOf(x.p)))];
   const notes = Object.values(t.items || {}).filter(it => it && !it.placeId && keys.includes(it.day)).map(it => `${it.day}: ${it.text}${it.time ? ' at ' + it.time : ''}`);
   const prompt = `Plan the days of a trip in a travel app.
 Trip: ${t.name || ''}${t.destination ? ', ' + t.destination : ''}.
 Days (use these keys exactly): ${keys.map((k, i) => `"${k}" = Day ${i + 1}${fromIso(k) ? ' (' + fmt(k, { weekday: 'long', month: 'long', day: 'numeric' }) + ')' : ''}`).join('; ')}.
-${notes.length ? 'Fixed notes already on some days (plan around them):\n' + notes.join('\n') + '\n' : ''}Places to fit in (key: name | region | kind | where | time needed | best time | opening hours | booking):
-${places.map(({ iid, p, it }) => `${iid}: ${p.title} | ${regOf(p)} | ${kindOf(p)} | ${whereOf(p) || '?'} | ${p.duration || '?'} | ${p.bestTime || '?'} | ${p.hours || '?'} | ${p.bookAhead ? 'book ahead' : '-'}${keys.includes(it.day) ? ' | now on ' + it.day : ''}`).join('\n')}
-Plan by region. ${regions.length > 1 ? `The places are in ${regions.length} regions (${regions.join(', ')}). Give each region its own block of consecutive days, roughly in proportion to how much there is to do there, and order the regions along a sensible route so the traveller never doubles back. Never put places from two regions on the same day, except on a travel day between two neighbouring regions. ` : ''}Inside a region, group places that are near each other (same city or area) on the same day, keep every day realistic (roughly 6 to 9 hours of plans plus meals and travel time), put restaurants and bars at meal or evening times, sunrise and sunset spots at the right time of day, respect opening hours and closed days, and spread the biggest things across the trip. A place that is far from the rest (a day trip) can have a day to itself. Leave a place out only if it truly can't fit.
+${notes.length ? 'Fixed notes already on some days (plan around them):\n' + notes.join('\n') + '\n' : ''}Places to fit in (key: name | region | latitude,longitude | kind | where | time needed | best time | opening hours | booking):
+${places.map(({ iid, p, it }) => `${iid}: ${p.title} | ${regOf(p)} | ${hasXY(p) ? (+p.lat).toFixed(4) + ',' + (+p.lng).toFixed(4) : '?'} | ${kindOf(p)} | ${whereOf(p) || '?'} | ${p.duration || '?'} | ${p.bestTime || '?'} | ${p.hours || '?'} | ${p.bookAhead ? 'book ahead' : '-'}${keys.includes(it.day) ? ' | now on ' + it.day : ''}`).join('\n')}
+Plan by region. ${regions.length > 1 ? `The places are in ${regions.length} regions (${regions.join(', ')}). Give each region its own block of consecutive days, roughly in proportion to how much there is to do there, and order the regions along a sensible route so the traveller never doubles back. Never put places from two regions on the same day, except on a travel day between two neighbouring regions. ` : ''}Inside a region, group places that are near each other (same city or area) on the same day. Use the coordinates: list each day's stops in the order to visit them along an efficient route with no zig-zagging, and start each day near where the previous day ended, keep every day realistic (roughly 6 to 9 hours of plans plus meals and travel time), put restaurants and bars at meal or evening times, sunrise and sunset spots at the right time of day, respect opening hours and closed days, and spread the biggest things across the trip. A place that is far from the rest (a day trip) can have a day to itself. Leave a place out only if it truly can't fit.
 Return ONLY JSON: {"days": {"<day key>": [{"key": place key, "time": "HH:MM" 24-hour start time}]}, "unscheduled": [place keys], "note": "one or two plain sentences explaining which days go to which region and why"}`;
-  btn.disabled = true; const old = btn.textContent; btn.innerHTML = '<span class="spin"></span> Planning…';
+  const old = 'Sort into days';
   let out; try{ out = await state.sample.json(prompt, {}); }catch(e){ toast(claudeErr(e)); btn.disabled = false; btn.textContent = old; return; }
   btn.disabled = false; btn.textContent = old;
   const valid = new Set(places.map(x => x.iid)), plan = {}, seen = new Set();

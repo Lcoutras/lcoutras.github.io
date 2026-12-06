@@ -63,7 +63,7 @@ header.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--b
 @media (max-width:760px){
   .tabs,.header-actions{display:none}
   .toprow{min-height:54px}
-  .bottomnav{display:grid;grid-template-columns:repeat(4,1fr);position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--surface);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px))}
+  .bottomnav{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--surface);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px))}
   .bottomnav a,.bottomnav button{display:grid;justify-items:center;gap:1px;font-size:.72rem;font-weight:600;color:var(--muted);text-decoration:none;border:0;background:transparent;padding:4px 0;cursor:pointer}
   .bottomnav span{font-size:1.25rem;line-height:1.1}
   .bottomnav [aria-current="page"]{color:var(--accent)}
@@ -342,3 +342,16 @@ a.chip{text-decoration:none;display:inline-flex;align-items:center}
 .findkinds span{font-size:.84rem;color:#f4efe6;opacity:.85;margin-right:2px}
 .findkinds button{background:rgba(244,239,230,.08);border:1px solid rgba(244,239,230,.35);color:#f4efe6;border-radius:999px;padding:3px 10px;font:inherit;font-size:.8rem;cursor:pointer;white-space:nowrap}
 .findkinds button[aria-pressed="true"]{background:#f4efe6;color:var(--band,#17384f);border-color:#f4efe6;font-weight:600}
+/* Map */
+.hereacts{display:flex;gap:8px;flex-wrap:wrap;margin:-6px 0 16px}
+.mapbox{height:min(68vh,620px);min-height:340px;border-radius:16px;overflow:hidden;border:1px solid var(--line);background:var(--sea-soft);margin-bottom:8px}
+.leafmap{width:100%;height:100%}
+.pin{display:grid;place-items:center;width:30px;height:30px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:hsl(var(--h) 70% 45%);border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.pin b{transform:rotate(45deg);font-size:14px;line-height:1;color:#fff;font-weight:700;font-family:var(--body)}
+.pin.big b{font-size:13px}
+.leaflet-popup-content{font:14px/1.4 var(--body);margin:10px 14px}
+.leaflet-popup-content .popl{color:var(--sea);text-decoration:none}
+.maplegend{display:flex;flex-wrap:wrap;gap:8px 14px;margin:0 0 10px;font-size:.88rem}
+.maplegend span{display:inline-flex;align-items:center;gap:6px}
+.maplegend i{width:12px;height:12px;border-radius:50%;background:hsl(var(--h) 70% 45%)}
+.maplegend i.grey{background:#8a96a0}
