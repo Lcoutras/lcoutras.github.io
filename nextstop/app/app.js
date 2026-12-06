@@ -213,6 +213,20 @@ async function savePlace(fields){
    (books/<id>/imports/<id>): Claude finds every place in it, you tick the ones you want, and each becomes
    its own idea. The whole link counts as one import, however many places it has. */
 const alreadySaved = f => state.places.find(p => titleKey(p.title) === titleKey(f.title) && (!f.country || !p.country || titleKey(p.country) === titleKey(f.country)));
+const askSearch = (query, imp) => {
+  const prompt = `Someone typed this into the search box of a travel app: "${query.slice(0, 300)}"
+If it names one particular place (for example "Mount Everest", "Pena Palace", "Noma Copenhagen"), return just that place; if the name could mean several places, return the most famous one.
+If it asks for ideas (for example "best beaches in the Algarve", "things to do in Kyoto", "where to eat in Mexico City", "hikes near Denver"), use web_search to find what reputable guides and travelers recommend most, and return the best 6 to 12 distinct places, best first.
+Use web_search to confirm each place's real name, location and current details.
+Return ONLY a JSON object:
+{"source": "a short title for what was searched, e.g. 'Mount Everest' or 'Best beaches in the Algarve'",
+ "places": [ one object per place, each with these keys:
+${SCHEMA}
+ ]}
+Keep every place's text short. If it isn't something a traveler could visit or do, return {"error": "short reason"}.`;
+  const opts = { web: true, importId: imp, maxSearch: 6, maxFetch: 3 };
+  return state.sample.json(prompt, opts).catch(async e => { if(e && e.code === 'rate_limited'){ await sleep(20000); return state.sample.json(prompt, opts); } throw e; });
+};
 function askList(url, caption, images, imp){
   const prompt = `Someone saved a link in a travel app. It may be about one place, or it may be a list or a video covering many places (for example "12 hidden beaches in the Algarve", "where to eat in Tokyo", "a 5-day Iceland road trip"). Find EVERY distinct place, restaurant, stay, sight, hike or experience it recommends, and describe each one for planning a trip.
 Link: ${url || '(none)'}
@@ -229,13 +243,17 @@ Keep every place's text short. If the link can't be read and nothing else says w
   return state.sample.json(prompt, opts).catch(async e => { if(e && e.code === 'rate_limited'){ await sleep(20000); return state.sample.json(prompt, opts); } throw e; });
 }
 const reading = new Set();
+/* A link, or words: "Mount Everest", "best beaches in the Algarve" */
+const isLinky = t => /^https?:\/\//i.test(t) || (/^\S+\.[a-z]{2,}(\/\S*)?$/i.test(t) && !!normUrl(t));
 async function startImport(url, caption, images){
-  url = normUrl(url); caption = String(caption || '').trim().slice(0, 6000); images = images || [];
-  if(!url && !caption && !images.length){ toast('Paste a link first'); return; }
+  const typed = String(url || '').trim(); let query = '';
+  if(typed && !isLinky(typed)){ query = typed.slice(0, 300); url = ''; } else url = normUrl(typed);
+  caption = String(caption || '').trim().slice(0, 6000); images = images || [];
+  if(!url && !query && !caption && !images.length){ toast('Paste a link or type a place first'); return; }
   if(state.claude === 'checking') await Promise.race([state.sampleReady, sleep(10000)]);   /* in the first moments after opening, wait for Claude */
   if(!state.sample){ toast('Claude isn’t available right now. You can still type places in yourself.'); return; }
   const id = newId('m');
-  await bdoc('imports/' + id).set({ url, platform: url ? platform(url) : '', caption, shots: images.length, status: 'reading', claim: Date.now(), imp: newImportId(), addedBy: state.me, createdAt: Date.now() });
+  await bdoc('imports/' + id).set({ url, query, platform: url ? platform(url) : '', caption, shots: images.length, status: 'reading', claim: Date.now(), imp: newImportId(), addedBy: state.me, createdAt: Date.now() });
   location.hash = '#/i/' + id;
   runImport(id, images);
 }
@@ -245,7 +263,7 @@ async function runImport(id, images){
   const up = patch => bdoc('imports/' + id).update(patch).catch(() => {});
   await up({ status: 'reading', claim: Date.now(), error: '' });
   try{
-    const out = await askList(m.url, m.caption || '', images || [], m.imp);
+    const out = m.query && !m.url && !(images || []).length ? await askSearch([m.query, m.caption].filter(Boolean).join('. '), m.imp) : await askList(m.url, m.caption || '', images || [], m.imp);
     const found = (out && Array.isArray(out.places) ? out.places : []).map(fieldsFrom).filter(f => f.title).slice(0, 40);
     if(!found.length) await up({ status: 'failed', error: (out && out.error) ? String(out.error).slice(0, 300) : 'No places were found in this link.' });
     else await up({ status: 'ready', source: String((out && out.source) || '').slice(0, 160), places: found });
@@ -282,16 +300,24 @@ async function findMissingPhotos(btn){
 function importStrip(){
   const open = state.imports.filter(m => m.status === 'reading' || m.status === 'ready' || m.status === 'failed').sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   if(!open.length || !canWrite()) return '';
-  return `<div class="imports">${open.map(m => { const what = esc(m.source || (m.url ? hostOf(m.url) + ' link' : 'Your screenshots'));
-    const s = importBusy(m) ? `<span class="spin"></span> Reading ${what}…` : m.status === 'ready' ? `<b>${(m.places || []).length} place${(m.places || []).length === 1 ? '' : 's'} found</b> in ${what}` : `<span class="bad">Couldn’t read ${what}</span>`;
+  return `<div class="imports">${open.map(m => { const what = esc(m.source || (m.query ? '“' + m.query + '”' : m.url ? hostOf(m.url) + ' link' : 'Your screenshots'));
+    const s = importBusy(m) ? `<span class="spin"></span> ${m.query ? 'Searching for' : 'Reading'} ${what}…` : m.status === 'ready' ? `<b>${(m.places || []).length} place${(m.places || []).length === 1 ? '' : 's'} found</b> ${m.query ? 'for' : 'in'} ${what}` : `<span class="bad">Couldn’t ${m.query ? 'find' : 'read'} ${what}</span>`;
     return `<a class="impchip${m.status === 'ready' ? ' ready' : ''}" href="#/i/${esc(m.id)}">${s}<span class="go">${m.status === 'ready' ? 'Review →' : importBusy(m) ? '' : 'Fix →'}</span></a>`; }).join('')}</div>`;
 }
 function renderImport(id){
   const m = state.imports.find(x => x.id === id);
   if(!m){ view.innerHTML = '<div class="backbar"><a class="btn small" href="#/">← All ideas</a></div><p class="status">This link isn’t here anymore.</p>'; return; }
   const back = '<div class="backbar"><a class="btn small" href="#/">← All ideas</a></div>';
-  const src = m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.platform || hostOf(m.url))} ↗</a>` : 'your screenshots';
-  if(importBusy(m)){ view.innerHTML = back + `<div class="box readbox"><h1><span class="spin"></span> Finding the places…</h1><p>Claude is reading ${src} and checking each place it mentions. A list of many places can take a minute or two.</p><p class="muted small">You can keep browsing. Keep Next Stop open until it finishes; the list will wait for you on the Ideas page.</p></div>`; return; }
+  const src = m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.platform || hostOf(m.url))} ↗</a>` : m.query ? 'Search' : 'your screenshots';
+  if(importBusy(m)){ view.innerHTML = back + `<div class="box readbox"><h1><span class="spin"></span> ${m.query ? 'Searching…' : 'Finding the places…'}</h1><p>${m.query ? `Claude is searching the web for “${esc(m.query)}” and checking the details of each place. This usually takes under a minute.` : `Claude is reading ${src} and checking each place it mentions. A list of many places can take a minute or two.`}</p><p class="muted small">You can keep browsing. Keep Next Stop open until it finishes; the list will wait for you on the Ideas page.</p></div>`; return; }
+  if((m.status === 'failed' || m.status === 'reading') && m.query && !m.url){
+    view.innerHTML = back + `<div class="box readbox editor"><h1>Nothing found</h1><p class="note">${esc(m.status === 'reading' ? 'The search stopped part way (the app was closed or lost its connection).' : (m.error || 'Something went wrong.'))}</p>
+      <label class="f"><span>Search for</span><input class="inp" id="rQ" value="${esc(m.query)}" placeholder="A place, or an idea like “waterfalls in Iceland”"></label>
+      <div class="row"><button class="btn primary" type="button" id="rGo">Search again</button><button class="btn ghost danger" type="button" id="rDrop">Forget this search</button></div></div>`;
+    $('#rGo').onclick = async () => { const q = $('#rQ').value.trim().slice(0, 300); if(!q) return; await bdoc('imports/' + id).update({ query: q }).catch(() => {}); m.query = q; runImport(id, []); render(); };
+    $('#rDrop').onclick = async () => { await bdoc('imports/' + id).delete().catch(() => {}); location.hash = '#/'; };
+    return;
+  }
   if(m.status === 'failed' || m.status === 'reading'){
     const err = m.status === 'reading' ? 'Reading stopped part way (the app was closed or lost its connection).' : (m.error || 'Something went wrong.');
     view.innerHTML = back + `<div class="box readbox editor"><h1>Couldn’t find the places</h1><p class="note">${esc(err)}</p>
@@ -400,8 +426,8 @@ function filtered(){
 }
 function renderIdeas(){
   const all = state.places, f = state.f;
-  const banner = canWrite() ? `<section class="banner"><div><h2>Found somewhere amazing?</h2><p>Paste a link from TikTok, Instagram, YouTube or any website. Next Stop finds every place in it, even a list of twenty, and you pick which to keep.</p></div>
-    <form class="linkbox" id="quick" novalidate><div class="row"><input class="inp" id="qUrl" type="url" inputmode="url" placeholder="Paste a link…" autocomplete="off" aria-label="Link"><button class="btn primary" type="submit">Find places</button></div>
+  const banner = canWrite() ? `<section class="banner"><div><h2>Found somewhere amazing?</h2><p>Paste a link from TikTok, Instagram, Facebook, YouTube or any website, or just type a place (“Mount Everest”) or an idea (“best beaches in the Algarve”). Claude finds the places and you pick which to keep.</p></div>
+    <form class="linkbox" id="quick" novalidate><div class="row"><input class="inp" id="qUrl" type="text" enterkeyhint="search" placeholder="Paste a link, or type a place…" autocomplete="off" aria-label="Link, place or idea"><button class="btn primary" type="submit">Find places</button></div>
       <a href="#/add" style="color:#f4efe6;font-size:.86rem;opacity:.85">Add the caption or screenshots, or type a place in yourself →</a></form></section>` + importStrip() : '';
   if(!all.length){
     view.innerHTML = banner + `<div class="empty"><h2>Your idea board is empty</h2><p>Save the places you keep seeing: a hike, a beach bar, a ryokan, a food market. When you plan a trip, they’ll be waiting.</p>
