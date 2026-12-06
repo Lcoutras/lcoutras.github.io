@@ -349,7 +349,7 @@ const loadLeaflet = () => leafletP || (leafletP = new Promise((res, rej) => {
   const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'vendor/leaflet/leaflet.css'; document.head.append(css);
   const js = document.createElement('script'); js.src = 'vendor/leaflet/leaflet.js'; js.onload = () => res(window.L); js.onerror = () => { leafletP = null; rej(new Error('map')); }; document.head.append(js);
 }));
-const mapKeep = { el: null, map: null, layer: null, key: '' };
+const mapKeep = { el: null, map: null, layer: null, key: '', n: 0 };
 async function drawMap(hostSel, key, draw){
   const host = $(hostSel); if(!host) return;
   let L; try{ L = await loadLeaflet(); }catch{ host.innerHTML = '<p class="status">The map couldn’t load. Check your connection.</p>'; return; }
@@ -361,9 +361,11 @@ async function drawMap(hostSel, key, draw){
   $(hostSel).replaceChildren(mapKeep.el); mapKeep.map.invalidateSize();
   mapKeep.layer.clearLayers();
   const pts = draw(L, mapKeep.layer) || [];
-  if(mapKeep.key !== key){ mapKeep.key = key;
-    if(pts.length === 1) mapKeep.map.setView(pts[0], 13); else if(pts.length) mapKeep.map.fitBounds(L.latLngBounds(pts).pad(0.15), { maxZoom: 14 }); }
-  setTimeout(() => mapKeep.map && mapKeep.map.invalidateSize(), 60);
+  const fit = () => { if(pts.length === 1) mapKeep.map.setView(pts[0], 13); else if(pts.length) mapKeep.map.fitBounds(L.latLngBounds(pts).pad(0.15), { maxZoom: 14 }); };
+  const fresh = mapKeep.key !== key || mapKeep.n !== pts.length; mapKeep.key = key; mapKeep.n = pts.length;   /* refit when pins arrive, e.g. once places are located */
+  if(fresh) fit();
+  /* once the page has its final size (phones lay out a moment later), size the map again and, for a new view, refit it */
+  setTimeout(() => { if(!mapKeep.map) return; mapKeep.map.invalidateSize(); if(fresh) fit(); }, 120);
 }
 const pinIcon = (L, hue, text, big) => L.divIcon({ className: '', html: `<span class="pin${big ? ' big' : ''}" style="--h:${hue}"><b>${text}</b></span>`, iconSize: [30, 30], iconAnchor: [15, 30], popupAnchor: [0, -28] });
 const pinPopup = p => `<a class="popl" href="#/p/${esc(p.id)}"><b>${esc(p.title || 'Untitled')}</b></a><br><small>${esc([KIND_ICON[kindOf(p)] + ' ' + kindOf(p), p.city || p.area].filter(Boolean).join(' · '))}</small>`;
