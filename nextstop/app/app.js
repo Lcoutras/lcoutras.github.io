@@ -14,15 +14,15 @@ const newImportId = () => 'i' + Date.now().toString(36) + Math.random().toString
 
 const state = { db: null, user: null, assets: null, sample: null, claude: 'checking',
   book: '', bookName: '', role: '', me: '', places: [], trips: [], loadedP: false, loadedT: false,
-  f: { q: '', kind: '', country: '', status: '', sort: 'place' }, target: {}, stop: {}, shots: [], names: {}, imports: [], pick: {} };
+  f: { q: '', kinds: [], country: '', status: '', sort: 'place' }, target: {}, stop: {}, shots: [], names: {}, imports: [], pick: {} };
 const canWrite = () => state.role && state.role !== 'viewer';
 const bdoc = p => state.db.doc('books/' + state.book + '/' + p);
 const byId = id => state.places.find(p => p.id === id);
 const tripById = id => state.trips.find(t => t.id === id);
 
 /* ---------- small helpers ---------- */
-const KINDS = ['Sight', 'Outdoors', 'Beach', 'Food & drink', 'Nightlife', 'Stay', 'Activity', 'Shopping', 'Day trip', 'Other'];
-const KIND_ICON = { 'Sight': '🏛️', 'Outdoors': '🥾', 'Beach': '🏖️', 'Food & drink': '🍽️', 'Nightlife': '🍸', 'Stay': '🛏️', 'Activity': '🎟️', 'Shopping': '🛍️', 'Day trip': '🚗', 'Other': '📍' };
+const KINDS = ['Sight', 'Arts & museums', 'Outdoors', 'Beach', 'Food & drink', 'Nightlife', 'Stay', 'Activity', 'Shopping', 'Day trip', 'Other'];
+const KIND_ICON = { 'Sight': '🏛️', 'Arts & museums': '🎨', 'Outdoors': '🥾', 'Beach': '🏖️', 'Food & drink': '🍽️', 'Nightlife': '🍸', 'Stay': '🛏️', 'Activity': '🎟️', 'Shopping': '🛍️', 'Day trip': '🚗', 'Other': '📍' };
 const COSTS = ['Free', '$', '$$', '$$$', '$$$$'];
 const PACK_CATS = ['Clothes', 'Toiletries', 'Documents & money', 'Tech', 'Gear', 'Health', 'Other'];
 const kindOf = p => KINDS.includes(p && p.kind) ? p.kind : 'Other';
@@ -217,6 +217,7 @@ const askSearch = (query, imp) => {
   const prompt = `Someone typed this into the search box of a travel app: "${query.slice(0, 300)}"
 If it names one particular place (for example "Mount Everest", "Pena Palace", "Noma Copenhagen"), return just that place; if the name could mean several places, return the most famous one.
 If it asks for ideas (for example "best beaches in the Algarve", "things to do in Kyoto", "where to eat in Mexico City", "hikes near Denver"), use web_search to find what reputable guides and travelers recommend most, and return the best 6 to 12 distinct places, best first.
+Stick strictly to what was asked for: if they ask for food ("food experiences in Naples", "where to eat in Rome"), return only places to eat and drink, never sights, museums or beaches; if they ask for museums, return only museums and galleries; and so on. Stay inside the place they named (a city means that city, not the whole region).
 Use web_search to confirm each place's real name, location and current details.
 Return ONLY a JSON object:
 {"source": "a short title for what was searched, e.g. 'Mount Everest' or 'Best beaches in the Algarve'",
@@ -421,17 +422,39 @@ function cardHTML(p){
     ${p.been ? '<span class="beenflag">Been ✓</span>' : ''}
     <div class="cbody"><h3>${esc(p.title || 'Untitled')}</h3><div class="where">${esc(whereOf(p) || (p.platform ? 'From ' + p.platform : ''))}</div>${meta ? `<div class="meta">${meta}</div>` : ''}${fillNote(p)}</div></a>`;
 }
-function filtered(){
-  const f = state.f, q = f.q.trim().toLowerCase();
-  let list = state.places.filter(p => {
-    if(f.kind && kindOf(p) !== f.kind) return false;
+/* Words in the search box that mean a kind of place: "food naples" shows only food & drink in Naples */
+const KIND_WORDS = { 'Food & drink': 'food foods foodie eat eats eating restaurant restaurants dinner lunch breakfast brunch cafe cafes coffee bakery bakeries pizza pizzeria pasta gelato dessert desserts drink drinks wine winery wineries tapas street-food market-food',
+  'Sight': 'sight sights sightseeing landmark landmarks monument monuments church churches cathedral palace palaces castle castles ruins viewpoint viewpoints',
+  'Arts & museums': 'art arts museum museums gallery galleries exhibit exhibits exhibition culture cultural theater theatre opera',
+  'Outdoors': 'outdoors outdoor hike hikes hiking trail trails nature park parks mountain mountains lake lakes waterfall waterfalls',
+  'Beach': 'beach beaches swim swimming cove coves', 'Nightlife': 'nightlife club clubs bar bars cocktail cocktails pub pubs party',
+  'Stay': 'stay stays hotel hotels hostel hostels lodging resort resorts', 'Activity': 'activity activities tour tours class classes experience experiences',
+  'Shopping': 'shopping shop shops boutique boutiques souvenir souvenirs', 'Day trip': 'daytrip daytrips excursion excursions' };
+const KIND_OF_WORD = new Map(Object.entries(KIND_WORDS).flatMap(([k, ws]) => ws.split(' ').map(w => [w, k])));
+const STOP_WORDS = new Set('in at on near around the a an of and or for to best top good great things thing places place spots spot what where with'.split(' '));
+function parseQuery(q){
+  const words = titleKey(q).replace(/day trips?/g, 'daytrip').split(/[^a-z0-9&'-]+/).filter(w => w && !STOP_WORDS.has(w));
+  const kinds = new Set(), rest = [];
+  for(const w of words){ const k = KIND_OF_WORD.get(w); if(k) kinds.add(k); else rest.push(w); }
+  return { kinds, words: rest };
+}
+/* Every filter except the kind chips: search words, been/favorites. The chips count against this. */
+function filteredNoKind(){
+  const f = state.f, pq = parseQuery(f.q);
+  return state.places.filter(p => {
     if(f.country && (p.country || '') !== f.country) return false;
     if(f.status === 'want' && p.been) return false;
     if(f.status === 'been' && !p.been) return false;
     if(f.status === 'fav' && !p.favorite) return false;
     if(f.status === 'unplanned' && inTrips(p.id).length) return false;
-    if(q && ![p.title, p.city, p.area, p.country, p.summary, p.kind, p.myNotes, (p.tips || []).join(' ')].join(' ').toLowerCase().includes(q)) return false;
+    if(pq.kinds.size && !pq.kinds.has(kindOf(p))) return false;
+    if(pq.words.length){ const hay = titleKey([p.title, p.city, p.area, p.country, p.summary, p.kind, p.myNotes, (p.tips || []).join(' '), (p.why || []).join(' ')].join(' '));
+      if(!pq.words.every(w => hay.includes(w))) return false; }
     return true; });
+}
+function filtered(){
+  const f = state.f;
+  let list = filteredNoKind().filter(p => !f.kinds.length || f.kinds.includes(kindOf(p)));
   const by = { recent: (a, b) => (b.createdAt || 0) - (a.createdAt || 0), name: (a, b) => (a.title || '').localeCompare(b.title || ''),
     place: (a, b) => (a.city || '').localeCompare(b.city || '') || (a.title || '').localeCompare(b.title || '') };
   return list.sort(by[f.sort] || by.recent);
@@ -448,8 +471,19 @@ function renderIdeas(){
   }
   const r = route(), w = canWrite();
   state.lastList = location.hash || '#/';
-  const tools = `<div class="tools"><input class="inp search" id="q" type="search" placeholder="Search places, cities, tips…" value="${esc(f.q)}" aria-label="Search">
-      <select class="inp" id="fStatus" aria-label="Show"><option value="">Everything</option><option value="want"${f.status === 'want' ? ' selected' : ''}>Haven’t been yet</option><option value="been"${f.status === 'been' ? ' selected' : ''}>Been there</option><option value="fav"${f.status === 'fav' ? ' selected' : ''}>Favorites</option><option value="unplanned"${f.status === 'unplanned' ? ' selected' : ''}>Not in a trip yet</option></select></div>`;
+  /* Kind chips count what's in the part of the world you're looking at, so in Naples "Food & drink · 4" means four in Naples */
+  const scope = (() => { const g = byCountryRegion(filteredNoKind()); if(r[0] !== 'c' || !r[1]) return g.flatMap(C => C.regions.flatMap(R => R.items.map(x => x.p)));
+    const C = g.find(x => titleKey(x.name) === titleKey(r[1])); if(!C) return [];
+    const R = r[2] ? C.regions.find(x => titleKey(x.name) === titleKey(r[2])) : null; if(!R) return r[2] ? [] : C.regions.flatMap(R => R.items.map(x => x.p));
+    const city = r[3] ? cityGroups(R).find(x => titleKey(x.name) === titleKey(r[3])) : null; return (city || R).items.map(x => x.p); })();
+  const kindN = new Map(); for(const p of scope) kindN.set(kindOf(p), (kindN.get(kindOf(p)) || 0) + 1);
+  const qKinds = parseQuery(f.q).kinds;
+  const chipKinds = KINDS.filter(k => kindN.has(k) || f.kinds.includes(k));
+  const kindChips = chipKinds.length > 1 || f.kinds.length ? `<div class="chips kinds" role="group" aria-label="Show only">${[['', 'All kinds', !f.kinds.length], ...chipKinds.map(k => [k, KIND_ICON[k] + ' ' + k + ' · ' + (kindN.get(k) || 0), f.kinds.includes(k)])]
+      .map(([k, t, on]) => `<button class="chip" type="button" data-kind="${esc(k)}" aria-pressed="${on}">${esc(t)}</button>`).join('')}</div>` : '';
+  const qNote = qKinds.size ? `<p class="muted small qnote">Showing only ${[...qKinds].map(k => KIND_ICON[k] + ' ' + esc(k)).join(', ')} because of “${esc(f.q.trim())}”.</p>` : '';
+  const tools = `<div class="tools"><input class="inp search" id="q" type="search" placeholder="Search: food naples, museums, beaches…" value="${esc(f.q)}" aria-label="Search">
+      <select class="inp" id="fStatus" aria-label="Show"><option value="">Everything</option><option value="want"${f.status === 'want' ? ' selected' : ''}>Haven’t been yet</option><option value="been"${f.status === 'been' ? ' selected' : ''}>Been there</option><option value="fav"${f.status === 'fav' ? ' selected' : ''}>Favorites</option><option value="unplanned"${f.status === 'unplanned' ? ' selected' : ''}>Not in a trip yet</option></select></div>` + kindChips + qNote;
   const hint = w && state.sample && noPhoto().length ? `<p class="photohint"><span>${noPhoto().length} idea${noPhoto().length === 1 ? ' has' : 's have'} no photo yet.</span><button class="btn small" type="button" id="findPh">Find photos</button></p>` : '';
   const list = filtered();                              /* search, been/favorites filters apply at every level */
   const groups = byCountryRegion(list);
@@ -464,7 +498,9 @@ function renderIdeas(){
     if(!C) body = crumbs([['All countries', '#/'], [r[1], '']]) + tools + '<p class="status">Nothing here matches. Try clearing the search or filter.</p>';
     else {
       const R = r[2] ? C.regions.find(x => titleKey(x.name) === titleKey(r[2])) : C.regions.length === 1 ? C.regions[0] : null;
-      if(!R){                                          /* a country: its states or regions */
+      if(!R && r[2]){                                  /* the filters leave nothing in this region */
+        body = crumbs([['All countries', '#/'], [C.name, cHref(C)], [r[2], '']]) + `<div class="lvhead"><h1>${esc(r[2])}</h1></div>` + tools + '<p class="status">Nothing here matches. Tap “All kinds” or clear the search.</p>';
+      } else if(!R){                                   /* a country: its states or regions */
         const word = isUS(C.name) ? 'states' : 'regions';
         body = crumbs([['All countries', '#/'], [C.name, '']]) + `<div class="lvhead"><h1>${flagOf(C.name)}${esc(C.name)}</h1><span class="muted">${C.n} place${C.n === 1 ? '' : 's'} in ${C.regions.length} ${word}</span></div>`
           + tools + `<div class="tiles">${C.regions.map(R => tileHTML(R.name, R.items.map(x => x.p), rHref(C, R), cityLine(R))).join('')}</div>`;
@@ -491,6 +527,8 @@ function renderIdeas(){
   const fp = $('#findPh'); if(fp) fp.onclick = () => findMissingPhotos(fp);
   const q = $('#q'); if(q){ q.addEventListener('input', e => { f.q = e.target.value; clearTimeout(renderIdeas.t); renderIdeas.t = setTimeout(() => { if(!$('#q')) return; renderIdeas(); const n = $('#q'); if(n){ n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 250); }); }
   const st = $('#fStatus'); if(st) st.onchange = e => { f.status = e.target.value; renderIdeas(); };
+  $$('[data-kind]').forEach(b => b.onclick = () => { const k = b.dataset.kind;
+    f.kinds = !k ? [] : f.kinds.includes(k) ? f.kinds.filter(x => x !== k) : [...f.kinds, k]; renderIdeas(); });
 }
 const isUS = c => /^(united states( of america)?|usa|us|america)$/.test(titleKey(c));
 /* A tile: the best photo among its places, its name and a count */

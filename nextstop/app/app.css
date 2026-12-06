@@ -333,3 +333,7 @@ a.chip{text-decoration:none;display:inline-flex;align-items:center}
 .sbreg b{font-size:.88rem}
 .sbreg small{color:var(--muted);font-size:.74rem;margin-right:auto}
 .sbreg .btn{padding:2px 8px;font-size:.74rem}
+/* Ideas: kind chips under the search */
+.chips.kinds{margin:-4px 0 16px}
+.chips.kinds .chip{white-space:nowrap}
+.qnote{margin:-8px 0 14px}
