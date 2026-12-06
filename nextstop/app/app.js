@@ -101,7 +101,7 @@ function claudeErr(e){
 }
 const SCHEMA = `{"title": the place's real name (or a short name for the adventure, e.g. "Sunrise hike up Mount Batur"),
 "kind": one of ${KINDS.map(k => JSON.stringify(k)).join(', ')},
-"city": the town or nearest town, "area": for the United States the state's full name (e.g. "California"); elsewhere the region of the country a traveler plans around (e.g. "Algarve", "Tuscany", "Hokkaido", "Bali", "Scottish Highlands", "Lisbon area"; for a big city use the city's name), spelled the same way for every place in that region, "country": the country, in English,
+"city": the town or nearest town, "area": for the United States ALWAYS the state's full name (e.g. "California", "Florida"), never a city, county or metro area; elsewhere the region of the country a traveler plans around (e.g. "Algarve", "Tuscany", "Hokkaido", "Bali", "Scottish Highlands", "Lisbon area"; for a big city use the city's name), spelled the same way for every place in that region, "country": the country, in English,
 "summary": one or two plain sentences on what it is and what you do there,
 "why": [up to 3 short reasons it's worth going],
 "tips": [up to 4 short practical tips: when to go or arrive, what to bring or wear, what to order, how to beat the crowds, how to get there],
@@ -137,6 +137,17 @@ ${material(name, url, caption, 0)}
 Return ONLY compact JSON, no extra text: ${DRAFT_SCHEMA}
 If you can't tell what place it is, return {"error":"unknown"}.`, { fast: true, importId: imp });
 }
+/* US places are grouped by state, so "area" must be a state: fix "FL", or a city put where the state goes, using the address */
+const US_STATES = { AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', DC: 'District of Columbia', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming', PR: 'Puerto Rico' };
+const STATE_NAMES = new Map(Object.values(US_STATES).map(n => [titleKey(n), n]));
+function usState(f){
+  /* full state names anywhere; two-letter codes only in capitals and only from the area or the address ("LA" as a city means Los Angeles) */
+  const asState = (v, codes) => { const t = String(v || '').trim(); return (codes && /^[A-Z]{2}$/.test(t) && US_STATES[t]) || STATE_NAMES.get(titleKey(t)) || ''; };
+  const direct = asState(f.area, true); if(direct) return direct;
+  for(const [src, codes] of [[f.address, true], [f.city, false], [f.area, false]]){ const parts = String(src || '').split(/[,(]/).map(x => x.replace(/\d{5}(-\d{4})?|\)/g, '').trim());
+    for(const x of parts.reverse()){ const st = asState(x, codes) || asState(x.split(/\s+/)[0], codes); if(st) return st; } }
+  return '';
+}
 function fieldsFrom(out){
   const s = (v, n) => String(v == null ? '' : v).trim().slice(0, n || 300);
   const arr = (v, n) => (Array.isArray(v) ? v : []).map(x => s(x, 240)).filter(Boolean).slice(0, n);
@@ -144,6 +155,7 @@ function fieldsFrom(out){
   if(s(out.title)) f.title = s(out.title, 120);
   if(out.kind) f.kind = KINDS.includes(out.kind) ? out.kind : 'Other';
   for(const k of ['city', 'area', 'country', 'duration', 'bestTime', 'costNote', 'bookingNote', 'address', 'hours']) if(s(out[k])) f[k] = s(out[k]);
+  if(isUS(f.country)){ const st = usState(f); if(st) f.area = st; }
   if(s(out.summary)) f.summary = s(out.summary, 700);
   if(arr(out.why, 3).length) f.why = arr(out.why, 3);
   if(arr(out.tips, 4).length) f.tips = arr(out.tips, 4);
@@ -213,19 +225,21 @@ async function savePlace(fields){
    (books/<id>/imports/<id>): Claude finds every place in it, you tick the ones you want, and each becomes
    its own idea. The whole link counts as one import, however many places it has. */
 const alreadySaved = f => state.places.find(p => titleKey(p.title) === titleKey(f.title) && (!f.country || !p.country || titleKey(p.country) === titleKey(f.country)));
-const askSearch = (query, imp) => {
+const askSearch = (query, imp, exclude) => {
   const prompt = `Someone typed this into the search box of a travel app: "${query.slice(0, 300)}"
 If it names one particular place (for example "Mount Everest", "Pena Palace", "Noma Copenhagen"), return just that place; if the name could mean several places, return the most famous one.
-If it asks for ideas (for example "best beaches in the Algarve", "things to do in Kyoto", "where to eat in Mexico City", "hikes near Denver"), use web_search to find what reputable guides and travelers recommend most, and return the best 6 to 12 distinct places, best first.
+If it asks for ideas (for example "best beaches in the Algarve", "things to do in Kyoto", "where to eat in Mexico City", "hikes near Denver"), use web_search to find what reputable guides and travelers recommend most, and return many distinct places, best first: 15 to 25 for a broad ask (a whole country, a big city, several places, "things to do in Rome"), 8 to 15 for a narrow one ("rooftop bars in Lisbon"). Mix famous highlights with well-loved lesser-known spots.
+If it names more than one place (for example "Rome, France" or "Paris and London"), cover each of them, with a good share of places for each.
 Stick strictly to what was asked for: if they ask for food ("food experiences in Naples", "where to eat in Rome"), return only places to eat and drink, never sights, museums or beaches; if they ask for museums, return only museums and galleries; and so on. Stay inside the place they named (a city means that city, not the whole region).
-Use web_search to confirm each place's real name, location and current details.
+Use web_search to confirm each place's real name, location and current details.${exclude && exclude.length ? `
+They already have these, so return only OTHER places (aim for 15 more): ${exclude.slice(0, 120).join('; ')}.` : ''}
 Return ONLY a JSON object:
 {"source": "a short title for what was searched, e.g. 'Mount Everest' or 'Best beaches in the Algarve'",
  "places": [ one object per place, each with these keys:
 ${SCHEMA}
  ]}
 Keep every place's text short. If it isn't something a traveler could visit or do, return {"error": "short reason"}.`;
-  const opts = { web: true, importId: imp, maxSearch: 6, maxFetch: 3 };
+  const opts = { web: true, importId: imp, maxSearch: 8, maxFetch: 3 };
   return state.sample.json(prompt, opts).catch(async e => { if(e && e.code === 'rate_limited'){ await sleep(20000); return state.sample.json(prompt, opts); } throw e; });
 };
 function askList(url, caption, images, imp){
@@ -270,6 +284,21 @@ async function runImport(id, images){
     else await up({ status: 'ready', source: String((out && out.source) || '').slice(0, 160), places: found });
   }catch(e){ await up({ status: 'failed', error: claudeErr(e) }); }
   reading.delete(id);
+}
+/* "Find more": search again for places not already in the list, and add them to it */
+const findingMore = new Set();
+async function findMore(id){
+  const m = state.imports.find(x => x.id === id); if(!m || findingMore.has(id)) return;
+  findingMore.add(id); render();
+  try{
+    const have = m.places || [], seen = new Set(have.map(f => titleKey(f.title)));
+    const out = await askSearch([m.query, m.caption].filter(Boolean).join('. '), m.imp, have.map(f => f.title + (f.city ? ' (' + f.city + ')' : '')));
+    const extra = (out && Array.isArray(out.places) ? out.places : []).map(fieldsFrom).filter(f => f.title && !seen.has(titleKey(f.title)) && seen.add(titleKey(f.title)));
+    if(!extra.length) toast('No more places turned up. Try different words.');
+    else { const places = [...have, ...extra].slice(0, 80); const pick = state.pick[id]; if(pick) extra.forEach((f, j) => { if(!alreadySaved(f) && have.length + j < 80) pick.add(have.length + j); });
+      await bdoc('imports/' + id).update({ places }); m.places = places; toast('Found ' + extra.length + ' more'); }
+  }catch(e){ toast(claudeErr(e)); }
+  findingMore.delete(id); render();
 }
 const importBusy = m => m.status === 'reading' && (reading.has(m.id) || Date.now() - (m.claim || 0) < 240000);
 async function saveFromImport(m, picks){
@@ -347,7 +376,9 @@ function renderImport(id){
       <ul class="found">${R.items.map(({ p: f, i }) => `<li><label class="${picked.has(i) ? 'on' : ''}"><input type="checkbox" data-pick="${i}" ${picked.has(i) ? 'checked' : ''}>
       <span class="mini">${coverHTML(f)}</span>
       <span class="ft"><b>${esc(f.title)}</b><small>${esc([kindOf(f), f.city && titleKey(f.city) !== titleKey(R.name) ? f.city : '', f.cost, f.duration].filter(Boolean).join(' · '))}</small>${f.summary ? `<span>${esc(f.summary)}</span>` : ''}${dup[i] ? `<em>Already in your ideas</em>` : ''}${f.bookAhead ? '<em class="warn">Book ahead</em>' : ''}</span></label></li>`).join('')}</ul>`).join('')}</section>`).join('')}
+    ${m.query && !m.url ? `<div class="findmore"><button class="btn" type="button" id="more" ${findingMore.has(id) ? 'disabled' : ''}>${findingMore.has(id) ? '<span class="spin"></span> Finding more…' : '＋ Find more places'}</button><span class="muted small">Searches again for places that aren’t in this list. Same import, no extra charge.</span></div>` : ''}
     <div class="savebar"><button class="btn primary" type="button" id="saveSel"></button><button class="btn ghost danger" type="button" id="drop">Discard all</button></div>`;
+  const mb = $('#more'); if(mb) mb.onclick = () => findMore(id);
   const label = () => { const n = picked.size; const b = $('#saveSel'); b.textContent = n ? 'Save ' + n + ' place' + (n === 1 ? '' : 's') : 'Pick places to save'; b.disabled = !n; };
   const groupState = () => $$('[data-group]').forEach(g => { const ix = g.dataset.group.split(',').map(Number); const n = ix.filter(i => picked.has(i)).length; g.checked = n === ix.length; g.indeterminate = n > 0 && n < ix.length; });
   label(); groupState();
