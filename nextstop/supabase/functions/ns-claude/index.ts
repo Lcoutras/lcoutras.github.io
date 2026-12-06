@@ -136,6 +136,28 @@ async function findPhotos(urls: string[], apiKey?: string, dish?: string): Promi
   }
   return photos.slice(0, 4);
 }
+// What a link says about itself, read here before Claude starts: TikTok and YouTube share a post's caption or
+// title through their public oEmbed endpoints; other pages often carry it in their og: and description tags.
+// Facebook and Instagram usually return a login page, so this finds nothing there.
+const decodeEntities = (t: string) => t.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
+async function linkText(link: string): Promise<string> {
+  const page = safePage(link); if (!page) return "";
+  const h = page.hostname.toLowerCase();
+  const oembed = /(^|\.)tiktok\.com$/.test(h) ? `https://www.tiktok.com/oembed?url=${encodeURIComponent(page.toString())}`
+    : ytId(page) ? `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(page.toString())}` : "";
+  if (oembed) {
+    const r = await fetchLimited(new URL(oembed), 300_000, "application/json");
+    if (r) { try { const j = JSON.parse(new TextDecoder().decode(r.bytes)); const t = [j.title && `Caption/title: ${j.title}`, j.author_name && `By: ${j.author_name}`].filter(Boolean).join("\n"); if (t) return t.slice(0, 4000); } catch { /* not json */ } }
+  }
+  if (/(^|\.)(facebook\.com|fb\.watch|instagram\.com)$/.test(h)) return "";
+  const html = await fetchLimited(page, 1_500_000, "text/html");
+  if (!html || !/html/.test(html.type)) return "";
+  const doc = new TextDecoder().decode(html.bytes);
+  const tag = (re: RegExp) => { const m = doc.match(re); return m ? decodeEntities(m[1]).trim() : ""; };
+  const title = tag(/<meta[^>]+property=["']og:title["'][^>]*content=["']([^"']+)/i) || tag(/<title[^>]*>([^<]+)/i);
+  const desc = tag(/<meta[^>]+property=["']og:description["'][^>]*content=["']([^"']+)/i) || tag(/<meta[^>]+name=["']description["'][^>]*content=["']([^"']+)/i);
+  return [title && `Title: ${title}`, desc && `Description: ${desc}`].filter(Boolean).join("\n").slice(0, 4000);
+}
 // Claude looks at the candidates and puts the most inviting, best-framed picture of the place first.
 async function claudePick(photos: Photo[], apiKey: string, dish?: string): Promise<Photo[]> {
   const client = new Anthropic({ apiKey });
@@ -168,7 +190,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return reply(405, { code: "invalid_argument", message: "POST only" });
 
-  let body: { prompt?: string; images?: { media_type: string; data: string }[]; ping?: boolean; web?: boolean; photos?: string[]; dish?: string; effort?: string; maxSearch?: number; maxFetch?: number; nudge?: boolean; fast?: boolean; import_id?: string };
+  let body: { prompt?: string; images?: { media_type: string; data: string }[]; ping?: boolean; web?: boolean; photos?: string[]; dish?: string; effort?: string; maxSearch?: number; maxFetch?: number; nudge?: boolean; fast?: boolean; import_id?: string; link?: string };
   try { body = await req.json(); } catch { return reply(400, { code: "invalid_argument", message: "Bad JSON" }); }
 
   // Only a signed-in person's own token gets in.
@@ -196,12 +218,13 @@ Deno.serve(async (req: Request) => {
   if (!apiKey) return reply(503, { code: "not_configured", message: "Claude isn't switched on yet: the Anthropic API key hasn't been added." });
   if (body.ping) return ok200({ ok: true, model: MODEL });
 
-  const prompt = String(body.prompt || "").slice(0, 60000);
+  let prompt = String(body.prompt || "").slice(0, 60000);
   if (!prompt) return reply(400, { code: "invalid_argument", message: "Empty prompt" });
   const images = (Array.isArray(body.images) ? body.images : []).slice(0, 4)
     .filter((i) => i && /^image\/(jpeg|png|gif|webp)$/.test(i.media_type) && typeof i.data === "string" && i.data.length < 4_000_000);
 
   { const over = await charge(); if (over) return over; }
+  if (body.link) { const said = await linkText(String(body.link)).catch(() => ""); if (said) prompt += `\n\nWhat the link says (read by the app):\n"""\n${said}\n"""`; }
   const content: Anthropic.Beta.BetaContentBlockParam[] = [
     ...images.map((i) => ({ type: "image" as const, source: { type: "base64" as const, media_type: i.media_type as "image/jpeg", data: i.data } })),
     { type: "text" as const, text: prompt },
