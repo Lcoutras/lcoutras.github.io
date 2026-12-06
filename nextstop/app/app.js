@@ -362,14 +362,14 @@ async function ensureCoords(places){
   const week = Date.now() - 7 * 864e5;
   const todo = places.filter(p => p && !hasXY(p) && !geoBusy.has(p.id) && !((p.geoMiss || 0) > week) && (p.title || p.city));
   let found = 0;
-  for(let i = 0; i < todo.length; i += 25){
-    const batch = todo.slice(i, i + 25); batch.forEach(p => geoBusy.add(p.id));
+  for(let i = 0; i < todo.length; i += 12){
+    const batch = todo.slice(i, i + 12); batch.forEach(p => geoBusy.add(p.id));
     const asks = batch.map(p => ({ id: p.id, q: [[p.title, p.city || p.area, p.country], [p.city, p.area, p.country], [p.area, p.country]].map(a => a.filter(Boolean).join(', ')).filter((x, j, arr) => x && arr.indexOf(x) === j) }));
     let got = []; try{ got = await window.NextStopWeb.geocode(asks); }catch{ batch.forEach(p => geoBusy.delete(p.id)); break; }
-    const byPid = new Map(got.map(g => [g.id, g]));
+    const byPid = new Map(got.map(g => [g.id, g])), tried = new Set(got.tried || []);   /* only a place that was really looked up and not found is marked as missing */
     await Promise.all(batch.map(p => { const g = byPid.get(p.id); geoBusy.delete(p.id);
-      if(g){ found++; return bdoc('places/' + p.id).update({ lat: g.lat, lng: g.lng, geo: g.exact ? 'osm' : 'osm-town' }).catch(() => {}); }
-      return bdoc('places/' + p.id).update({ geoMiss: Date.now() }).catch(() => {}); }));
+      if(g){ found++; return bdoc('places/' + p.id).update({ lat: g.lat, lng: g.lng, geo: g.src === 'claude' ? 'claude' : g.exact ? 'osm' : 'osm-town' }).catch(() => {}); }
+      return tried.has(p.id) ? bdoc('places/' + p.id).update({ geoMiss: Date.now() }).catch(() => {}) : null; }));
   }
   return found;
 }

@@ -114,24 +114,55 @@ async function getJson(u: string): Promise<any> {
   const r = await fetchLimited(new URL(u), 1_000_000, "application/json"); if (!r) return null;
   try { return JSON.parse(new TextDecoder().decode(r.bytes)); } catch { return null; }
 }
-/* Map coordinates for saved places, from OpenStreetMap's place search (Nominatim): one request a second, as its rules ask.
-   Each place tries its full name first ("Pena Palace, Sintra, Portugal"), then just the town. */
+/* Map coordinates for saved places. First OpenStreetMap's place search (Nominatim), one request a second as its rules ask;
+   each place tries its full name, then just the town. Nominatim often refuses requests from cloud servers, so when it
+   refuses (or time runs short) the rest go to Claude in one quick call: these are mostly well-known places.
+   "tried" lists every place actually looked up, so the app marks only those as not found. */
 type GeoAsk = { id: string; q: string[] };
-async function geocode(asks: GeoAsk[]): Promise<{ id: string; lat: number; lng: number; exact: boolean }[]> {
-  const out: { id: string; lat: number; lng: number; exact: boolean }[] = [];
-  let last = 0;
-  const one = async (q: string) => {
-    const wait = 1100 - (Date.now() - last); if (wait > 0) await new Promise((r) => setTimeout(r, wait)); last = Date.now();
-    const j = await getJson("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=" + encodeURIComponent(q));
-    const r = Array.isArray(j) && j[0]; const lat = r ? Number(r.lat) : NaN, lng = r ? Number(r.lon) : NaN;
-    return isFinite(lat) && isFinite(lng) ? { lat, lng } : null;
-  };
+type GeoHit = { id: string; lat: number; lng: number; exact: boolean; src: "osm" | "claude" };
+async function osmSearch(q: string): Promise<{ status: number; hit: { lat: number; lng: number } | null }> {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 6000);
+  try {
+    const res = await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=" + encodeURIComponent(q), { signal: ctl.signal, headers: { "User-Agent": "NextStop/1.0 (travel planner; +https://lcoutras.github.io/nextstop/)", Accept: "application/json", Referer: "https://lcoutras.github.io/nextstop/" } });
+    if (!res.ok) { try { await res.body?.cancel(); } catch { /* fine */ } return { status: res.status, hit: null }; }
+    const j = await res.json().catch(() => null); const r = Array.isArray(j) && j[0]; const lat = r ? Number(r.lat) : NaN, lng = r ? Number(r.lon) : NaN;
+    return { status: 200, hit: isFinite(lat) && isFinite(lng) ? { lat, lng } : null };
+  } catch { return { status: 0, hit: null }; } finally { clearTimeout(t); }
+}
+async function claudeCoords(asks: GeoAsk[], apiKey: string): Promise<GeoHit[]> {
+  const client = new Anthropic({ apiKey });
+  const list = asks.map((a) => `${a.id}: ${a.q[0]}`).join("\n");
+  const res = await client.messages.create({ model: PICK_MODEL, max_tokens: 3000, messages: [{ role: "user", content: `Give the map position (latitude and longitude, WGS84, 4 decimals) of each place below, for pins on a travel map. For a hike, park, coast or region, use its best-known spot (the main viewpoint, trailhead or visitor centre). Use "exact": true when you know where the place itself is, false when you only know its town (then give the town centre). Leave out any place you can't place at all.
+${list}
+Return ONLY JSON: {"places":[{"id":"…","lat":0,"lng":0,"exact":true}]}` }] });
+  const text = res.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("");
+  const m = text.match(/\{[\s\S]*\}/); if (!m) return [];
+  let parsed: { places?: { id?: string; lat?: number; lng?: number; exact?: boolean }[] }; try { parsed = JSON.parse(m[0]); } catch { return []; }
+  const ids = new Set(asks.map((a) => a.id));
+  return (parsed.places || []).filter((p) => p && ids.has(String(p.id)) && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)) && Math.abs(Number(p.lat)) <= 90 && Math.abs(Number(p.lng)) <= 180 && !(Number(p.lat) === 0 && Number(p.lng) === 0))
+    .map((p) => ({ id: String(p.id), lat: Number(p.lat), lng: Number(p.lng), exact: !!p.exact, src: "claude" as const }));
+}
+async function geocode(asks: GeoAsk[], apiKey?: string): Promise<{ places: GeoHit[]; tried: string[] }> {
+  const out: GeoHit[] = [], tried: string[] = [];
+  let last = 0, osmOk = true;
   const started = Date.now();
   for (const a of asks) {
-    if (Date.now() - started > 40000) break;            // stay well inside the function's time limit; the app asks again for the rest
-    for (const [i, q] of a.q.entries()) { const hit = await one(q).catch(() => null); if (hit) { out.push({ id: a.id, ...hit, exact: i === 0 }); break; } }
+    if (!osmOk || Date.now() - started > 20000) break;     // leave time for Claude to place the rest
+    for (const [i, q] of a.q.entries()) {
+      const wait = 1100 - (Date.now() - last); if (wait > 0) await new Promise((r) => setTimeout(r, wait)); last = Date.now();
+      const r = await osmSearch(q);
+      if (r.status !== 200) { osmOk = false; console.log(JSON.stringify({ nominatim: r.status })); break; }
+      if (r.hit) { out.push({ id: a.id, ...r.hit, exact: i === 0, src: "osm" }); break; }
+    }
+    if (osmOk) tried.push(a.id);
   }
-  return out;
+  const rest = asks.filter((a) => !out.some((h) => h.id === a.id));
+  if (rest.length && apiKey) {
+    try { const got = await claudeCoords(rest, apiKey); out.push(...got); tried.push(...rest.map((a) => a.id).filter((id) => !tried.includes(id))); }
+    catch (e) { console.log("claude coords failed", String(e).slice(0, 200)); }
+  }
+  console.log(JSON.stringify({ geocode: asks.length, osm: out.filter((h) => h.src === "osm").length, claude: out.filter((h) => h.src === "claude").length, osmOk }));
+  return { places: out, tried };
 }
 async function wikiImages(place: string): Promise<Found[]> {
   const q = place.replace(/[^\p{L}\p{N} ,'&.-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 120); if (!q) return [];
@@ -275,7 +306,8 @@ Deno.serve(async (req: Request) => {
 
   if (Array.isArray(body.geocode)) {
     const asks = body.geocode.slice(0, 25).map((a) => ({ id: String(a && a.id || "").slice(0, 60), q: (Array.isArray(a && a.q) ? a.q : []).map((x) => String(x).replace(/[\r\n]/g, " ").slice(0, 200)).filter(Boolean).slice(0, 3) })).filter((a) => a.id && a.q.length);
-    return ok200({ places: await geocode(asks) });
+    const over = await charge(); if (over) return over;   // counts against the daily guard, not imports
+    return ok200(await geocode(asks, Deno.env.get("ANTHROPIC_API_KEY")));
   }
   if (Array.isArray(body.photos)) { const over = await charge(); if (over) return over; }
   if (Array.isArray(body.photos)) return ok200({ photos: await findPhotos(body.photos.map(String), Deno.env.get("ANTHROPIC_API_KEY"), String(body.dish || "").slice(0, 120), String(body.place || "").slice(0, 200)) });

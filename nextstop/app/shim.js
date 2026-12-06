@@ -520,7 +520,7 @@
   window.NextStopWeb = { openShare, openAccount, imports: () => ({ left: importsLeft, limit: weeklyLimit, unlimited }),
     books: () => ({ list: books.map(b => ({ id: b.id, name: b.name, role: b.role })), active: activeBook }),
     openBook: async id => { try{ await rpc('ns_set_home', { book: id }); }catch{} location.hash = ''; location.reload(); }, recheckClaude: () => { claudeReady = null; return claudeOn(); }, signedInAs: () => me };
-  window.NextStopWeb.geocode = async asks => { const r = await callClaude({ geocode: (asks || []).slice(0, 25) }); return Array.isArray(r.places) ? r.places : []; };
+  window.NextStopWeb.geocode = async asks => { const r = await callClaude({ geocode: (asks || []).slice(0, 25) }); const out = Array.isArray(r.places) ? r.places : []; out.tried = Array.isArray(r.tried) ? r.tried : null; return out; };   /* tried: the places actually looked up, so the rest aren't marked as not found */
   window.NextStopWeb.findPhotos = async (urls, dish, importId, place) => {
     const r = await callClaude({ photos: (urls || []).filter(Boolean).slice(0, 5), dish: dish || '', ...(place ? { place: String(place).slice(0, 200) } : {}), ...(importId ? { import_id: importId } : {}) });
     return (r.photos || []).map(p => { const bin = atob(p.data); const a = new Uint8Array(bin.length); for(let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
