@@ -891,8 +891,14 @@ function renderTrip(id){
   const regionsOf = list => { const seen = new Map(); for(const it of list){ const r = it.placeId && reg.get(it.placeId); if(r && !seen.has(r.key)) seen.set(r.key, r.region); } return [...seen.values()]; };
   const regTag = list => { const r = regionsOf(list); return r.length ? `<span class="dregion" title="${esc(r.join(', '))}">📍 ${esc(r.length > 2 ? r.slice(0, 2).join(' & ') + ' +' + (r.length - 2) : r.join(' & '))}</span>` : ''; };
   const nRegions = new Set([...reg.values()].map(r => r.key)).size;
+  const stayBar = k => { const st = stayOf(t, k), from = startOf(t, k);
+    const moving = from && st && from.id !== st.id;
+    return `<div class="staybar${st ? ' set' : ''}">${from && !moving ? '' : from ? `<span class="muted small">From ${esc(from.title)} →</span>` : ''}
+      ${st ? `<span>🛏️ <b><a href="#/p/${esc(st.id)}">${esc(st.title)}</a></b>${st.city ? ` <small class="muted">${esc(st.city)}</small>` : ''}</span>${w ? `<button class="linkbtn" type="button" data-stay="${esc(k)}">Change</button>` : ''}`
+        : w ? `<button class="linkbtn" type="button" data-stay="${esc(k)}">🛏️ Where are you staying tonight?</button>` : ''}</div>`; };
   const dayBox = (k, label, list, extra) => `<section class="day${k === '' ? ' unsched' : ''}${w && chosen && target === k ? ' target' : ''}" data-day="${k === '' ? '_' : esc(k)}">
       <div class="dayhead"><h3>${label}</h3>${k ? regTag(list) : ''}${k && list.some(it => it.placeId) ? `<a class="btn small ghost" href="#/t/${esc(t.id)}/go/${esc(k)}">On the day →</a>` : ''}${w ? `<button class="btn small" type="button" data-target="${k === '' ? '_' : esc(k)}">${chosen && target === k ? 'Adding here ✓' : '＋ Add places'}</button>` : ''}</div>
+      ${k ? stayBar(k) : ''}
       ${list.length ? `<ul class="items">${list.map(it => itemHTML(t, it, keys)).join('')}</ul>` : `<p class="hint">${extra || (w ? 'Drag ideas here, or tap “＋ Add places”.' : 'Nothing planned.')}</p>`}
       ${w && k !== '' ? `<form class="daynote" data-note="${esc(k)}"><input class="inp" placeholder="Add a note: flight 9:40, check in after 3pm…" maxlength="160" aria-label="Add a note to ${esc(label)}"><button class="btn small" type="submit">Add</button></form>` : ''}
     </section>`;
@@ -941,8 +947,47 @@ function renderTrip(id){
   view.querySelectorAll('[data-down]').forEach(b => b.onclick = () => nudge(b.dataset.down, 1));
   view.querySelectorAll('[data-time]').forEach(b => b.onclick = () => setTime(t, b.dataset.time));
   wireDrag(t);
+  view.querySelectorAll('[data-stay]').forEach(b => b.onclick = () => stayPicker(t, b.dataset.stay));
   const sd = $('#sortDays'); if(sd) sd.onclick = () => sortIntoDays(t, sd);
   if(state.autoSort === id){ state.autoSort = null; if(sd) setTimeout(() => sortIntoDays(t, sd), 50); }
+}
+/* ---------- where you sleep ----------
+   t.stays maps a day to the saved place you sleep in that night. The day after starts from it. */
+const stayOf = (t, k) => { const pid = (t.stays || {})[k]; return pid ? byId(pid) : null; };
+const startOf = (t, k) => { const keys = dayKeys(t), i = keys.indexOf(k); return i > 0 ? stayOf(t, keys[i - 1]) : null; };
+function stayPicker(t, k){
+  const keys = dayKeys(t), cur = (t.stays || {})[k] || '';
+  const stays = state.places.filter(p => kindOf(p) === 'Stay').sort((a, b) => (matchesDest(t, b) - matchesDest(t, a)) || abc(a.title, b.title));
+  const lab = d => dayLabel(t, d).replace(/^Day/, 'night of Day');
+  let last = keys.indexOf(k); while(last + 1 < keys.length && (t.stays || {})[keys[last + 1]] === cur && cur) last++;
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<form class="panel" role="dialog" aria-modal="true" aria-label="Where you’re staying"><h3>🛏️ Where are you staying?</h3>
+    <label class="f"><span>Hotel or place</span><select class="inp" id="stPick">${stays.map(p => `<option value="${esc(p.id)}"${p.id === cur ? ' selected' : ''}>${esc(p.title)}${p.city ? ' · ' + esc(p.city) : ''}</option>`).join('')}<option value="_new"${stays.length ? '' : ' selected'}>＋ A new place…</option></select></label>
+    <div id="stNew" ${stays.length ? 'hidden' : ''}><div class="formgrid"><label class="f"><span>Name</span><input class="inp" id="stName" maxlength="120" placeholder="Hotel Lisboa Plaza"></label><label class="f"><span>Town</span><input class="inp" id="stCity" maxlength="80" placeholder="Lisbon"></label></div>
+      <p class="muted small" style="margin:0 0 8px">It’s saved as a Stay in your ideas, so it shows on the map.</p></div>
+    <div class="formgrid"><label class="f"><span>From</span><select class="inp" id="stFrom">${keys.map(d => `<option value="${esc(d)}"${d === k ? ' selected' : ''}>${esc(lab(d))}</option>`).join('')}</select></label>
+      <label class="f"><span>To</span><select class="inp" id="stTo">${keys.map((d, i) => `<option value="${esc(d)}"${i === last ? ' selected' : ''}>${esc(lab(d))}</option>`).join('')}</select></label></div>
+    <div class="row"><button class="btn primary" type="submit">Save</button>${cur ? '<button class="btn ghost danger" type="button" id="stDel">Remove</button>' : ''}<button class="btn" type="button" data-n>Cancel</button></div></form>`;
+  document.body.append(m);
+  const close = () => m.remove();
+  m.onclick = e => { if(e.target === m || e.target.closest('[data-n]')) close(); };
+  const pick = m.querySelector('#stPick'); pick.onchange = () => { m.querySelector('#stNew').hidden = pick.value !== '_new'; if(pick.value === '_new') m.querySelector('#stName').focus(); };
+  (pick.value === '_new' ? m.querySelector('#stName') : pick).focus();
+  const range = () => { let a = keys.indexOf(m.querySelector('#stFrom').value), b = keys.indexOf(m.querySelector('#stTo').value); if(b < a) [a, b] = [b, a]; return keys.slice(a, b + 1); };
+  const del = m.querySelector('#stDel'); if(del) del.onclick = async () => { const patch = {}; for(const d of range()) if((t.stays || {})[d] === cur) patch[d] = { __delete__: true };
+    if(!patch[k]) patch[k] = { __delete__: true };
+    await bdoc('trips/' + t.id).update({ stays: patch }).catch(() => toast('Couldn’t remove it')); close(); };
+  m.querySelector('form').onsubmit = async e => { e.preventDefault(); const b = m.querySelector('[type=submit]'); b.disabled = true;
+    let pid = pick.value;
+    try{
+      if(pid === '_new'){ const name = m.querySelector('#stName').value.trim(); if(!name){ toast('Give it a name'); b.disabled = false; return; }
+        const near = stays.concat(state.places).find(p => matchesDest(t, p)) || {};
+        pid = await savePlace({ title: name.slice(0, 120), kind: 'Stay', city: m.querySelector('#stCity').value.trim().slice(0, 80) || '', country: near.country || '', area: m.querySelector('#stCity').value.trim() ? '' : (near.area || '') });
+        ensureCoords([{ id: pid, title: name, city: m.querySelector('#stCity').value.trim(), country: near.country || '' }]).catch(() => {}); }
+      const patch = {}; for(const d of range()) patch[d] = pid;
+      await bdoc('trips/' + t.id).update({ stays: patch }); close();
+      const n = Object.keys(patch).length; toast(`Staying ${n} night${n === 1 ? '' : 's'}`);
+    }catch(err){ toast('Couldn’t save: ' + (err.message || 'try again')); b.disabled = false; } };
 }
 /* The trip on a map: each day its own colour, stops numbered in order and joined by a line */
 function renderTripMap(id){
@@ -950,15 +995,20 @@ function renderTripMap(id){
   const keys = dayKeys(t);
   const days = [...keys.map((k, i) => ({ k, label: 'Day ' + (i + 1) + (fromIso(k) ? ' · ' + fmt(k) : ''), hue: DAY_HUES[i % DAY_HUES.length], list: itemsOf(t, k) })), { k: '', label: 'Not scheduled', hue: null, list: itemsOf(t, '') }]
     .map(d => ({ ...d, places: d.list.map(it => it.placeId && byId(it.placeId)).filter(Boolean) })).filter(d => d.places.length);
-  const all = days.flatMap(d => d.places), off = all.filter(p => !hasXY(p));
-  view.innerHTML = tripHead(t, 'map') + (all.length ? `<div class="maplegend" role="list">${days.map(d => `<span role="listitem"><i style="--h:${d.hue ?? 0}"${d.hue == null ? ' class="grey"' : ''}></i>${esc(d.label)} · ${d.places.length}</span>`).join('')}</div>
+  if(!days.length && !Object.keys(t.stays || {}).length){ view.innerHTML = tripHead(t, 'map') + '<p class="status">Add places to this trip to see them on a map.</p>'; return; }
+  const hotels = [...new Set(keys.map(k => (t.stays || {})[k]).filter(Boolean))].map(byId).filter(Boolean);
+  const nightsAt = h => keys.map((k, i) => (t.stays || {})[k] === h.id ? i + 1 : 0).filter(Boolean);
+  const all = [...days.flatMap(d => d.places), ...hotels], off = all.filter(p => !hasXY(p));
+  view.innerHTML = tripHead(t, 'map') + (all.length ? `<div class="maplegend" role="list">${days.map(d => `<span role="listitem"><i style="--h:${d.hue ?? 0}"${d.hue == null ? ' class="grey"' : ''}></i>${esc(d.label)} · ${d.places.length}</span>`).join('')}${hotels.length ? `<span role="listitem">🛏️ Where you stay</span>` : ''}</div>
     <div class="mapbox" id="map"></div><p class="muted small" id="mapNote">${off.length ? `${off.length} place${off.length === 1 ? ' isn’t' : 's aren’t'} on the map yet.` : 'Numbers show the order of each day’s stops. Tap a pin for the place.'}</p>`
     : '<p class="status">Add places to this trip to see them on a map.</p>');
   if(!all.length) return;
   drawMap('#map', 'trip|' + id, (L, layer) => { const pts = [];
     for(const d of days){ const xy = d.places.filter(hasXY); const color = d.hue == null ? '#8a96a0' : `hsl(${d.hue} 70% 42%)`;
       if(d.k && xy.length > 1) L.polyline(xy.map(p => [p.lat, p.lng]), { color, weight: 3, opacity: .75, dashArray: '6 6' }).addTo(layer);
-      xy.forEach(p => { const n = d.places.indexOf(p) + 1; L.marker([p.lat, p.lng], { icon: pinIcon(L, d.hue ?? 210, d.k ? n : '•', !!d.k), title: p.title }).bindPopup(`<small>${esc(d.label)}${d.k ? ' · stop ' + n : ''}</small><br>` + pinPopup(p)).addTo(layer); pts.push([p.lat, p.lng]); }); }
+      xy.filter(p => !hotels.includes(p)).forEach(p => { const n = d.places.indexOf(p) + 1; L.marker([p.lat, p.lng], { icon: pinIcon(L, d.hue ?? 210, d.k ? n : '•', !!d.k), title: p.title }).bindPopup(`<small>${esc(d.label)}${d.k ? ' · stop ' + n : ''}</small><br>` + pinPopup(p)).addTo(layer); pts.push([p.lat, p.lng]); }); }
+    hotels.filter(hasXY).forEach(h => { const n = nightsAt(h); L.marker([h.lat, h.lng], { icon: L.divIcon({ className: '', html: '<span class="hotelpin">🛏️</span>', iconSize: [32, 32], iconAnchor: [16, 16], popupAnchor: [0, -14] }), title: h.title, zIndexOffset: 500 })
+      .bindPopup(`<small>Nights ${n.length > 2 ? n[0] + '–' + n[n.length - 1] : n.join(' & ')}</small><br>` + pinPopup(h)).addTo(layer); pts.push([h.lat, h.lng]); });
     return pts; });
   if(off.length && canWrite()) ensureCoords(off);
 }
@@ -1003,7 +1053,8 @@ async function sortIntoDays(t, btn){
   if(entries.length < 2){ toast('Add at least two places first'); return; }
   const places = entries.map(([iid, it]) => ({ iid, p: byId(it.placeId), it }));
   btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Planning…';
-  await Promise.race([ensureCoords(places.map(x => x.p)), sleep(25000)]).catch(() => {});      /* coordinates make the route */
+  const hotelPs = [...new Set(keys.map(k => (t.stays || {})[k]).filter(Boolean))].map(byId).filter(Boolean);
+  await Promise.race([ensureCoords([...places.map(x => x.p), ...hotelPs]), sleep(25000)]).catch(() => {});      /* coordinates make the route */
   places.forEach(x => { x.p = byId(x.p.id) || x.p; });
   const reg = regionsById(places.map(x => x.p)), regOf = p => (reg.get(p.id) || {}).region || '?';
   const regions = [...new Set(places.map(x => regOf(x.p)))];
@@ -1011,7 +1062,7 @@ async function sortIntoDays(t, btn){
   const prompt = `Plan the days of a trip in a travel app.
 Trip: ${t.name || ''}${t.destination ? ', ' + t.destination : ''}.
 Days (use these keys exactly): ${keys.map((k, i) => `"${k}" = Day ${i + 1}${fromIso(k) ? ' (' + fmt(k, { weekday: 'long', month: 'long', day: 'numeric' }) + ')' : ''}`).join('; ')}.
-${notes.length ? 'Fixed notes already on some days (plan around them):\n' + notes.join('\n') + '\n' : ''}Places to fit in (key: name | region | latitude,longitude | kind | where | time needed | best time | opening hours | booking):
+${notes.length ? 'Fixed notes already on some days (plan around them):\n' + notes.join('\n') + '\n' : ''}${keys.some(k => stayOf(t, k)) ? 'Where they sleep each night (plan around these: each day starts from the previous night\'s place and ends at that night\'s place, so keep the day near them; a day when the place changes is a travel day between the two):\n' + keys.filter(k => stayOf(t, k)).map(k => { const h = stayOf(t, k); return `night of ${k}: ${h.title}${h.city ? ', ' + h.city : ''}${hasXY(h) ? ' @ ' + (+h.lat).toFixed(4) + ',' + (+h.lng).toFixed(4) : ''}`; }).join('\n') + '\n' : ''}Places to fit in (key: name | region | latitude,longitude | kind | where | time needed | best time | opening hours | booking):
 ${places.map(({ iid, p, it }) => `${iid}: ${p.title} | ${regOf(p)} | ${hasXY(p) ? (+p.lat).toFixed(4) + ',' + (+p.lng).toFixed(4) : '?'} | ${kindOf(p)} | ${whereOf(p) || '?'} | ${p.duration || '?'} | ${p.bestTime || '?'} | ${p.hours || '?'} | ${p.bookAhead ? 'book ahead' : '-'}${keys.includes(it.day) ? ' | now on ' + it.day : ''}`).join('\n')}
 Plan by region. ${regions.length > 1 ? `The places are in ${regions.length} regions (${regions.join(', ')}). Give each region its own block of consecutive days, roughly in proportion to how much there is to do there, and order the regions along a sensible route so the traveller never doubles back. Never put places from two regions on the same day, except on a travel day between two neighbouring regions. ` : ''}Inside a region, group places that are near each other (same city or area) on the same day. Use the coordinates: list each day's stops in the order to visit them along an efficient route with no zig-zagging, and start each day near where the previous day ended, keep every day realistic (roughly 6 to 9 hours of plans plus meals and travel time), put restaurants and bars at meal or evening times, sunrise and sunset spots at the right time of day, respect opening hours and closed days, and spread the biggest things across the trip. A place that is far from the rest (a day trip) can have a day to itself. Leave a place out only if it truly can't fit.
 Return ONLY JSON: {"days": {"<day key>": [{"key": place key, "time": "HH:MM" 24-hour start time}]}, "unscheduled": [place keys], "note": "one or two plain sentences explaining which days go to which region and why"}`;
@@ -1063,7 +1114,9 @@ function renderTripEdit(id){
     const next = { ...t, start, end, nDays: Math.max(1, Math.min(30, +$('#tDays').value || 3)) };
     const oldK = dayKeys(t), newK = dayKeys(next), items = {};
     for(const [iid, it] of Object.entries(t.items || {})){ if(!it) continue; const i = oldK.indexOf(it.day); const nd = i >= 0 && i < newK.length ? newK[i] : ''; if(nd !== it.day) items[iid] = { day: nd }; }
-    try{ await bdoc('trips/' + id).update({ name: $('#tName').value.trim() || t.name, destination: $('#tDest').value.trim(), start, end, nDays: next.nDays, notes: $('#tNotes').value.trim().slice(0, 2000), ...(Object.keys(items).length ? { items } : {}) });
+    const moved = {}; oldK.forEach((k, i) => { const pid = (t.stays || {})[k]; if(pid && i < newK.length) moved[newK[i]] = pid; });
+    const stays = {}; for(const k of Object.keys(t.stays || {})) if(!(k in moved)) stays[k] = { __delete__: true }; Object.assign(stays, moved);
+    try{ await bdoc('trips/' + id).update({ name: $('#tName').value.trim() || t.name, destination: $('#tDest').value.trim(), start, end, nDays: next.nDays, notes: $('#tNotes').value.trim().slice(0, 2000), ...(Object.keys(items).length ? { items } : {}), ...(Object.keys(stays).length ? { stays } : {}) });
       location.hash = '#/t/' + id; toast('Saved'); }catch(err){ toast('Couldn’t save: ' + (err.message || 'try again')); } };
   $('#tDel').onclick = async () => { if(!confirm('Delete the trip “' + (t.name || '') + '”? Your saved places stay on your idea board.')) return; await bdoc('trips/' + id).delete().catch(() => {}); location.hash = '#/trips'; toast('Trip deleted'); };
 }
@@ -1118,6 +1171,8 @@ function renderGo(id, dayArg){
   let i = Math.min(state.stop[key] || 0, Math.max(0, stops.length - 1)); state.stop[key] = i;
   const it = stops[i], p = it && it.placeId ? byId(it.placeId) : null, w = canWrite();
   const placesOfDay = stops.map(s => s.placeId && byId(s.placeId)).filter(Boolean);
+  const morning = startOf(t, day), tonight = stayOf(t, day);
+  const routePlaces = [...(morning ? [morning] : []), ...placesOfDay, ...(tonight && (!morning || tonight.id !== morning.id || placesOfDay.length) ? [tonight] : [])];
   view.innerHTML = tripHead(t, 'go') + `<div class="goday">
     <nav class="daypick" aria-label="Days">${keys.map((k, n) => `<a href="#/t/${esc(id)}/go/${esc(k)}" ${k === day ? 'aria-current="page"' : ''}>Day ${n + 1}${fromIso(k) ? `<small>${esc(fmt(k, { weekday: 'short', day: 'numeric' }))}</small>` : ''}</a>`).join('')}</nav>
     ${!stops.length ? `<div class="empty"><h2>Nothing planned for ${esc(dayLabel(t, day))}</h2><p>${w ? `Add places on the <a href="#/t/${esc(id)}">Plan</a> tab.` : 'Nothing here yet.'}</p></div>` : `
@@ -1134,7 +1189,8 @@ function renderGo(id, dayArg){
         <div class="stopnav"><button class="btn" type="button" id="prev" ${i === 0 ? 'disabled' : ''}>← Previous</button><button class="btn sea" type="button" id="next" ${i >= stops.length - 1 ? 'disabled' : ''}>Next stop →</button></div>
       </div>
     </article>
-    <section><div class="sechead"><h2 style="font-size:1.2rem">The whole day</h2>${placesOfDay.length > 1 ? `<a class="btn small" href="${esc(routeUrl(placesOfDay))}" target="_blank" rel="noopener">Route in Maps ↗</a>` : ''}</div>
+    <section><div class="sechead"><h2 style="font-size:1.2rem">The whole day</h2>${routePlaces.length > 1 ? `<a class="btn small" href="${esc(routeUrl(routePlaces))}" target="_blank" rel="noopener">Route in Maps ↗</a>` : ''}</div>
+      ${tonight || morning ? `<p class="muted small" style="margin:-4px 0 10px">${morning ? `Starts from 🛏️ ${esc(morning.title)}` : ''}${morning && tonight ? ' · ' : ''}${tonight ? `Tonight: 🛏️ <a href="#/p/${esc(tonight.id)}">${esc(tonight.title)}</a>` : ''}</p>` : ''}
       <ol class="stoplist">${stops.map((s, n) => { const sp = s.placeId ? byId(s.placeId) : null; return `<li class="${s.done ? 'done' : ''}"><a href="#" data-goto="${n}" ${n === i ? 'aria-current="true"' : ''}><span class="n">${s.done ? '✓' : n + 1}</span><span class="grow"><b>${esc(sp ? sp.title : s.text || 'Note')}</b>${s.time ? ` <span class="muted small">${esc(s.time)}</span>` : ''}</span></a></li>`; }).join('')}</ol></section>`}
   </div>`;
   keepAwake();
