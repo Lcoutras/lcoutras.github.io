@@ -498,7 +498,7 @@ function filtered(){
 function renderIdeas(){
   const all = state.places, f = state.f;
   const banner = canWrite() ? `<section class="banner"><div><h2>Found somewhere amazing?</h2><p>Paste a link from TikTok, Instagram, Facebook, YouTube or any website, or just type a place (“Mount Everest”) or an idea (“best beaches in the Algarve”). Claude finds the places and you pick which to keep.</p></div>
-    <form class="linkbox" id="quick" novalidate><div class="row"><input class="inp" id="qUrl" type="text" enterkeyhint="search" placeholder="Paste a link, or type a place…" autocomplete="off" aria-label="Link, place or idea"><button class="btn primary" type="submit">Find places</button></div>
+    <form class="linkbox" id="quick" novalidate><div class="row"><input class="inp" id="qUrl" type="text" enterkeyhint="search" placeholder="Paste a link, or type a place…" autocomplete="off" aria-label="Link, place or idea" value="${esc(state.quickVal || '')}"><button class="btn primary" type="submit">Find places</button></div>
       <div class="findkinds" role="group" aria-label="Only find"><span>Only find:</span>${[['', 'Anything'], ...KINDS.filter(k => k !== 'Other').map(k => [k, KIND_ICON[k] + ' ' + k])].map(([k, t]) => `<button type="button" data-fkind="${esc(k)}" aria-pressed="${k ? state.findKinds.includes(k) : !state.findKinds.length}">${esc(t)}</button>`).join('')}</div>
       <a href="#/add" style="color:#f4efe6;font-size:.86rem;opacity:.85">Add the caption or screenshots, or type a place in yourself →</a></form></section>` + importStrip() : '';
   if(!all.length){
@@ -583,11 +583,12 @@ function cityGroups(R){
 }
 function wireQuick(){
   const q = $('#quick'); if(!q) return;
+  $('#qUrl').addEventListener('input', e => { state.quickVal = e.target.value; });   /* survives a redraw from a background sync */
   $$('[data-fkind]').forEach(b => b.onclick = () => { const k = b.dataset.fkind;
     state.findKinds = !k ? [] : state.findKinds.includes(k) ? state.findKinds.filter(x => x !== k) : [...state.findKinds, k];
     $$('[data-fkind]').forEach(x => x.setAttribute('aria-pressed', x.dataset.fkind ? state.findKinds.includes(x.dataset.fkind) : !state.findKinds.length)); });
   q.onsubmit = async e => { e.preventDefault(); const b = q.querySelector('button[type=submit]'); b.disabled = true;
-    try{ await startImport($('#qUrl').value, '', [], state.findKinds); }catch(err){ toast('Couldn’t read it: ' + (err.message || 'try again')); } b.disabled = false; };
+    try{ await startImport($('#qUrl').value, '', [], state.findKinds); state.quickVal = ''; }catch(err){ toast('Couldn’t read it: ' + (err.message || 'try again')); } b.disabled = false; };
 }
 view.addEventListener('click', async e => {
   const fav = e.target.closest('[data-fav]'); if(fav){ e.preventDefault(); e.stopPropagation(); const p = byId(fav.dataset.fav); if(p) bdoc('places/' + p.id).update({ favorite: !p.favorite }).catch(() => toast('Couldn’t save')); return; }
