@@ -32,7 +32,7 @@ const lines = t => String(t || '').split('\n').map(s => s.replace(/^\s*[-•*]\s
 const normUrl = u => { u = String(u || '').trim(); if(!u) return ''; if(!/^https?:\/\//i.test(u) && /^[\w-]+(\.[\w-]+)+/.test(u)) u = 'https://' + u; try{ const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.toString() : ''; }catch{ return ''; } };
 const safeUrl = u => normUrl(u);
 const hostOf = u => { try{ return new URL(u).hostname.replace(/^www\./, ''); }catch{ return ''; } };
-const platform = u => { const h = hostOf(u); return /tiktok/.test(h) ? 'TikTok' : /instagram/.test(h) ? 'Instagram' : /youtu/.test(h) ? 'YouTube' : /facebook|fb\.watch/.test(h) ? 'Facebook' : h; };
+const platform = u => { const h = hostOf(u); return /^maps\.app\.goo\.gl$|^goo\.gl$|(^|\.)maps\.google\.|^(www\.)?google\.[a-z.]+$/.test(h) && /goo\.gl|maps/.test(String(u)) ? 'Google Maps' : /tiktok/.test(h) ? 'TikTok' : /instagram/.test(h) ? 'Instagram' : /youtu/.test(h) ? 'YouTube' : /facebook|fb\.watch/.test(h) ? 'Facebook' : h; };
 const walled = u => /^(Facebook|Instagram)$/.test(platform(u || ''));   /* these sometimes hide posts from apps; Claude tries anyway, and the caption is the fallback */
 const whereOf = p => { const out = []; for(const x of [p.city, p.area, p.country]) { const v = String(x || '').trim(); if(v && !out.some(o => o.toLowerCase() === v.toLowerCase())) out.push(v); } return out.join(', '); };
 const titleKey = t => String(t || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/^(the|a|an)\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -255,6 +255,7 @@ Link: ${url || '(none)'}
 ${caption ? 'Caption or notes they pasted:\n"""\n' + caption.slice(0, 8000) + '\n"""' : ''}
 ${images.length ? `Attached: ${images.length} screenshot(s) of the post. Read the on-screen text, captions, location tags, signs and landmarks.` : ''}
 If the app could read the post's caption or title, it appears below as "What the link says". Read the link with web_fetch too. If web_fetch can't open it (TikTok, Instagram and Facebook often block it), search the web for the exact link and for the post's ID (for example "1641983240776960"), because search engines often keep the caption of a public reel or video; also search for the creator's post, and use the caption, the screenshots and the words in the link. Use web_search to confirm the real name and location of places you are unsure of; you don't need to search every place. Keep the places in the order the post gives them. List each place once, and don't add places the post doesn't mention.
+If it's a Google Maps link (a place, a route or a shared list), the app has read it for you below: describe exactly those places, in that order, and use the lat,lng it gives as each place's lat and lng.
 Return ONLY a JSON object:
 {"source": "a short description of what the link is, e.g. '12 hidden beaches in the Algarve (TikTok)'",
  "places": [ one object per place, each with these keys:
@@ -475,7 +476,7 @@ function renderImport(id){
   if(m.status === 'failed' || m.status === 'reading'){
     const err = m.status === 'reading' ? 'Reading stopped part way (the app was closed or lost its connection).' : (m.error || 'Something went wrong.');
     view.innerHTML = back + `<div class="box readbox editor"><h1>Couldn’t find the places</h1><p class="note">${esc(err)}</p>
-      <p>${m.message ? 'Check the message below. Names with their town work best, like “Da Michele in Naples”. Trying again doesn’t use another import.' : 'Facebook, Instagram and TikTok sometimes hide a post from apps. Paste the caption (it often lists the places), or add screenshots of the places named in the video. Trying again doesn’t use another import.'}</p>
+      <p>${platform(m.url || '') === 'Google Maps' ? 'Google sometimes keeps a shared list’s places to itself. Open the list in Google Maps and share its places one at a time, or paste their names below. Trying again doesn’t use another import.' : m.message ? 'Check the message below. Names with their town work best, like “Da Michele in Naples”. Trying again doesn’t use another import.' : 'Facebook, Instagram and TikTok sometimes hide a post from apps. Paste the caption (it often lists the places), or add screenshots of the places named in the video. Trying again doesn’t use another import.'}</p>
       <label class="f"><span>${m.message ? 'Message' : 'Caption or notes'}</span><textarea class="inp" id="rCap" placeholder="Paste the caption, or type the places you remember">${esc(m.caption || '')}</textarea></label>
       <div class="f"><div class="row"><label class="btn small"><input type="file" id="rShots" accept="image/*" multiple hidden>Add screenshots</label><div class="shots" id="shots"></div></div></div>
       <div class="row"><button class="btn primary" type="button" id="rGo">Try again</button><button class="btn ghost danger" type="button" id="rDrop">Forget this ${m.message ? 'message' : 'link'}</button></div></div>`;
@@ -617,7 +618,7 @@ function filtered(){
 }
 function renderIdeas(){
   const all = state.places, f = state.f;
-  const banner = canWrite() ? `<section class="banner"><div><h2>Found somewhere amazing?</h2><p>Paste a link from TikTok, Instagram, Facebook, YouTube or any website, or just type a place (“Mount Everest”) or an idea (“best beaches in the Algarve”). Claude finds the places and you pick which to keep.</p></div>
+  const banner = canWrite() ? `<section class="banner"><div><h2>Found somewhere amazing?</h2><p>Paste a link from TikTok, Instagram, Facebook, YouTube, Google Maps or any website, or just type a place (“Mount Everest”) or an idea (“best beaches in the Algarve”). Claude finds the places and you pick which to keep.</p></div>
     <form class="linkbox" id="quick" novalidate>${sharedBox()}<div class="row"><input class="inp" id="qUrl" type="text" enterkeyhint="search" placeholder="Paste a link, or type a place…" autocomplete="off" aria-label="Link, place or idea" value="${esc(state.quickVal || '')}"><button class="btn primary" type="submit">Find places</button></div>
       <div class="findkinds" role="group" aria-label="Only find"><span>Only find:</span>${[['', 'Anything'], ...KINDS.filter(k => k !== 'Other').map(k => [k, KIND_ICON[k] + ' ' + k])].map(([k, t]) => `<button type="button" data-fkind="${esc(k)}" aria-pressed="${k ? state.findKinds.includes(k) : !state.findKinds.length}">${esc(t)}</button>`).join('')}</div>
       <div class="qlinks"><a href="#/add/msg">💬 Paste a message from a chat</a><a href="#/share">📲 Save from the Share button</a><a href="#/add/link">Add a caption or screenshots →</a></div></form></section>` + importStrip() : '';

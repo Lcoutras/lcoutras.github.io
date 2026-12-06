@@ -2,6 +2,7 @@
 // sorting a trip into days, packing lists, picking a cover photo). Only signed-in people get through,
 // and the Anthropic API key stays here as a secret (shared with Savor's function), never in the website.
 import Anthropic from "npm:@anthropic-ai/sdk@1.8.0";
+import { gmapsText, isGmaps } from "./gmaps.ts";
 
 const MODEL = "claude-sonnet-5-5";
 const PICK_MODEL = "claude-haiku-5-5"; // choosing a cover photo is a quick visual judgment
@@ -202,6 +203,7 @@ async function findPhotos(urls: string[], apiKey?: string, dish?: string, place?
 const decodeEntities = (t: string) => t.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
 async function linkText(link: string): Promise<string> {
   const page = safePage(link); if (!page) return "";
+  if (isGmaps(page)) return (await gmapsText(page).catch(() => "")).slice(0, 12000); // a place, route or shared list, with exact positions
   const h = page.hostname.toLowerCase();
   const oembed = /(^|\.)tiktok\.com$/.test(h) ? `https://www.tiktok.com/oembed?url=${encodeURIComponent(page.toString())}`
     : ytId(page) ? `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(page.toString())}` : "";
