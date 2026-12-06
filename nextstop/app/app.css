@@ -294,3 +294,14 @@ header.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--b
 .found em.warn{color:var(--accent)}
 .savebar{position:sticky;bottom:calc(76px + env(safe-area-inset-bottom,0px));display:flex;gap:10px;justify-content:center;padding:12px;margin-top:18px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(6px);border-radius:14px}
 @media (min-width:961px){.savebar{bottom:12px}}
+/* Phones: two cards a row, so a whole region fits on a screen */
+@media (max-width:520px){
+  .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .card .cbody{padding:8px 10px 10px}
+  .card .cbody h3{font-size:.95rem}
+  .card .where{font-size:.78rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .card .meta{font-size:.72rem;gap:4px}
+  .card .cover{padding:8px}.card .cover i{font-size:1.8rem}.card .cover span{font-size:.85rem}
+  .card .kindtag{font-size:.66rem;padding:2px 7px;left:6px;top:6px}.card .heart{width:30px;height:30px;right:6px;top:6px}
+  .chead{font-size:1.25rem}
+}
