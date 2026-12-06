@@ -1,0 +1,739 @@
+/* Next Stop: save places and adventures from anywhere, then turn them into trips.
+   Data lives in the open trip book (books/<id>/...) through the shim's db, and stays in sync on every device:
+     places/<id>  one saved place or adventure
+     trips/<id>   a trip: its days (items keyed by id, each with a day and an order) and its packing list */
+(() => {
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const view = $('#view');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const newImportId = () => 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+const state = { db: null, user: null, assets: null, sample: null, claude: 'checking',
+  book: '', bookName: '', role: '', me: '', places: [], trips: [], loadedP: false, loadedT: false,
+  f: { q: '', kind: '', country: '', status: '', sort: 'recent' }, target: {}, stop: {}, shots: [], names: {} };
+const canWrite = () => state.role && state.role !== 'viewer';
+const bdoc = p => state.db.doc('books/' + state.book + '/' + p);
+const byId = id => state.places.find(p => p.id === id);
+const tripById = id => state.trips.find(t => t.id === id);
+
+/* ---------- small helpers ---------- */
+const KINDS = ['Sight', 'Outdoors', 'Beach', 'Food & drink', 'Nightlife', 'Stay', 'Activity', 'Shopping', 'Day trip', 'Other'];
+const KIND_ICON = { 'Sight': '🏛️', 'Outdoors': '🥾', 'Beach': '🏖️', 'Food & drink': '🍽️', 'Nightlife': '🍸', 'Stay': '🛏️', 'Activity': '🎟️', 'Shopping': '🛍️', 'Day trip': '🚗', 'Other': '📍' };
+const COSTS = ['Free', '$', '$$', '$$$', '$$$$'];
+const PACK_CATS = ['Clothes', 'Toiletries', 'Documents & money', 'Tech', 'Gear', 'Health', 'Other'];
+const kindOf = p => KINDS.includes(p && p.kind) ? p.kind : 'Other';
+const hue = s => { let h = 0; for(const c of String(s || 'x')) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+const toast = t => { const x = $('#toast'); x.textContent = t; x.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => x.classList.remove('show'), 2600); };
+const lines = t => String(t || '').split('\n').map(s => s.replace(/^\s*[-•*]\s*/, '').trim()).filter(Boolean);
+const normUrl = u => { u = String(u || '').trim(); if(!u) return ''; if(!/^https?:\/\//i.test(u) && /^[\w-]+(\.[\w-]+)+/.test(u)) u = 'https://' + u; try{ const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.toString() : ''; }catch{ return ''; } };
+const safeUrl = u => normUrl(u);
+const hostOf = u => { try{ return new URL(u).hostname.replace(/^www\./, ''); }catch{ return ''; } };
+const platform = u => { const h = hostOf(u); return /tiktok/.test(h) ? 'TikTok' : /instagram/.test(h) ? 'Instagram' : /youtu/.test(h) ? 'YouTube' : /facebook|fb\.watch/.test(h) ? 'Facebook' : h; };
+const whereOf = p => { const out = []; for(const x of [p.city, p.area, p.country]) { const v = String(x || '').trim(); if(v && !out.some(o => o.toLowerCase() === v.toLowerCase())) out.push(v); } return out.join(', '); };
+const mapsQuery = p => p.address ? (p.title ? p.title + ', ' : '') + p.address : [p.title, p.city || p.area, p.country].filter(Boolean).join(', ');
+const mapsUrl = p => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(mapsQuery(p));
+const dirUrl = p => 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(mapsQuery(p));
+const routeUrl = ps => { const q = ps.map(mapsQuery); if(!q.length) return ''; if(q.length === 1) return 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(q[0]);
+  const mid = q.slice(1, -1).slice(0, 8); return 'https://www.google.com/maps/dir/?api=1&origin=' + encodeURIComponent(q[0]) + '&destination=' + encodeURIComponent(q[q.length - 1]) + (mid.length ? '&waypoints=' + encodeURIComponent(mid.join('|')) : ''); };
+
+/* dates are kept as YYYY-MM-DD in the traveller's own calendar */
+const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const fromIso = s => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
+const todayIso = () => iso(new Date());
+const fmt = (s, o) => { const d = fromIso(s); return d ? d.toLocaleDateString(undefined, o || { weekday: 'short', month: 'short', day: 'numeric' }) : ''; };
+const daysBetween = (a, b) => Math.round((fromIso(b) - fromIso(a)) / 86400000);
+function dayKeys(t){
+  if(t.start && t.end && fromIso(t.start) && fromIso(t.end) && t.end >= t.start){
+    const out = [], d = fromIso(t.start); while(iso(d) <= t.end && out.length < 45){ out.push(iso(d)); d.setDate(d.getDate() + 1); } return out; }
+  const n = Math.max(1, Math.min(30, Number(t.nDays) || 3)); return Array.from({ length: n }, (_, i) => 'd' + (i + 1));
+}
+const dayLabel = (t, k) => { const i = dayKeys(t).indexOf(k); if(i < 0) return 'Not scheduled'; return 'Day ' + (i + 1) + (fromIso(k) ? ' · ' + fmt(k) : ''); };
+function tripDates(t){
+  if(t.start && t.end) return fmt(t.start, { month: 'short', day: 'numeric' }) + ' – ' + fmt(t.end, { month: 'short', day: 'numeric', year: 'numeric' }) + ' · ' + (daysBetween(t.start, t.end) + 1) + ' days';
+  if(t.start) return 'From ' + fmt(t.start, { month: 'short', day: 'numeric', year: 'numeric' });
+  return dayKeys(t).length + ' days · dates not set';
+}
+function countdown(t){
+  const today = todayIso();
+  if(!t.start) return '';
+  if(t.end && today > t.end) return 'Back home';
+  if(today >= t.start){ const keys = dayKeys(t); const i = keys.indexOf(today); return i >= 0 ? 'Happening now · Day ' + (i + 1) + ' of ' + keys.length : 'Happening now'; }
+  const n = daysBetween(today, t.start); return n === 1 ? 'Tomorrow!' : 'In ' + n + ' days';
+}
+
+/* ---------- pictures ---------- */
+const coverHTML = (p, big) => `<div class="cover${big ? ' big' : ''}" style="--h:${hue(p.title || p.id)}" role="img" aria-label="${esc(p.title || 'Place')}"><div><i aria-hidden="true">${KIND_ICON[kindOf(p)]}</i><span>${esc(p.title || '')}</span></div></div>`;
+const thumbHTML = (p, big) => p && p.photoId
+  ? `<div class="thumb${p.photoFit === 'whole' ? ' whole' : ''}"><img src="/_blob/${esc(p.photoId)}" alt="${esc(p.title || '')}"></div>`
+  : `<div class="thumb">${coverHTML(p || {}, big)}</div>`;
+const miniHTML = p => p && p.photoId ? `<img src="/_blob/${esc(p.photoId)}" alt="">` : coverHTML(p || {});
+
+/* ---------- Claude ---------- */
+function claudeErr(e){
+  const c = e && e.code, m = (e && e.message) || '';
+  if(c === 'weekly_limit' || c === 'daily_limit' || c === 'import_calls') return m;
+  if(c === 'rate_limited') return 'Claude is busy right now. Try again in a minute.';
+  if(c === 'not_configured' || c === 'no_credit') return 'Claude isn’t available right now. You can still type the details in yourself.';
+  if(c === 'invalid_json') return 'Claude’s answer couldn’t be read. Try again.';
+  if(c === 'unavailable') return 'Couldn’t reach Claude. Check your connection and try again.';
+  return m || 'Something went wrong with Claude. Try again.';
+}
+const SCHEMA = `{"title": the place's real name (or a short name for the adventure, e.g. "Sunrise hike up Mount Batur"),
+"kind": one of ${KINDS.map(k => JSON.stringify(k)).join(', ')},
+"city": the town or nearest town, "area": the wider region, island or park (e.g. "Amalfi Coast", "Banff National Park") or "", "country": the country, in English,
+"summary": one or two plain sentences on what it is and what you do there,
+"why": [up to 3 short reasons it's worth going],
+"tips": [up to 4 short practical tips: when to go or arrive, what to bring or wear, what to order, how to beat the crowds, how to get there],
+"cost": one of "Free", "$", "$$", "$$$", "$$$$" (per person: $ under 20 US dollars, $$ 20–60, $$$ 60–150, $$$$ more),
+"costNote": a short price detail if known, e.g. "€25 entry, under-18s free", or "",
+"duration": how long a visit takes, e.g. "1–2 hours", "Half day", "Full day", "2 nights",
+"bestTime": the best season, days or time of day, short,
+"bookAhead": true if tickets or a reservation are needed or strongly advised, otherwise false,
+"bookingNote": short booking advice, or "",
+"address": the street address, or "", "hours": short opening hours, or "", "website": the official website URL, or "",
+"inferred": true if the post didn't name the place and you worked out what it most likely is,
+"basedOn": [up to 3 URLs of the pages you used]}`;
+const DRAFT_SCHEMA = `{"title":string,"kind":one of ${KINDS.map(k => JSON.stringify(k)).join(',')},"city":string,"area":string,"country":string,"summary":"one sentence","why":[2 or 3 short reasons],"tips":[2 or 3 short tips],"cost":"Free"|"$"|"$$"|"$$$"|"$$$$","duration":string,"bestTime":string,"bookAhead":boolean}`;
+function material(name, url, caption, nImg){
+  return `What the person typed: ${name ? '"' + name + '"' : '(nothing)'}
+Link: ${url || '(none)'}
+${caption ? 'Caption or notes they pasted:\n"""\n' + caption.slice(0, 8000) + '\n"""' : ''}
+${nImg ? `Attached: ${nImg} screenshot(s) of the post. Read any on-screen text, captions, location tags, signs and landmarks.` : ''}`;
+}
+function askFull(name, url, caption, images, imp){
+  const prompt = `You are filling in a saved idea in a travel app: a place, restaurant, stay, experience or adventure someone wants to go to. Work out exactly what it is, then describe it for planning a trip.
+${material(name, url, caption, images.length)}
+TikTok, Instagram and Facebook pages usually can't be read directly. Use what the person typed, the caption, the screenshots and any words in the link to identify the place, then look it up.
+Return ONLY a JSON object with these keys:
+${SCHEMA}
+Only if nothing at all identifies a place, return {"error": "short reason"} (for example a social media link with no name, caption or screenshot).`;
+  const opts = { web: true, importId: imp }; if(images.length) opts.images = images.slice(0, 4);
+  return state.sample.json(prompt, opts).catch(async e => { if(e && e.code === 'rate_limited'){ await sleep(20000); return state.sample.json(prompt, opts); } throw e; });
+}
+function askDraft(name, url, caption, imp){
+  return state.sample.json(`Quick first draft for a travel app of this place or adventure.
+${material(name, url, caption, 0)}
+Return ONLY compact JSON, no extra text: ${DRAFT_SCHEMA}
+If you can't tell what place it is, return {"error":"unknown"}.`, { fast: true, importId: imp });
+}
+function fieldsFrom(out){
+  const s = (v, n) => String(v == null ? '' : v).trim().slice(0, n || 300);
+  const arr = (v, n) => (Array.isArray(v) ? v : []).map(x => s(x, 240)).filter(Boolean).slice(0, n);
+  const f = {};
+  if(s(out.title)) f.title = s(out.title, 120);
+  if(out.kind) f.kind = KINDS.includes(out.kind) ? out.kind : 'Other';
+  for(const k of ['city', 'area', 'country', 'duration', 'bestTime', 'costNote', 'bookingNote', 'address', 'hours']) if(s(out[k])) f[k] = s(out[k]);
+  if(s(out.summary)) f.summary = s(out.summary, 700);
+  if(arr(out.why, 3).length) f.why = arr(out.why, 3);
+  if(arr(out.tips, 4).length) f.tips = arr(out.tips, 4);
+  if(COSTS.includes(out.cost)) f.cost = out.cost;
+  if(typeof out.bookAhead === 'boolean') f.bookAhead = out.bookAhead;
+  if(safeUrl(out.website)) f.website = safeUrl(out.website);
+  if(out.inferred != null) f.inferred = !!out.inferred;
+  const bo = (Array.isArray(out.basedOn) ? out.basedOn : []).map(u => safeUrl(u)).filter(Boolean).slice(0, 3); if(bo.length) f.basedOn = bo;
+  return f;
+}
+const photoPages = p => [p.sourceUrl, p.website, ...(p.basedOn || [])].filter(Boolean);
+async function photoFromList(id, list, mine){
+  if(!list || !list.length || !state.assets) return '';
+  const cur = byId(id); if(cur && cur.photoId && cur.photoId !== mine) return '';   /* someone added their own photo meanwhile */
+  const a = await state.assets.upload(list[0].blob);
+  await bdoc('places/' + id).update({ photoId: a.id, photoCredit: list[0].site || '', photoFit: list[0].fit === 'whole' ? 'whole' : 'fill' });
+  return a.id;
+}
+/* Fill in a saved place: a quick draft in a few seconds, then the researched version, then a good photo.
+   It all counts as one import. The place is already saved, so nothing is lost if this is interrupted. */
+const filling = new Set();
+async function fillPlace(id, { name, url, caption, images } = {}){
+  if(filling.has(id) || !state.sample) return; filling.add(id);
+  images = images || [];
+  const up = patch => bdoc('places/' + id).update({ ...patch, updatedAt: Date.now() }).catch(() => {});
+  const imp = newImportId(); let fail = '', wrote = false, mine = '';
+  try{
+    await up({ fillStatus: 'working', fillClaim: Date.now(), fillError: '' });
+    const full = askFull(name, url, caption || '', images, imp); full.catch(() => {});
+    const early = url && window.NextStopWeb.findPhotos ? window.NextStopWeb.findPhotos([url], name, imp).catch(() => []) : null;
+    const dr = await askDraft(name, url, caption || '', imp).catch(() => null);
+    if(dr && !dr.error && dr.title){ await up({ ...fieldsFrom(dr), fillStatus: 'draft', fillClaim: Date.now() }); wrote = true; }
+    if(early){ try{ mine = await photoFromList(id, await early, mine) || mine; }catch{} }
+    const out = await full;
+    if(!out || out.error){ if(!wrote) fail = (out && out.error) ? 'Claude couldn’t tell what place this is (' + out.error + '). Add its name, then try again.' : 'Claude couldn’t tell what place this is. Add its name, then try again.'; }
+    else {
+      await up({ ...fieldsFrom(out), fillClaim: Date.now() });
+      const cur = byId(id) || {};
+      if(!cur.photoId || cur.photoId === mine){ try{ mine = await photoFromList(id, await window.NextStopWeb.findPhotos(photoPages({ ...cur, ...fieldsFrom(out), sourceUrl: url }), out.title || name, imp), mine) || mine; }catch{} }
+    }
+    const cur = byId(id) || {};
+    if(!cur.photoId && images[0] && state.assets){ try{ const a = await state.assets.upload(images[0]); await up({ photoId: a.id, photoCredit: 'your screenshot', photoFit: 'whole' }); }catch{} }
+  }catch(e){ fail = claudeErr(e); }
+  await up(fail ? { fillStatus: 'failed', fillError: fail } : { fillStatus: 'done', fillError: '' });
+  filling.delete(id);
+}
+const isFilling = p => p && (p.fillStatus === 'working' || p.fillStatus === 'draft') && (filling.has(p.id) || Date.now() - (p.fillClaim || 0) < 180000);
+const fillStalled = p => p && (p.fillStatus === 'working' || p.fillStatus === 'draft') && !isFilling(p);
+function fillNote(p){
+  if(isFilling(p)) return `<span class="filling"><span class="spin"></span> ${p.fillStatus === 'draft' ? 'Draft ready · checking the details…' : 'Filling in with Claude…'}</span>`;
+  if(p.fillStatus === 'failed' || fillStalled(p)) return `<span class="filling bad">${esc(p.fillError || 'Filling in stopped part way.')}</span>`;
+  return '';
+}
+
+/* ---------- saving ---------- */
+async function savePlace(fields){
+  const id = newId('p');
+  await bdoc('places/' + id).set({ title: '', kind: 'Other', favorite: false, been: false, ...fields, addedBy: state.me, createdAt: Date.now(), updatedAt: Date.now() });
+  return id;
+}
+async function quickSave(url, name, caption, images){
+  url = normUrl(url); name = String(name || '').trim().slice(0, 120);
+  if(!url && !name && !(images || []).length) { toast('Paste a link or type what it is'); return; }
+  if(state.claude === 'checking') await Promise.race([state.sampleReady, sleep(10000)]);   /* saved in the first moments after opening: wait for Claude to answer */
+  const id = await savePlace({ title: name || (url ? 'Saved from ' + platform(url) : 'New place'), sourceUrl: url, platform: url ? platform(url) : '',
+    fillCaption: String(caption || '').slice(0, 4000), fillStatus: state.sample ? 'working' : '', fillClaim: Date.now() });
+  location.hash = '#/p/' + id;
+  if(state.sample) fillPlace(id, { name, url, caption, images });
+  else toast('Saved. Claude isn’t available right now, so add the details yourself.');
+}
+const trips = () => state.trips;
+function inTrips(pid){ const out = []; for(const t of state.trips) for(const [iid, it] of Object.entries(t.items || {})) if(it && it.placeId === pid) out.push({ t, iid, it }); return out; }
+function itemsOf(t, day){ return Object.entries(t.items || {}).filter(([, it]) => it && (day === '' ? !dayKeys(t).includes(it.day) : it.day === day))
+  .map(([iid, it]) => ({ iid, ...it })).sort((a, b) => (a.order || 0) - (b.order || 0)); }
+async function addToTrip(tid, pid, day, extra){
+  const t = tripById(tid); if(!t) return;
+  const list = itemsOf(t, day || '');
+  const iid = newId('i');
+  await bdoc('trips/' + tid).update({ items: { [iid]: { day: day || '', order: list.length ? (list[list.length - 1].order || 0) + 1 : 0, placeId: pid || '', time: '', ...(extra || {}) } } });
+  return iid;
+}
+async function writeOrder(tid, day, list){ const patch = {}; list.forEach((it, i) => { patch[it.iid] = { day, order: i }; }); if(Object.keys(patch).length) await bdoc('trips/' + tid).update({ items: patch }); }
+
+/* ---------- rendering ---------- */
+let dirty = false;
+const editing = () => { const a = document.activeElement; return a && view.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox'; };
+/* Forms (adding or editing a place or trip) are drawn once, so changes arriving from other devices never wipe what you're typing */
+function schedule(){ const r = route(); if((r[0] === 'add' || r[0] === 'e' || (r[0] === 't' && r[2] === 'edit')) && render.drawn === location.hash) return; if(editing()){ dirty = true; return; } render(); }
+view.addEventListener('focusout', () => setTimeout(() => { if(dirty && !editing()){ dirty = false; render(); } }, 60));
+const route = () => location.hash.replace(/^#\/?/, '').split('?')[0].split('/').map(decodeURIComponent);
+function render(){
+  const r = route(); const sx = window.scrollX, sy = window.scrollY, same = render.last === location.hash; render.last = location.hash;
+  const tab = r[0] === 'trips' || r[0] === 't' ? 'trips' : r[0] === 'add' ? 'add' : 'ideas';
+  $$('[data-tab]').forEach(a => { if(a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  $('#addBtn').hidden = $('#bnAdd').hidden = !canWrite();
+  if(!state.loadedP || !state.loadedT){ view.innerHTML = '<p class="status"><span class="spin"></span> Opening your trip book…</p>'; return; }
+  render.drawn = location.hash;
+  if(r[0] === 'p' && r[1]) renderPlace(r[1]);
+  else if(r[0] === 'add') renderEditor(null);
+  else if(r[0] === 'e' && r[1]) renderEditor(r[1]);
+  else if(r[0] === 'trips') renderTrips();
+  else if(r[0] === 't' && r[1]){ if(r[2] === 'pack') renderPack(r[1]); else if(r[2] === 'go') renderGo(r[1], r[3]); else if(r[2] === 'edit') renderTripEdit(r[1]); else renderTrip(r[1]); }
+  else renderIdeas();
+  if(same) window.scrollTo(sx, sy); else window.scrollTo(0, 0);
+  if(r[0] !== 't' || r[2] !== 'go') releaseWake();
+}
+window.addEventListener('hashchange', () => { dirty = false; render(); });
+
+/* ---------- Ideas ---------- */
+function cardHTML(p){
+  const meta = [p.cost, p.duration].filter(Boolean).map(m => `<span>${esc(m)}</span>`).join('');
+  return `<a class="card" href="#/p/${esc(p.id)}">
+    ${thumbHTML(p)}<span class="kindtag">${KIND_ICON[kindOf(p)]} ${esc(kindOf(p))}</span>
+    ${canWrite() ? `<button class="heart" type="button" data-fav="${esc(p.id)}" aria-label="${p.favorite ? 'Remove from favorites' : 'Add to favorites'}" aria-pressed="${!!p.favorite}">${p.favorite ? '♥' : '♡'}</button>` : ''}
+    ${p.been ? '<span class="beenflag">Been ✓</span>' : ''}
+    <div class="cbody"><h3>${esc(p.title || 'Untitled')}</h3><div class="where">${esc(whereOf(p) || (p.platform ? 'From ' + p.platform : ''))}</div>${meta ? `<div class="meta">${meta}</div>` : ''}${fillNote(p)}</div></a>`;
+}
+function filtered(){
+  const f = state.f, q = f.q.trim().toLowerCase();
+  let list = state.places.filter(p => {
+    if(f.kind && kindOf(p) !== f.kind) return false;
+    if(f.country && (p.country || '') !== f.country) return false;
+    if(f.status === 'want' && p.been) return false;
+    if(f.status === 'been' && !p.been) return false;
+    if(f.status === 'fav' && !p.favorite) return false;
+    if(f.status === 'unplanned' && inTrips(p.id).length) return false;
+    if(q && ![p.title, p.city, p.area, p.country, p.summary, p.kind, p.myNotes, (p.tips || []).join(' ')].join(' ').toLowerCase().includes(q)) return false;
+    return true; });
+  const by = { recent: (a, b) => (b.createdAt || 0) - (a.createdAt || 0), name: (a, b) => (a.title || '').localeCompare(b.title || ''),
+    place: (a, b) => (a.country || '~').localeCompare(b.country || '~') || (a.city || '').localeCompare(b.city || '') };
+  return list.sort(by[f.sort] || by.recent);
+}
+function renderIdeas(){
+  const all = state.places, f = state.f;
+  const countries = {}; for(const p of all) if(p.country) countries[p.country] = (countries[p.country] || 0) + 1;
+  const clist = Object.entries(countries).sort((a, b) => b[1] - a[1]);
+  const banner = canWrite() ? `<section class="banner"><div><h2>Found somewhere amazing?</h2><p>Paste the link from TikTok, Instagram, YouTube or any website. Next Stop works out where it is and saves the details.</p></div>
+    <form class="linkbox" id="quick" novalidate><input class="inp" id="qUrl" type="url" inputmode="url" placeholder="Paste a link…" autocomplete="off" aria-label="Link">
+      <div class="row"><input class="inp" id="qName" placeholder="What is it? e.g. Blue Lagoon, Iceland" autocomplete="off" aria-label="What is it"><button class="btn primary" type="submit">Save it</button></div>
+      <a href="#/add" style="color:#f4efe6;font-size:.86rem;opacity:.85">Add a caption, screenshots, or type a place in yourself →</a></form></section>` : '';
+  if(!all.length){
+    view.innerHTML = banner + `<div class="empty"><h2>Your idea board is empty</h2><p>Save the places you keep seeing: a hike, a beach bar, a ryokan, a food market. When you plan a trip, they’ll be waiting.</p>
+      ${canWrite() ? '<p><a class="btn" href="#/add">Type one in yourself</a></p>' : ''}</div>`;
+    wireQuick(); return;
+  }
+  const kinds = KINDS.filter(k => all.some(p => kindOf(p) === k));
+  view.innerHTML = banner + `
+    ${clist.length > 1 && !f.country && !f.q ? `<div class="sechead"><h2>Where you want to go</h2><span class="muted small">${clist.length} countries</span></div>
+      <div class="dests">${clist.slice(0, 12).map(([c, n]) => `<button class="dest" type="button" data-country="${esc(c)}" style="--h:${hue(c)}"><b>${esc(c)}</b><small>${n} idea${n === 1 ? '' : 's'}</small></button>`).join('')}</div>` : ''}
+    <div class="sechead"><h2>${f.country ? esc(f.country) : 'All ideas'}</h2>${f.country ? '<button class="btn small" type="button" data-country="">Show everywhere</button>' : ''}</div>
+    <div class="tools"><input class="inp search" id="q" type="search" placeholder="Search places, cities, tips…" value="${esc(f.q)}" aria-label="Search">
+      <select class="inp" id="fStatus" aria-label="Show"><option value="">Everything</option><option value="want"${f.status === 'want' ? ' selected' : ''}>Haven’t been yet</option><option value="been"${f.status === 'been' ? ' selected' : ''}>Been there</option><option value="fav"${f.status === 'fav' ? ' selected' : ''}>Favorites</option><option value="unplanned"${f.status === 'unplanned' ? ' selected' : ''}>Not in a trip yet</option></select>
+      <select class="inp" id="fCountry" aria-label="Country"><option value="">All countries</option>${clist.map(([c]) => `<option${f.country === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      <select class="inp" id="fSort" aria-label="Sort"><option value="recent">Newest first</option><option value="place"${f.sort === 'place' ? ' selected' : ''}>By country</option><option value="name"${f.sort === 'name' ? ' selected' : ''}>A–Z</option></select></div>
+    <div class="chips">${['', ...kinds].map(k => `<button class="chip" type="button" data-kind="${esc(k)}" aria-pressed="${f.kind === k}">${k ? KIND_ICON[k] + ' ' + esc(k) : 'All kinds'}</button>`).join('')}</div>
+    <div id="gridHost"></div>`;
+  drawGrid(); wireQuick();
+  $('#q').addEventListener('input', e => { f.q = e.target.value; drawGrid(); });
+  $('#fStatus').onchange = e => { f.status = e.target.value; drawGrid(); };
+  $('#fCountry').onchange = e => { f.country = e.target.value; render(); };
+  $('#fSort').onchange = e => { f.sort = e.target.value; drawGrid(); };
+  $$('[data-kind]').forEach(b => b.onclick = () => { f.kind = b.dataset.kind; $$('[data-kind]').forEach(x => x.setAttribute('aria-pressed', x === b)); drawGrid(); });
+  $$('[data-country]').forEach(b => b.onclick = () => { f.country = b.dataset.country; render(); });
+}
+function drawGrid(){
+  const host = $('#gridHost'); if(!host) return; const list = filtered();
+  host.innerHTML = list.length ? `<div class="grid">${list.map(cardHTML).join('')}</div>` : '<p class="status">Nothing matches. Try a different search or filter.</p>';
+}
+function wireQuick(){
+  const q = $('#quick'); if(!q) return;
+  q.onsubmit = async e => { e.preventDefault(); const b = q.querySelector('button[type=submit]'); b.disabled = true;
+    try{ await quickSave($('#qUrl').value, $('#qName').value, '', []); }catch(err){ toast('Couldn’t save: ' + (err.message || 'try again')); } b.disabled = false; };
+}
+view.addEventListener('click', async e => {
+  const fav = e.target.closest('[data-fav]'); if(fav){ e.preventDefault(); e.stopPropagation(); const p = byId(fav.dataset.fav); if(p) bdoc('places/' + p.id).update({ favorite: !p.favorite }).catch(() => toast('Couldn’t save')); return; }
+});
+
+/* ---------- one place ---------- */
+async function loadNames(ids){
+  const need = ids.filter(i => i && state.names[i] === undefined); if(!need.length || !state.user) return;
+  need.forEach(i => state.names[i] = '');
+  try{ const r = await state.user.profiles(need); for(const i of need) state.names[i] = (r[i] && r[i].name) || ''; schedule(); }catch{}
+}
+function renderPlace(id){
+  const p = byId(id);
+  if(!p){ view.innerHTML = '<div class="backbar"><a class="btn small" href="#/">← All ideas</a></div><p class="status">This place isn’t here anymore. It may have been deleted.</p>'; return; }
+  loadNames([p.addedBy]);
+  const facts = [['Cost', [p.cost, p.costNote].filter(Boolean).join(' · ')], ['Time needed', p.duration], ['Best time', p.bestTime]].filter(x => x[1]);
+  const planned = inTrips(p.id);
+  const tlist = state.trips.slice().sort((a, b) => (a.start || '9') < (b.start || '9') ? -1 : 1);
+  const w = canWrite();
+  view.innerHTML = `<div class="backbar"><a class="btn small" href="#/">← All ideas</a></div>
+  <section class="hero">
+    <div>${thumbHTML(p, true)}${p.photoCredit ? `<p class="muted small" style="margin:6px 4px 0">Photo: ${esc(p.photoCredit)}</p>` : ''}</div>
+    <div>
+      <div class="row" style="gap:8px;margin-bottom:8px"><span class="fact" style="padding:3px 10px">${KIND_ICON[kindOf(p)]} ${esc(kindOf(p))}</span>${p.been ? '<span class="fact" style="padding:3px 10px;border-color:var(--sea)">Been there ✓</span>' : ''}</div>
+      <h1>${esc(p.title || 'Untitled')}</h1>
+      <div class="where">${esc(whereOf(p))}</div>
+      ${fillNote(p) ? `<p>${fillNote(p)}</p>` : ''}
+      ${w && (p.fillStatus === 'failed' || fillStalled(p)) && state.sample ? '<p class="row"><button class="btn small primary" type="button" id="retry">Try again</button><a class="btn small" href="#/e/' + esc(p.id) + '">Edit the name</a></p>' : ''}
+      ${p.summary ? `<p class="summary">${esc(p.summary)}</p>` : ''}
+      ${facts.length || p.bookAhead ? `<div class="facts">${facts.map(([k, v]) => `<span class="fact"><b>${k}</b>${esc(v)}</span>`).join('')}${p.bookAhead ? `<span class="fact warn"><b>Book ahead</b>${esc(p.bookingNote || 'Reserve before you go')}</span>` : ''}</div>` : ''}
+      <div class="row"><a class="btn sea" href="${esc(mapsUrl(p))}" target="_blank" rel="noopener">Open in Maps ↗</a>${p.website ? `<a class="btn" href="${esc(p.website)}" target="_blank" rel="noopener">Website ↗</a>` : ''}${p.sourceUrl ? `<a class="btn" href="${esc(p.sourceUrl)}" target="_blank" rel="noopener">Original post ↗</a>` : ''}</div>
+      ${w ? `<div class="addtrip" style="margin-top:16px">${tlist.length ? `<b>Add to a trip</b><div class="row"><select class="inp" id="atTrip" aria-label="Trip">${tlist.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select><select class="inp" id="atDay" aria-label="Day"></select><button class="btn primary small" type="button" id="atGo">Add</button></div>` : `<b>Planning a trip?</b><span class="small">Make one, then add this place to a day.</span>`}
+        <div class="row small">${planned.map(x => `<a href="#/t/${esc(x.t.id)}">In ${esc(x.t.name)}: ${esc(dayLabel(x.t, x.it.day))}</a>`).join(' · ')}<a href="#/trips?new=1" style="margin-left:auto">＋ New trip</a></div></div>` : ''}
+    </div>
+  </section>
+  <section class="cols">
+    ${(p.why || []).length ? `<div class="box"><h3>Why go</h3><ul>${p.why.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+    ${(p.tips || []).length ? `<div class="box"><h3>Tips</h3><ul>${p.tips.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+    ${p.address || p.hours ? `<div class="box"><h3>Good to know</h3><dl class="kv">${p.address ? `<dt>Address</dt><dd>${esc(p.address)}</dd>` : ''}${p.hours ? `<dt>Hours</dt><dd>${esc(p.hours)}</dd>` : ''}</dl></div>` : ''}
+    <div class="box"><h3>Your notes</h3>
+      <div class="row" style="margin-bottom:8px"><label class="row small" style="gap:6px"><input type="checkbox" id="been" ${p.been ? 'checked' : ''} ${w ? '' : 'disabled'}> Been there</label>
+        ${p.been ? `<span class="stars" role="group" aria-label="Rating">${[1, 2, 3, 4, 5].map(n => `<button type="button" data-star="${n}" class="${(p.rating || 0) >= n ? 'on' : ''}" aria-label="${n} star${n > 1 ? 's' : ''}" ${w ? '' : 'disabled'}>★</button>`).join('')}</span>` : ''}</div>
+      ${w ? `<textarea class="inp" id="myNotes" placeholder="Who recommended it, what to order, which day it’s closed…">${esc(p.myNotes || '')}</textarea>` : `<p>${esc(p.myNotes || 'No notes yet.')}</p>`}
+      <p class="muted small" style="margin:8px 0 0">Saved${state.names[p.addedBy] ? ' by ' + esc(state.names[p.addedBy]) : ''}${p.createdAt ? ' on ' + new Date(p.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : ''}</p></div>
+  </section>
+  ${p.inferred ? '<p class="note">The post didn’t name this place outright, so Claude worked out what it most likely is. Give it a quick check.</p>' : ''}
+  ${(p.basedOn || []).length ? `<div class="box sources" style="margin-top:18px"><h3>Where the details came from</h3>${p.basedOn.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(hostOf(u))} · ${esc(u)}</a>`).join('')}</div>` : ''}
+  ${w ? `<div class="row" style="margin-top:22px"><a class="btn" href="#/e/${esc(p.id)}">Edit</a>${state.sample && !isFilling(p) ? '<button class="btn" type="button" id="relook">Look it up again with Claude</button>' : ''}<button class="btn danger" type="button" id="del" style="margin-left:auto">Delete</button></div>` : ''}`;
+  if(!w) return;
+  const tSel = $('#atTrip'), dSel = $('#atDay');
+  const fillDays = () => { const t = tripById(tSel.value); if(!t) return; dSel.innerHTML = '<option value="">Not scheduled yet</option>' + dayKeys(t).map(k => `<option value="${esc(k)}">${esc(dayLabel(t, k))}</option>`).join(''); };
+  if(tSel){ fillDays(); tSel.onchange = fillDays;
+    $('#atGo').onclick = async () => { try{ await addToTrip(tSel.value, p.id, dSel.value); toast('Added to ' + (tripById(tSel.value) || {}).name); }catch{ toast('Couldn’t add it'); } }; }
+  $('#been').onchange = e => bdoc('places/' + p.id).update({ been: e.target.checked }).catch(() => toast('Couldn’t save'));
+  $$('[data-star]').forEach(b => b.onclick = () => bdoc('places/' + p.id).update({ rating: +b.dataset.star }).catch(() => {}));
+  const notes = $('#myNotes'); notes.onchange = () => bdoc('places/' + p.id).update({ myNotes: notes.value.slice(0, 4000) }).then(() => toast('Notes saved'), () => toast('Couldn’t save'));
+  const rt = $('#retry'); if(rt) rt.onclick = () => fillPlace(p.id, { name: p.title && !/^Saved from /.test(p.title) ? p.title : '', url: p.sourceUrl, caption: p.fillCaption });
+  const rl = $('#relook'); if(rl) rl.onclick = () => { if(confirm('Look this place up again? Claude will refresh the details (this counts as one import).')) fillPlace(p.id, { name: p.title, url: p.sourceUrl, caption: p.fillCaption }); };
+  $('#del').onclick = async () => { if(!confirm('Delete “' + (p.title || 'this place') + '”? It will also be taken out of any trips.')) return;
+    for(const x of planned) try{ await bdoc('trips/' + x.t.id).update({ items: { [x.iid]: { __delete__: true } } }); }catch{}
+    await bdoc('places/' + p.id).delete().catch(() => {}); location.hash = '#/'; toast('Deleted'); };
+}
+
+/* ---------- add / edit a place ---------- */
+function renderEditor(id){
+  if(!canWrite()){ view.innerHTML = '<p class="status">You can look around this trip book, but only contributors can add places.</p>'; return; }
+  const p = id ? byId(id) : null;
+  if(id && !p){ view.innerHTML = '<p class="status">This place isn’t here anymore.</p>'; return; }
+  const mode = p ? 'form' : (renderEditor.mode || (state.sample ? 'link' : 'form'));
+  const d = p || { kind: 'Other' };
+  state.shots = mode === 'link' ? state.shots : [];
+  const field = (k, label, ph, type) => `<label class="f"><span>${label}</span><input class="inp" id="f_${k}" ${type ? 'type="' + type + '"' : ''} value="${esc(d[k] || '')}" placeholder="${esc(ph || '')}"></label>`;
+  view.innerHTML = `<div class="backbar"><a class="btn small" href="${p ? '#/p/' + esc(p.id) : '#/'}">← ${p ? 'Back' : 'Cancel'}</a></div>
+  <div class="editor">
+    <h1>${p ? 'Edit place' : 'Save a place'}</h1>
+    ${p ? '' : `<span class="seg" role="group" aria-label="How to add it"><button type="button" data-mode="link" aria-pressed="${mode === 'link'}">From a link or screenshots</button><button type="button" data-mode="form" aria-pressed="${mode === 'form'}">Type it in</button></span>`}
+    ${mode === 'link' ? `
+      ${state.sample ? '' : '<p class="note">Claude isn’t available right now, so links can’t be read. You can still type the place in.</p>'}
+      <label class="f"><span>Link</span><input class="inp" id="lUrl" type="url" inputmode="url" placeholder="https://www.tiktok.com/@…/video/…" autocomplete="off"></label>
+      <label class="f"><span>What is it? <b>(helps a lot for TikTok and Instagram)</b></span><input class="inp" id="lName" placeholder="e.g. Cliff jumping at Ponta da Piedade, Lagos" autocomplete="off"></label>
+      <label class="f"><span>Caption or notes (optional)</span><textarea class="inp" id="lCap" placeholder="Paste the caption, or anything you remember: the town, the name on the sign…"></textarea></label>
+      <div class="f"><span class="muted small">Screenshots (optional): the location tag, the caption, a sign. Up to 4.</span>
+        <div class="row"><label class="btn small"><input type="file" id="lShots" accept="image/*" multiple hidden>Add screenshots</label><div class="shots" id="shots"></div></div></div>
+      <div class="row"><button class="btn primary" type="button" id="lGo" ${state.sample ? '' : 'disabled'}>Save and fill in with Claude</button><span class="muted small">${esc(importsLine())}</span></div>`
+    : `
+      <div class="formgrid">${field('title', 'Name', 'e.g. Pena Palace')}
+        <label class="f"><span>Kind</span><select class="inp" id="f_kind">${KINDS.map(k => `<option${kindOf(d) === k ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select></label></div>
+      <div class="formgrid">${field('city', 'Town or city', 'Sintra')}${field('area', 'Region, island or park', 'Lisbon coast')}${field('country', 'Country', 'Portugal')}</div>
+      <label class="f"><span>What is it?</span><textarea class="inp" id="f_summary" placeholder="A sentence or two">${esc(d.summary || '')}</textarea></label>
+      <div class="formgrid"><label class="f"><span>Why go (one per line)</span><textarea class="inp" id="f_why">${esc((d.why || []).join('\n'))}</textarea></label>
+        <label class="f"><span>Tips (one per line)</span><textarea class="inp" id="f_tips">${esc((d.tips || []).join('\n'))}</textarea></label></div>
+      <div class="formgrid"><label class="f"><span>Cost per person</span><select class="inp" id="f_cost"><option value="">Not sure</option>${COSTS.map(c => `<option${d.cost === c ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
+        ${field('costNote', 'Price detail', '€20 entry')}${field('duration', 'Time needed', 'Half day')}${field('bestTime', 'Best time', 'Weekday mornings')}</div>
+      <div class="formgrid"><label class="f row" style="align-items:center;gap:8px"><input type="checkbox" id="f_bookAhead" ${d.bookAhead ? 'checked' : ''}> <span>Book ahead</span></label>${field('bookingNote', 'Booking note', 'Timed tickets sell out in summer')}</div>
+      <div class="formgrid">${field('address', 'Address', '')}${field('hours', 'Hours', '')}</div>
+      <div class="formgrid">${field('website', 'Website', 'https://', 'url')}${field('sourceUrl', 'Where you saw it', 'Link to the post', 'url')}</div>
+      <div class="f"><span class="muted small">Photo</span><div class="photoedit">${d.photoId ? thumbHTML(d) : ''}<label class="btn small"><input type="file" id="f_photo" accept="image/*" hidden>${d.photoId ? 'Change photo' : 'Add a photo'}</label>${d.photoId ? '<button class="btn small ghost danger" type="button" id="noPhoto">Remove photo</button>' : ''}<span class="muted small" id="photoMsg"></span></div></div>
+      <div class="row"><button class="btn primary" type="button" id="fSave">${p ? 'Save changes' : 'Save place'}</button></div>`}
+  </div>`;
+  $$('[data-mode]').forEach(b => b.onclick = () => { renderEditor.mode = b.dataset.mode; renderEditor(null); });
+  if(mode === 'link'){
+    const draw = () => { $('#shots').innerHTML = state.shots.map((f, i) => `<figure><img src="${URL.createObjectURL(f)}" alt="Screenshot ${i + 1}"><button type="button" data-sx="${i}" aria-label="Remove screenshot ${i + 1}">×</button></figure>`).join('');
+      $$('[data-sx]').forEach(b => b.onclick = () => { state.shots.splice(+b.dataset.sx, 1); draw(); }); };
+    $('#lShots').onchange = e => { state.shots = [...state.shots, ...e.target.files].filter(f => /^image\//.test(f.type)).slice(0, 4); e.target.value = ''; draw(); };
+    draw();
+    $('#lGo').onclick = async () => { const b = $('#lGo'); b.disabled = true; const shots = state.shots; state.shots = [];
+      try{ await quickSave($('#lUrl').value, $('#lName').value, $('#lCap').value, shots); }catch(err){ toast('Couldn’t save: ' + (err.message || 'try again')); b.disabled = false; } };
+    return;
+  }
+  let photo = null, dropPhoto = false;
+  $('#f_photo').onchange = e => { photo = e.target.files[0] || null; dropPhoto = false; $('#photoMsg').textContent = photo ? 'New photo: ' + photo.name : ''; };
+  const np = $('#noPhoto'); if(np) np.onclick = () => { dropPhoto = true; photo = null; $('#photoMsg').textContent = 'The photo will be removed when you save.'; };
+  $('#fSave').onclick = async () => {
+    const v = k => ($('#f_' + k) || {}).value || '';
+    const f = { title: v('title').trim().slice(0, 120), kind: v('kind'), city: v('city').trim(), area: v('area').trim(), country: v('country').trim(), summary: v('summary').trim(),
+      why: lines(v('why')).slice(0, 6), tips: lines(v('tips')).slice(0, 8), cost: v('cost'), costNote: v('costNote').trim(), duration: v('duration').trim(), bestTime: v('bestTime').trim(),
+      bookAhead: $('#f_bookAhead').checked, bookingNote: v('bookingNote').trim(), address: v('address').trim(), hours: v('hours').trim(), website: safeUrl(v('website')), sourceUrl: normUrl(v('sourceUrl')), updatedAt: Date.now() };
+    if(!f.title){ toast('Give it a name'); $('#f_title').focus(); return; }
+    f.platform = f.sourceUrl ? platform(f.sourceUrl) : '';
+    const b = $('#fSave'); b.disabled = true; b.textContent = 'Saving…';
+    try{
+      if(photo && state.assets){ const a = await state.assets.upload(photo); f.photoId = a.id; f.photoCredit = ''; f.photoFit = 'fill'; }
+      else if(dropPhoto){ f.photoId = ''; f.photoCredit = ''; }
+      let pid = p && p.id;
+      if(p){ if(p.fillStatus === 'failed' || fillStalled(p)) f.fillStatus = ''; await bdoc('places/' + p.id).update(f); }
+      else pid = await savePlace(f);
+      location.hash = '#/p/' + pid; toast('Saved');
+    }catch(err){ b.disabled = false; b.textContent = 'Save'; toast('Couldn’t save: ' + (err.message || 'try again')); }
+  };
+}
+function importsLine(){ const i = window.NextStopWeb.imports(); return i.unlimited ? '' : i.left != null ? i.left + ' of ' + i.limit + ' free imports left this week' : ''; }
+
+/* ---------- trips ---------- */
+function tripCover(t){ for(const it of Object.values(t.items || {})){ const p = it && byId(it.placeId); if(p && p.photoId) return p.photoId; } return ''; }
+function tripCard(t){
+  const n = Object.values(t.items || {}).filter(it => it && it.placeId).length, cd = countdown(t), cov = tripCover(t);
+  return `<a class="tripcard" href="#/t/${esc(t.id)}"><div class="band" style="--h:${hue(t.destination || t.name)}">${cov ? `<img src="/_blob/${esc(cov)}" alt="">` : ''}<b>${esc(t.name || 'Trip')}</b></div>
+    <div class="tb"><span>${esc(t.destination || '')}</span><span class="muted small">${esc(tripDates(t))}</span><span class="row small" style="justify-content:space-between">${cd ? `<span class="countdown">${esc(cd)}</span>` : '<span></span>'}<span class="muted">${n} stop${n === 1 ? '' : 's'}</span></span></div></a>`;
+}
+function renderTrips(){
+  const today = todayIso();
+  const past = state.trips.filter(t => t.end && t.end < today).sort((a, b) => b.end.localeCompare(a.end));
+  const next = state.trips.filter(t => !past.includes(t)).sort((a, b) => (a.start || '9999') .localeCompare(b.start || '9999') || (b.createdAt || 0) - (a.createdAt || 0));
+  const showNew = /new=1/.test(location.hash) || !state.trips.length;
+  view.innerHTML = `<div class="sechead"><h1>Trips</h1>${canWrite() ? '<button class="btn primary" type="button" id="newT">＋ New trip</button>' : ''}</div>
+    <form class="box newtrip" id="tripForm" ${showNew && canWrite() ? '' : 'hidden'} novalidate>
+      <h3>Plan a new trip</h3>
+      <div class="formgrid"><label class="f"><span>Trip name</span><input class="inp" id="tName" placeholder="e.g. Portugal in May" maxlength="80"></label>
+        <label class="f"><span>Where to</span><input class="inp" id="tDest" placeholder="e.g. Lisbon & the Algarve, Portugal" maxlength="120"></label></div>
+      <div class="formgrid"><label class="f"><span>First day</span><input class="inp" id="tStart" type="date"></label><label class="f"><span>Last day</span><input class="inp" id="tEnd" type="date"></label>
+        <label class="f"><span>No dates yet? Number of days</span><input class="inp" id="tDays" type="number" min="1" max="30" value="3"></label></div>
+      <div class="row"><button class="btn primary" type="submit">Create trip</button>${state.trips.length ? '<button class="btn ghost" type="button" id="tCancel">Cancel</button>' : ''}</div></form>
+    ${!state.trips.length ? `<div class="empty" style="margin-top:16px"><h2>No trips yet</h2><p>Make one, then drag your saved ideas into its days.</p></div>` : ''}
+    ${next.length ? `<div class="sechead" style="margin-top:18px"><h2>Coming up</h2></div><div class="tripgrid">${next.map(tripCard).join('')}</div>` : ''}
+    ${past.length ? `<div class="sechead" style="margin-top:28px"><h2>Past trips</h2></div><div class="tripgrid">${past.map(tripCard).join('')}</div>` : ''}`;
+  const form = $('#tripForm'), nb = $('#newT');
+  if(nb) nb.onclick = () => { form.hidden = false; $('#tName').focus(); };
+  const cx = $('#tCancel'); if(cx) cx.onclick = () => { form.hidden = true; if(/new=1/.test(location.hash)) location.hash = '#/trips'; };
+  form.onsubmit = async e => { e.preventDefault();
+    const name = $('#tName').value.trim(), dest = $('#tDest').value.trim(); let start = $('#tStart').value, end = $('#tEnd').value;
+    if(!name && !dest){ toast('Give the trip a name or a destination'); return; }
+    if(start && !end) end = start; if(end && !start) start = end; if(start && end && end < start) [start, end] = [end, start];
+    if(start && daysBetween(start, end) > 44){ toast('Trips can be up to 45 days long'); return; }
+    const id = newId('t');
+    try{ await bdoc('trips/' + id).set({ name: name || dest, destination: dest, start: start || '', end: end || '', nDays: Math.max(1, Math.min(30, +$('#tDays').value || 3)), items: {}, packing: {}, notes: '', addedBy: state.me, createdAt: Date.now() });
+      location.hash = '#/t/' + id; }catch(err){ toast('Couldn’t create it: ' + (err.message || 'try again')); } };
+}
+function tripHead(t, sub){
+  const cd = countdown(t), npack = Object.values(t.packing || {}).filter(Boolean), done = npack.filter(x => x.checked).length;
+  return `<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div>
+  <div class="triphead"><div><h1>${esc(t.name || 'Trip')}</h1><div class="muted">${esc([t.destination, tripDates(t)].filter(Boolean).join(' · '))}${cd ? ` · <span class="countdown">${esc(cd)}</span>` : ''}</div></div>
+    ${canWrite() ? `<div class="row"><a class="btn small" href="#/t/${esc(t.id)}/edit">Edit trip</a></div>` : ''}</div>
+  <nav class="subtabs" aria-label="Trip sections"><a href="#/t/${esc(t.id)}" ${sub === 'plan' ? 'aria-current="page"' : ''}>Plan</a><a href="#/t/${esc(t.id)}/pack" ${sub === 'pack' ? 'aria-current="page"' : ''}>Packing${npack.length ? ' · ' + done + '/' + npack.length : ''}</a><a href="#/t/${esc(t.id)}/go" ${sub === 'go' ? 'aria-current="page"' : ''}>On the day</a></nav>`;
+}
+const notFoundTrip = () => { view.innerHTML = '<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div><p class="status">This trip isn’t here anymore.</p>'; };
+function matchesDest(t, p){
+  const parts = String(t.destination || '').toLowerCase().split(/[,&/+]| and /).map(s => s.trim()).filter(s => s.length > 1);
+  const hay = [p.city, p.area, p.country, p.title].join(' ').toLowerCase();
+  return parts.some(x => hay.includes(x) || x.split(/\s+/).some(w => w.length > 3 && hay.includes(w)));
+}
+function itemHTML(t, it, keys){
+  const p = it.placeId ? byId(it.placeId) : null, w = canWrite();
+  const moveSel = w ? `<select data-move="${esc(it.iid)}" aria-label="Move to another day"><option value="">Move…</option>${['', ...keys].map(k => `<option value="${k ? esc(k) : '_'}"${(it.day || '') === k ? ' disabled' : ''}>${k ? esc(dayLabel(t, k)) : 'Not scheduled'}</option>`).join('')}</select>` : '';
+  const acts = w ? `<div class="acts"><button class="x" type="button" data-up="${esc(it.iid)}" aria-label="Move up">↑</button><button class="x" type="button" data-down="${esc(it.iid)}" aria-label="Move down">↓</button>${moveSel}<button class="x del" type="button" data-rm="${esc(it.iid)}" aria-label="Remove from trip">×</button></div>` : '';
+  const tm = `<button class="tm" type="button" ${w ? `data-time="${esc(it.iid)}"` : 'disabled'} aria-label="Start time">${esc(it.time || (w ? '+ time' : '–'))}</button>`;
+  if(!it.placeId) return `<li class="item note-item" ${w ? `draggable="true" data-drag="item:${esc(it.iid)}"` : ''}>${tm}<div class="it"><b>${esc(it.text || 'Note')}</b><small>Note</small></div>${acts}</li>`;
+  return `<li class="item" ${w ? `draggable="true" data-drag="item:${esc(it.iid)}"` : ''}>${tm}<a class="mini" href="#/p/${esc(it.placeId)}">${miniHTML(p || { title: 'Deleted place' })}</a>
+    <div class="it"><a href="#/p/${esc(it.placeId)}"><b>${esc(p ? p.title : 'Deleted place')}</b></a><small>${esc(p ? [kindOf(p), p.city || p.area, p.duration].filter(Boolean).join(' · ') : 'This place was deleted')}</small></div>${acts}</li>`;
+}
+function renderTrip(id){
+  const t = tripById(id); if(!t) return notFoundTrip();
+  const keys = dayKeys(t), w = canWrite();
+  const chosen = state.target[id] != null, target = chosen ? state.target[id] : '';   /* where ＋ adds; highlighted only once someone picks a day */
+  const unsched = itemsOf(t, '');
+  const inPlan = new Set(Object.values(t.items || {}).map(it => it && it.placeId).filter(Boolean));
+  const nPlaces = inPlan.size;
+  const dayBox = (k, label, list, extra) => `<section class="day${k === '' ? ' unsched' : ''}${w && chosen && target === k ? ' target' : ''}" data-day="${k === '' ? '_' : esc(k)}">
+      <div class="dayhead"><h3>${label}</h3>${k && list.some(it => it.placeId) ? `<a class="btn small ghost" href="#/t/${esc(t.id)}/go/${esc(k)}">On the day →</a>` : ''}${w ? `<button class="btn small" type="button" data-target="${k === '' ? '_' : esc(k)}">${chosen && target === k ? 'Adding here ✓' : '＋ Add places'}</button>` : ''}</div>
+      ${list.length ? `<ul class="items">${list.map(it => itemHTML(t, it, keys)).join('')}</ul>` : `<p class="hint">${extra || (w ? 'Drag ideas here, or tap “＋ Add places”.' : 'Nothing planned.')}</p>`}
+      ${w && k !== '' ? `<form class="daynote" data-note="${esc(k)}"><input class="inp" placeholder="Add a note: flight 9:40, check in after 3pm…" maxlength="160" aria-label="Add a note to ${esc(label)}"><button class="btn small" type="submit">Add</button></form>` : ''}
+    </section>`;
+  const ideas = state.places.slice().sort((a, b) => (matchesDest(t, b) - matchesDest(t, a)) || (b.createdAt || 0) - (a.createdAt || 0));
+  const near = ideas.filter(p => matchesDest(t, p)), rest = ideas.filter(p => !matchesDest(t, p));
+  view.innerHTML = tripHead(t, 'plan') + `
+    ${w && state.sample && nPlaces >= 2 ? `<div class="claudebar"><span>✨ Let Claude sort this trip’s ${nPlaces} places into days, grouping what’s near each other.</span><button class="btn small sea" type="button" id="sortDays">Sort into days</button></div>` : ''}
+    ${t.notes ? `<p class="note">${esc(t.notes)}</p>` : ''}
+    <div class="planlayout"><div class="days">
+      ${dayBox('', 'Not scheduled yet', unsched, w ? 'Ideas you want on this trip but haven’t given a day. Tap “＋ Add places”, then ＋ on an idea.' : 'Nothing here.')}
+      ${keys.map(k => dayBox(k, `Day ${keys.indexOf(k) + 1}${fromIso(k) ? ` <small>${esc(fmt(k))}</small>` : ''}`, itemsOf(t, k))).join('')}
+    </div>
+    ${w ? `<aside class="sidebar${chosen ? '' : ' folded'}" aria-label="Your saved ideas"><button class="sbtoggle" type="button" id="sbToggle" aria-expanded="${chosen}"><h3>Your saved ideas</h3><span aria-hidden="true">▾</span></button><div class="sbody">
+      <div class="target-pick"><span>Tap ＋ to add to:</span><select class="inp" id="tgt" aria-label="Add to which day"><option value="_">Not scheduled yet</option>${keys.map(k => `<option value="${esc(k)}"${target === k ? ' selected' : ''}>${esc(dayLabel(t, k))}</option>`).join('')}</select></div>
+      <input class="inp" type="search" id="ideaQ" placeholder="Search your ideas" aria-label="Search your ideas" value="${esc(state.ideaQ || '')}">
+      <div id="ideaList"></div>
+      <a class="btn small" href="#/add">＋ Save a new place</a>${chosen ? '<button class="btn small ghost" type="button" id="doneAdding">Done adding</button>' : ''}</div></aside>` : ''}</div>`;
+  const drawIdeas = () => { const host = $('#ideaList'); if(!host) return; const q = (state.ideaQ || '').toLowerCase();
+    const f = list => list.filter(p => !q || [p.title, p.city, p.area, p.country, p.kind].join(' ').toLowerCase().includes(q));
+    const row = p => `<div class="idea${inPlan.has(p.id) ? ' inplan' : ''}" draggable="true" data-drag="place:${esc(p.id)}"><span class="mini">${miniHTML(p)}</span><div style="min-width:0"><b>${esc(p.title || 'Untitled')}</b><small>${esc([kindOf(p), p.city || p.country].filter(Boolean).join(' · '))}${inPlan.has(p.id) ? ' · in this trip' : ''}</small></div><button class="add" type="button" data-addp="${esc(p.id)}" aria-label="Add ${esc(p.title)} to ${esc(target ? dayLabel(t, target) : 'Not scheduled yet')}">＋</button></div>`;
+    const a = f(near), b = f(rest);
+    host.innerHTML = (a.length ? `<p class="hint" style="margin:4px 0">${esc(t.destination || 'This trip')}</p>${a.map(row).join('')}` : '')
+      + (b.length ? `<p class="hint" style="margin:10px 0 4px">${a.length ? 'Everything else' : 'All your ideas'}</p>${b.map(row).join('')}` : '')
+      + (!a.length && !b.length ? `<p class="hint">${state.places.length ? 'No ideas match.' : 'Save some places first, then plan them here.'}</p>` : ''); };
+  drawIdeas();
+  if(!w) return;
+  const iq = $('#ideaQ'); iq.addEventListener('input', () => { state.ideaQ = iq.value; drawIdeas(); });
+  $('#sbToggle').onclick = () => { const s = $('.sidebar'); s.classList.toggle('folded'); $('#sbToggle').setAttribute('aria-expanded', !s.classList.contains('folded')); };
+  const da = $('#doneAdding'); if(da) da.onclick = () => { delete state.target[id]; render(); };
+  $('#tgt').onchange = e => { state.target[id] = e.target.value === '_' ? '' : e.target.value; render(); };
+  $$('[data-target]').forEach(b => b.onclick = () => { state.target[id] = b.dataset.target === '_' ? '' : b.dataset.target; render(); const s = $('.sidebar'); if(s && window.innerWidth <= 960) s.scrollIntoView({ behavior: 'smooth' }); else if(iq) iq.focus(); });
+  $('#ideaList').addEventListener('click', async e => { const b = e.target.closest('[data-addp]'); if(!b) return; b.disabled = true;
+    try{ await addToTrip(id, b.dataset.addp, target); toast('Added to ' + (target ? dayLabel(t, target) : 'Not scheduled yet')); }catch{ toast('Couldn’t add it'); b.disabled = false; } });
+  $$('[data-note]').forEach(f => f.onsubmit = async e => { e.preventDefault(); const inp = f.querySelector('input'), txt = inp.value.trim(); if(!txt) return; inp.value = '';
+    try{ await addToTrip(id, '', f.dataset.note, { text: txt.slice(0, 160) }); }catch{ toast('Couldn’t add the note'); } });
+  view.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => bdoc('trips/' + id).update({ items: { [b.dataset.rm]: { __delete__: true } } }).catch(() => toast('Couldn’t remove it')));
+  view.querySelectorAll('[data-move]').forEach(s => s.onchange = () => { if(!s.value) return; moveItem(t, s.dataset.move, s.value === '_' ? '' : s.value); });
+  const nudge = async (iid, dir) => { const it = (t.items || {})[iid]; if(!it) return; const day = keys.includes(it.day) ? it.day : ''; const list = itemsOf(t, day);
+    const i = list.findIndex(x => x.iid === iid), j = i + dir; if(i < 0 || j < 0 || j >= list.length) return; [list[i], list[j]] = [list[j], list[i]]; await writeOrder(id, day, list).catch(() => toast('Couldn’t move it')); };
+  view.querySelectorAll('[data-up]').forEach(b => b.onclick = () => nudge(b.dataset.up, -1));
+  view.querySelectorAll('[data-down]').forEach(b => b.onclick = () => nudge(b.dataset.down, 1));
+  view.querySelectorAll('[data-time]').forEach(b => b.onclick = () => setTime(t, b.dataset.time));
+  wireDrag(t);
+  const sd = $('#sortDays'); if(sd) sd.onclick = () => sortIntoDays(t, sd);
+}
+async function moveItem(t, iid, day){
+  const list = itemsOf(t, day).filter(x => x.iid !== iid);
+  await bdoc('trips/' + t.id).update({ items: { [iid]: { day, order: list.length ? (list[list.length - 1].order || 0) + 1 : 0 } } }).catch(() => toast('Couldn’t move it'));
+}
+async function setTime(t, iid){
+  const it = (t.items || {})[iid]; if(!it) return;
+  let v = prompt('Start time, like 9:30 or 14:00 (leave empty for no time)', it.time || ''); if(v == null) return; v = v.trim().toLowerCase();
+  let time = '';
+  if(v){ const m = /^(\d{1,2})(?::?(\d{2}))?\s*(am|pm|a|p)?$/.exec(v.replace(/\./, ':')); if(!m){ toast('Use a time like 9:30 or 14:00'); return; }
+    let h = +m[1]; const mi = +(m[2] || 0); if(m[3] && m[3][0] === 'p' && h < 12) h += 12; if(m[3] && m[3][0] === 'a' && h === 12) h = 0;
+    if(h > 23 || mi > 59){ toast('That time doesn’t look right'); return; } time = String(h).padStart(2, '0') + ':' + String(mi).padStart(2, '0'); }
+  const keys = dayKeys(t), day = keys.includes(it.day) ? it.day : '';
+  const list = itemsOf(t, day).filter(x => x.iid !== iid);
+  let at = list.length; if(time){ const j = list.findIndex(x => x.time && x.time > time); if(j >= 0) at = j; else { let last = -1; list.forEach((x, i) => { if(x.time) last = i; }); at = last >= 0 ? last + 1 : list.length; } }
+  list.splice(at, 0, { iid, ...it, time });
+  const patch = {}; list.forEach((x, i) => { patch[x.iid] = { day, order: i }; }); patch[iid].time = time;
+  await bdoc('trips/' + t.id).update({ items: patch }).catch(() => toast('Couldn’t save the time'));
+}
+function wireDrag(t){
+  let dragging = '';
+  view.querySelectorAll('[data-drag]').forEach(el => {
+    el.addEventListener('dragstart', e => { dragging = el.dataset.drag; e.dataTransfer.setData('text/plain', dragging); e.dataTransfer.effectAllowed = 'move'; el.classList.add('dragging'); });
+    el.addEventListener('dragend', () => { el.classList.remove('dragging'); view.querySelectorAll('.day.over').forEach(d => d.classList.remove('over')); });
+  });
+  view.querySelectorAll('.day').forEach(d => {
+    d.addEventListener('dragover', e => { e.preventDefault(); d.classList.add('over'); });
+    d.addEventListener('dragleave', e => { if(!d.contains(e.relatedTarget)) d.classList.remove('over'); });
+    d.addEventListener('drop', async e => { e.preventDefault(); d.classList.remove('over');
+      const what = e.dataTransfer.getData('text/plain') || dragging; const day = d.dataset.day === '_' ? '' : d.dataset.day;
+      const [kind, ref] = what.split(':'); if(!ref) return;
+      if(kind === 'place'){ try{ await addToTrip(t.id, ref, day); }catch{ toast('Couldn’t add it'); } }
+      else if(kind === 'item'){ const it = (t.items || {})[ref]; if(it && it.day !== day) await moveItem(t, ref, day); } });
+  });
+}
+/* Claude groups the trip's places into days by what's near what, and suggests start times. You see the plan first. */
+async function sortIntoDays(t, btn){
+  const keys = dayKeys(t);
+  const entries = Object.entries(t.items || {}).filter(([, it]) => it && it.placeId && byId(it.placeId));
+  if(entries.length < 2){ toast('Add at least two places first'); return; }
+  const places = entries.map(([iid, it]) => ({ iid, p: byId(it.placeId), it }));
+  const notes = Object.values(t.items || {}).filter(it => it && !it.placeId && keys.includes(it.day)).map(it => `${it.day}: ${it.text}${it.time ? ' at ' + it.time : ''}`);
+  const prompt = `Plan the days of a trip in a travel app.
+Trip: ${t.name || ''}${t.destination ? ', ' + t.destination : ''}.
+Days (use these keys exactly): ${keys.map((k, i) => `"${k}" = Day ${i + 1}${fromIso(k) ? ' (' + fmt(k, { weekday: 'long', month: 'long', day: 'numeric' }) + ')' : ''}`).join('; ')}.
+${notes.length ? 'Fixed notes already on some days (plan around them):\n' + notes.join('\n') + '\n' : ''}Places to fit in (key: name | kind | where | time needed | best time | opening hours | booking):
+${places.map(({ iid, p, it }) => `${iid}: ${p.title} | ${kindOf(p)} | ${whereOf(p) || '?'} | ${p.duration || '?'} | ${p.bestTime || '?'} | ${p.hours || '?'} | ${p.bookAhead ? 'book ahead' : '-'}${keys.includes(it.day) ? ' | now on ' + it.day : ''}`).join('\n')}
+Group places that are near each other on the same day, keep every day realistic (roughly 6 to 9 hours of plans plus meals and travel time), put restaurants and bars at meal or evening times, sunrise and sunset spots at the right time of day, respect opening hours and closed days, and spread the biggest things across the trip. A place that is far from the rest (a day trip) can have a day to itself. Leave a place out only if it truly can't fit.
+Return ONLY JSON: {"days": {"<day key>": [{"key": place key, "time": "HH:MM" 24-hour start time}]}, "unscheduled": [place keys], "note": "one or two plain sentences explaining how you grouped the days"}`;
+  btn.disabled = true; const old = btn.textContent; btn.innerHTML = '<span class="spin"></span> Planning…';
+  let out; try{ out = await state.sample.json(prompt, {}); }catch(e){ toast(claudeErr(e)); btn.disabled = false; btn.textContent = old; return; }
+  btn.disabled = false; btn.textContent = old;
+  const valid = new Set(places.map(x => x.iid)), plan = {}, seen = new Set();
+  for(const [k, arr] of Object.entries((out && out.days) || {})){ if(!keys.includes(k) || !Array.isArray(arr)) continue;
+    plan[k] = arr.map(x => typeof x === 'string' ? { key: x } : x).filter(x => x && valid.has(x.key) && !seen.has(x.key) && seen.add(x.key)).map(x => ({ key: x.key, time: /^\d{2}:\d{2}$/.test(x.time || '') ? x.time : '' })); }
+  if(!seen.size){ toast('Claude’s plan couldn’t be used. Try again.'); return; }
+  const name = iid => (byId(t.items[iid].placeId) || {}).title || '';
+  const left = places.filter(x => !seen.has(x.iid));
+  const ok = await confirmPanel('Use this plan?', `${out.note ? `<p>${esc(out.note)}</p>` : ''}<ol>${keys.filter(k => (plan[k] || []).length).map(k => `<li><b>${esc(dayLabel(t, k))}</b>: ${plan[k].map(x => esc((x.time ? x.time + ' ' : '') + name(x.key))).join(', ')}</li>`).join('')}</ol>${left.length ? `<p class="muted small">Not scheduled: ${left.map(x => esc(name(x.iid))).join(', ')}</p>` : ''}<p class="muted small">Your notes stay where they are.</p>`, 'Use this plan');
+  if(!ok) return;
+  const patch = {};
+  for(const k of keys){ const notesHere = itemsOf(t, k).filter(x => !x.placeId); const placed = (plan[k] || []).map(x => ({ iid: x.key, time: x.time }));
+    const merged = [...placed, ...notesHere.map(n => ({ iid: n.iid, time: n.time || '', note: true }))].sort((a, b) => (a.time || '99') < (b.time || '99') ? -1 : (a.time || '99') > (b.time || '99') ? 1 : 0);
+    merged.forEach((x, i) => { patch[x.iid] = x.note ? { day: k, order: i } : { day: k, order: i, time: x.time }; }); }
+  left.forEach((x, i) => { patch[x.iid] = { day: '', order: i }; });
+  try{ await bdoc('trips/' + t.id).update({ items: patch }); toast('Days planned'); }catch{ toast('Couldn’t save the plan'); }
+}
+function confirmPanel(title, html, yes){
+  return new Promise(res => {
+    const m = document.createElement('div'); m.className = 'modal';
+    m.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h3>${esc(title)}</h3>${html}<div class="row"><button class="btn primary" type="button" data-y>${esc(yes)}</button><button class="btn" type="button" data-n>Cancel</button></div></div>`;
+    document.body.append(m);
+    const done = v => { m.remove(); document.removeEventListener('keydown', k); res(v); };
+    const k = e => { if(e.key === 'Escape') done(false); };
+    document.addEventListener('keydown', k);
+    m.onclick = e => { if(e.target === m || e.target.closest('[data-n]')) done(false); else if(e.target.closest('[data-y]')) done(true); };
+    m.querySelector('[data-y]').focus();
+  });
+}
+function renderTripEdit(id){
+  const t = tripById(id); if(!t) return notFoundTrip();
+  if(!canWrite()){ location.hash = '#/t/' + id; return; }
+  view.innerHTML = `<div class="backbar"><a class="btn small" href="#/t/${esc(id)}">← Back to the trip</a></div>
+  <form class="box newtrip editor" id="te" novalidate><h1>Edit trip</h1>
+    <div class="formgrid"><label class="f"><span>Trip name</span><input class="inp" id="tName" value="${esc(t.name || '')}" maxlength="80"></label>
+      <label class="f"><span>Where to</span><input class="inp" id="tDest" value="${esc(t.destination || '')}" maxlength="120"></label></div>
+    <div class="formgrid"><label class="f"><span>First day</span><input class="inp" id="tStart" type="date" value="${esc(t.start || '')}"></label><label class="f"><span>Last day</span><input class="inp" id="tEnd" type="date" value="${esc(t.end || '')}"></label>
+      <label class="f"><span>No dates? Number of days</span><input class="inp" id="tDays" type="number" min="1" max="30" value="${esc(t.nDays || 3)}"></label></div>
+    <label class="f"><span>Trip notes (shown at the top of the plan)</span><textarea class="inp" id="tNotes" placeholder="Flights, where you’re staying, confirmation numbers…">${esc(t.notes || '')}</textarea></label>
+    <p class="muted small">If you change the dates, each day’s plans move with it: what was on Day 1 stays on Day 1.</p>
+    <div class="row"><button class="btn primary" type="submit">Save</button><button class="btn danger" type="button" id="tDel" style="margin-left:auto">Delete trip</button></div></form>`;
+  $('#te').onsubmit = async e => { e.preventDefault();
+    let start = $('#tStart').value, end = $('#tEnd').value; if(start && !end) end = start; if(end && !start) start = end; if(start && end && end < start) [start, end] = [end, start];
+    if(start && daysBetween(start, end) > 44){ toast('Trips can be up to 45 days long'); return; }
+    const next = { ...t, start, end, nDays: Math.max(1, Math.min(30, +$('#tDays').value || 3)) };
+    const oldK = dayKeys(t), newK = dayKeys(next), items = {};
+    for(const [iid, it] of Object.entries(t.items || {})){ if(!it) continue; const i = oldK.indexOf(it.day); const nd = i >= 0 && i < newK.length ? newK[i] : ''; if(nd !== it.day) items[iid] = { day: nd }; }
+    try{ await bdoc('trips/' + id).update({ name: $('#tName').value.trim() || t.name, destination: $('#tDest').value.trim(), start, end, nDays: next.nDays, notes: $('#tNotes').value.trim().slice(0, 2000), ...(Object.keys(items).length ? { items } : {}) });
+      location.hash = '#/t/' + id; toast('Saved'); }catch(err){ toast('Couldn’t save: ' + (err.message || 'try again')); } };
+  $('#tDel').onclick = async () => { if(!confirm('Delete the trip “' + (t.name || '') + '”? Your saved places stay on your idea board.')) return; await bdoc('trips/' + id).delete().catch(() => {}); location.hash = '#/trips'; toast('Trip deleted'); };
+}
+
+/* ---------- packing ---------- */
+function renderPack(id){
+  const t = tripById(id); if(!t) return notFoundTrip();
+  const w = canWrite(), items = Object.entries(t.packing || {}).filter(([, x]) => x && x.text).map(([pid, x]) => ({ pid, ...x }));
+  const done = items.filter(x => x.checked).length;
+  const groups = PACK_CATS.map(c => [c, items.filter(x => (PACK_CATS.includes(x.cat) ? x.cat : 'Other') === c).sort((a, b) => (a.order || 0) - (b.order || 0))]).filter(([, l]) => l.length);
+  view.innerHTML = tripHead(t, 'pack') + `<div class="packwrap">
+    ${items.length ? `<div><div class="row small" style="justify-content:space-between;margin-bottom:6px"><b>${done} of ${items.length} packed</b>${w && done ? '<button class="btn small ghost" type="button" id="uncheck">Uncheck all</button>' : ''}</div><div class="progress"><span style="width:${Math.round(done / items.length * 100)}%"></span></div></div>` : ''}
+    ${w && state.sample ? `<div class="claudebar"><span>✨ Get a packing list made for ${esc(t.destination || 'this trip')}${t.start ? ' in ' + esc(fmt(t.start, { month: 'long' })) : ''} and the things you’ve planned.</span><button class="btn small sea" type="button" id="suggest">${items.length ? 'Suggest more' : 'Suggest a list'}</button></div>` : ''}
+    ${w ? `<form class="row" id="addPack"><input class="inp grow" id="pText" placeholder="Add something: passport, hiking boots, adapter…" maxlength="80" aria-label="Item"><select class="inp" id="pCat" style="width:auto" aria-label="Category">${PACK_CATS.map(c => `<option>${c}</option>`).join('')}</select><button class="btn primary" type="submit">Add</button></form>` : ''}
+    ${items.length ? groups.map(([c, l]) => `<section class="box cat"><h3>${esc(c)}</h3><ul class="checks">${l.map(x => `<li class="${x.checked ? 'done' : ''}"><label><input type="checkbox" data-ck="${esc(x.pid)}" ${x.checked ? 'checked' : ''} ${w ? '' : 'disabled'}><span>${esc(x.text)}</span></label>${w ? `<button class="x del" type="button" data-prm="${esc(x.pid)}" aria-label="Remove ${esc(x.text)}">×</button>` : ''}</li>`).join('')}</ul></section>`).join('')
+      : '<div class="empty"><h2>Nothing on the list yet</h2><p>Add things as you think of them, or let Claude suggest a list.</p></div>'}
+  </div>`;
+  if(!w) return;
+  $('#addPack').onsubmit = async e => { e.preventDefault(); const txt = $('#pText').value.trim(); if(!txt) return; $('#pText').value = '';
+    await bdoc('trips/' + id).update({ packing: { [newId('k')]: { text: txt.slice(0, 80), cat: $('#pCat').value, checked: false, order: Date.now() } } }).catch(() => toast('Couldn’t add it')); $('#pText').focus(); };
+  view.querySelectorAll('[data-ck]').forEach(c => c.onchange = () => bdoc('trips/' + id).update({ packing: { [c.dataset.ck]: { checked: c.checked } } }).catch(() => toast('Couldn’t save')));
+  view.querySelectorAll('[data-prm]').forEach(b => b.onclick = () => bdoc('trips/' + id).update({ packing: { [b.dataset.prm]: { __delete__: true } } }).catch(() => {}));
+  const un = $('#uncheck'); if(un) un.onclick = () => { const patch = {}; items.forEach(x => { if(x.checked) patch[x.pid] = { checked: false }; }); bdoc('trips/' + id).update({ packing: patch }).catch(() => {}); };
+  const sg = $('#suggest'); if(sg) sg.onclick = async () => {
+    const stops = Object.values(t.items || {}).map(it => it && (it.placeId ? byId(it.placeId) : null)).filter(Boolean);
+    const nights = t.start && t.end ? daysBetween(t.start, t.end) : dayKeys(t).length - 1;
+    const prompt = `Write a packing list for a trip.
+Trip: ${t.name || ''}. Destination: ${t.destination || 'not given'}. ${t.start ? 'Dates: ' + fmt(t.start, { month: 'long', day: 'numeric', year: 'numeric' }) + ' to ' + fmt(t.end, { month: 'long', day: 'numeric', year: 'numeric' }) + '.' : 'Dates not set.'} About ${Math.max(1, nights)} night(s).
+Planned stops: ${stops.length ? stops.map(p => p.title + ' (' + kindOf(p) + (p.tips && p.tips.length ? '; tip: ' + p.tips[0] : '') + ')').join('; ') : 'none yet'}.
+Already on the list (don't repeat these): ${items.map(x => x.text).join(', ') || 'nothing'}.
+Give 15 to 30 items specific to this destination, the season and the activities: the weather, the terrain, the plug type, any entry documents, dress codes for the places planned. Skip obvious basics if the list already covers them.
+Return ONLY JSON: {"items": [{"text": "short item name", "cat": one of ${PACK_CATS.map(c => JSON.stringify(c)).join(', ')}}]}`;
+    sg.disabled = true; sg.innerHTML = '<span class="spin"></span> Thinking…';
+    try{ const out = await state.sample.json(prompt, {}); const have = new Set(items.map(x => x.text.toLowerCase())); const patch = {}; let n = 0, o = Date.now();
+      for(const x of (out && out.items) || []){ const txt = String((x && x.text) || '').trim().slice(0, 80); if(!txt || have.has(txt.toLowerCase())) continue; have.add(txt.toLowerCase());
+        patch[newId('k')] = { text: txt, cat: PACK_CATS.includes(x.cat) ? x.cat : 'Other', checked: false, order: o++ }; n++; }
+      if(n) await bdoc('trips/' + id).update({ packing: patch }); toast(n ? 'Added ' + n + ' things' : 'Nothing new to add');
+    }catch(e){ toast(claudeErr(e)); }
+    sg.disabled = false; sg.textContent = 'Suggest more'; };
+}
+
+/* ---------- on the day: one stop at a time ---------- */
+let wake = null;
+async function keepAwake(){ try{ if(!wake && navigator.wakeLock) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } }catch{} }
+function releaseWake(){ if(wake){ wake.release().catch(() => {}); wake = null; } }
+document.addEventListener('visibilitychange', () => { if(!document.hidden && route()[2] === 'go') keepAwake(); });
+function renderGo(id, dayArg){
+  const t = tripById(id); if(!t) return notFoundTrip();
+  const keys = dayKeys(t), today = todayIso();
+  const day = keys.includes(dayArg) ? dayArg : keys.includes(today) ? today : (keys.find(k => itemsOf(t, k).length) || keys[0]);
+  const stops = itemsOf(t, day); const key = id + '|' + day;
+  let i = Math.min(state.stop[key] || 0, Math.max(0, stops.length - 1)); state.stop[key] = i;
+  const it = stops[i], p = it && it.placeId ? byId(it.placeId) : null, w = canWrite();
+  const placesOfDay = stops.map(s => s.placeId && byId(s.placeId)).filter(Boolean);
+  view.innerHTML = tripHead(t, 'go') + `<div class="goday">
+    <nav class="daypick" aria-label="Days">${keys.map((k, n) => `<a href="#/t/${esc(id)}/go/${esc(k)}" ${k === day ? 'aria-current="page"' : ''}>Day ${n + 1}${fromIso(k) ? `<small>${esc(fmt(k, { weekday: 'short', day: 'numeric' }))}</small>` : ''}</a>`).join('')}</nav>
+    ${!stops.length ? `<div class="empty"><h2>Nothing planned for ${esc(dayLabel(t, day))}</h2><p>${w ? `Add places on the <a href="#/t/${esc(id)}">Plan</a> tab.` : 'Nothing here yet.'}</p></div>` : `
+    <article class="stop">
+      ${p ? thumbHTML(p, true) : ''}
+      <div class="sb">
+        <div class="row" style="justify-content:space-between"><span class="muted small">Stop ${i + 1} of ${stops.length}</span>${it.time ? `<span class="when">${esc(it.time)}</span>` : ''}</div>
+        <h2>${esc(p ? p.title : it.text || 'Note')}</h2>
+        ${p ? `<div class="where">${esc(whereOf(p))}</div>${p.summary ? `<p style="margin:0">${esc(p.summary)}</p>` : ''}
+          <div class="facts" style="margin:0">${[['Time needed', p.duration], ['Hours', p.hours], ['Cost', [p.cost, p.costNote].filter(Boolean).join(' · ')]].filter(x => x[1]).map(([k, v]) => `<span class="fact"><b>${k}</b>${esc(v)}</span>`).join('')}${p.bookAhead ? `<span class="fact warn"><b>Booking</b>${esc(p.bookingNote || 'Book ahead')}</span>` : ''}</div>
+          ${(p.tips || []).length ? `<ul style="margin:0;padding-left:1.1em">${p.tips.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+          ${p.myNotes ? `<p class="note" style="margin:0">${esc(p.myNotes)}</p>` : ''}
+          <div class="row"><a class="btn primary" href="${esc(dirUrl(p))}" target="_blank" rel="noopener">Directions ↗</a><a class="btn" href="#/p/${esc(p.id)}">Details</a>${w ? `<label class="row small" style="gap:6px;margin-left:auto"><input type="checkbox" id="doneCk" ${it.done ? 'checked' : ''}> Done</label>` : ''}</div>` : ''}
+        <div class="stopnav"><button class="btn" type="button" id="prev" ${i === 0 ? 'disabled' : ''}>← Previous</button><button class="btn sea" type="button" id="next" ${i >= stops.length - 1 ? 'disabled' : ''}>Next stop →</button></div>
+      </div>
+    </article>
+    <section><div class="sechead"><h2 style="font-size:1.2rem">The whole day</h2>${placesOfDay.length > 1 ? `<a class="btn small" href="${esc(routeUrl(placesOfDay))}" target="_blank" rel="noopener">Route in Maps ↗</a>` : ''}</div>
+      <ol class="stoplist">${stops.map((s, n) => { const sp = s.placeId ? byId(s.placeId) : null; return `<li class="${s.done ? 'done' : ''}"><a href="#" data-goto="${n}" ${n === i ? 'aria-current="true"' : ''}><span class="n">${s.done ? '✓' : n + 1}</span><span class="grow"><b>${esc(sp ? sp.title : s.text || 'Note')}</b>${s.time ? ` <span class="muted small">${esc(s.time)}</span>` : ''}</span></a></li>`; }).join('')}</ol></section>`}
+  </div>`;
+  keepAwake();
+  const go = n => { state.stop[key] = n; render(); window.scrollTo(0, 0); };
+  const pv = $('#prev'), nx = $('#next'); if(pv) pv.onclick = () => go(i - 1); if(nx) nx.onclick = () => go(i + 1);
+  view.querySelectorAll('[data-goto]').forEach(a => a.onclick = e => { e.preventDefault(); go(+a.dataset.goto); });
+  const dc = $('#doneCk'); if(dc) dc.onchange = async () => { await bdoc('trips/' + id).update({ items: { [it.iid]: { done: dc.checked } } }).catch(() => toast('Couldn’t save')); if(dc.checked && i < stops.length - 1) go(i + 1); };
+}
+
+/* ---------- start ---------- */
+async function start(){
+  try{
+    state.db = await window.claude.use('db'); state.user = await window.claude.use('user'); state.assets = await window.claude.use('assets');
+  }catch{ view.innerHTML = '<p class="status">Couldn’t open Next Stop. Refresh to try again.</p>'; return; }
+  const bk = window.NextStopWeb.books(); state.book = bk.active; const mine = bk.list.find(b => b.id === bk.active) || {};
+  state.role = mine.role || 'viewer'; state.bookName = mine.name || ''; state.me = await state.user.id();
+  $('#bookName').textContent = bk.list.length > 1 ? state.bookName : '';
+  const err = () => { view.innerHTML = '<p class="status">Couldn’t load your trip book. Check your connection and refresh.</p>'; };
+  state.db.collection('books/' + state.book + '/places').onSnapshot(s => { state.places = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(p => p && p.createdAt); state.loadedP = true; schedule(); }, err);
+  state.db.collection('books/' + state.book + '/trips').onSnapshot(s => { state.trips = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => t && t.createdAt); state.loadedT = true; schedule(); }, err);
+  state.sampleReady = window.claude.use('sample').then(s => { state.sample = s || null; state.claude = s ? 'on' : 'off'; schedule(); }).catch(() => { state.claude = 'off'; });
+  $('#acctBtn').onclick = $('#bnAcct').onclick = () => window.NextStopWeb.openAccount();
+  $('#shareBtn').onclick = () => window.NextStopWeb.openShare();
+  render();
+}
+start();
+})();
