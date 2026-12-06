@@ -371,6 +371,18 @@ async function addToTrip(tid, pid, day, extra){
   await bdoc('trips/' + tid).update({ items: { [iid]: { day: day || '', order: list.length ? (list[list.length - 1].order || 0) + 1 : 0, placeId: pid || '', time: '', ...(extra || {}) } } });
   return iid;
 }
+async function addManyToTrip(tid, pids, day){
+  const t = tripById(tid); if(!t || !pids.length) return;
+  const list = itemsOf(t, day || ''); let order = list.length ? (list[list.length - 1].order || 0) + 1 : 0;
+  const items = {}; for(const pid of pids) items[newId('i')] = { day: day || '', order: order++, placeId: pid, time: '' };
+  await bdoc('trips/' + tid).update({ items });
+}
+/* Each place's region (US state, or the region a traveller plans around), worked out the same way the Ideas tab groups them */
+function regionsById(list){
+  const m = new Map();
+  for(const C of byCountryRegion(list)) for(const R of C.regions) for(const { p } of R.items) m.set(p.id, { country: C.name, region: R.name, key: titleKey(C.name) + '|' + titleKey(R.name) });
+  return m;
+}
 async function writeOrder(tid, day, list){ const patch = {}; list.forEach((it, i) => { patch[it.iid] = { day, order: i }; }); if(Object.keys(patch).length) await bdoc('trips/' + tid).update({ items: patch }); }
 
 /* ---------- rendering ---------- */
@@ -699,15 +711,19 @@ function renderTrip(id){
   const unsched = itemsOf(t, '');
   const inPlan = new Set(Object.values(t.items || {}).map(it => it && it.placeId).filter(Boolean));
   const nPlaces = inPlan.size;
+  const tripPlaces = [...inPlan].map(byId).filter(Boolean), reg = regionsById(tripPlaces);
+  const regionsOf = list => { const seen = new Map(); for(const it of list){ const r = it.placeId && reg.get(it.placeId); if(r && !seen.has(r.key)) seen.set(r.key, r.region); } return [...seen.values()]; };
+  const regTag = list => { const r = regionsOf(list); return r.length ? `<span class="dregion" title="${esc(r.join(', '))}">📍 ${esc(r.length > 2 ? r.slice(0, 2).join(' & ') + ' +' + (r.length - 2) : r.join(' & '))}</span>` : ''; };
+  const nRegions = new Set([...reg.values()].map(r => r.key)).size;
   const dayBox = (k, label, list, extra) => `<section class="day${k === '' ? ' unsched' : ''}${w && chosen && target === k ? ' target' : ''}" data-day="${k === '' ? '_' : esc(k)}">
-      <div class="dayhead"><h3>${label}</h3>${k && list.some(it => it.placeId) ? `<a class="btn small ghost" href="#/t/${esc(t.id)}/go/${esc(k)}">On the day →</a>` : ''}${w ? `<button class="btn small" type="button" data-target="${k === '' ? '_' : esc(k)}">${chosen && target === k ? 'Adding here ✓' : '＋ Add places'}</button>` : ''}</div>
+      <div class="dayhead"><h3>${label}</h3>${k ? regTag(list) : ''}${k && list.some(it => it.placeId) ? `<a class="btn small ghost" href="#/t/${esc(t.id)}/go/${esc(k)}">On the day →</a>` : ''}${w ? `<button class="btn small" type="button" data-target="${k === '' ? '_' : esc(k)}">${chosen && target === k ? 'Adding here ✓' : '＋ Add places'}</button>` : ''}</div>
       ${list.length ? `<ul class="items">${list.map(it => itemHTML(t, it, keys)).join('')}</ul>` : `<p class="hint">${extra || (w ? 'Drag ideas here, or tap “＋ Add places”.' : 'Nothing planned.')}</p>`}
       ${w && k !== '' ? `<form class="daynote" data-note="${esc(k)}"><input class="inp" placeholder="Add a note: flight 9:40, check in after 3pm…" maxlength="160" aria-label="Add a note to ${esc(label)}"><button class="btn small" type="submit">Add</button></form>` : ''}
     </section>`;
   const ideas = state.places.slice().sort((a, b) => (matchesDest(t, b) - matchesDest(t, a)) || (b.createdAt || 0) - (a.createdAt || 0));
   const near = ideas.filter(p => matchesDest(t, p)), rest = ideas.filter(p => !matchesDest(t, p));
   view.innerHTML = tripHead(t, 'plan') + `
-    ${w && state.sample && nPlaces >= 2 ? `<div class="claudebar"><span>✨ Let Claude sort this trip’s ${nPlaces} places into days, grouping what’s near each other.</span><button class="btn small sea" type="button" id="sortDays">Sort into days</button></div>` : ''}
+    ${w && state.sample && nPlaces >= 2 ? `<div class="claudebar"><span>✨ Let Claude plan this trip’s ${nPlaces} places by region${nRegions > 1 ? ` (${nRegions} regions)` : ''}: each day stays in one region, and nearby places share a day.</span><button class="btn small sea" type="button" id="sortDays">Sort into days</button></div>` : ''}
     ${t.notes ? `<p class="note">${esc(t.notes)}</p>` : ''}
     <div class="planlayout"><div class="days">
       ${dayBox('', 'Not scheduled yet', unsched, w ? 'Ideas you want on this trip but haven’t given a day. Tap “＋ Add places”, then ＋ on an idea.' : 'Nothing here.')}
@@ -721,9 +737,11 @@ function renderTrip(id){
   const drawIdeas = () => { const host = $('#ideaList'); if(!host) return; const q = (state.ideaQ || '').toLowerCase();
     const f = list => list.filter(p => !q || [p.title, p.city, p.area, p.country, p.kind].join(' ').toLowerCase().includes(q));
     const row = p => `<div class="idea${inPlan.has(p.id) ? ' inplan' : ''}" draggable="true" data-drag="place:${esc(p.id)}"><span class="mini">${miniHTML(p)}</span><div style="min-width:0"><b>${esc(p.title || 'Untitled')}</b><small>${esc([kindOf(p), p.city || p.country].filter(Boolean).join(' · '))}${inPlan.has(p.id) ? ' · in this trip' : ''}</small></div><button class="add" type="button" data-addp="${esc(p.id)}" aria-label="Add ${esc(p.title)} to ${esc(target ? dayLabel(t, target) : 'Not scheduled yet')}">＋</button></div>`;
+    const grouped = list => byCountryRegion(list).map(C => C.regions.map(R => { const ps = R.items.map(x => x.p), todo = ps.filter(p => !inPlan.has(p.id));
+      return `<div class="sbreg"><b>${flagOf(C.name)}${esc(R.name)}</b><small>${esc(C.name === R.name ? '' : C.name)}</small>${todo.length > 1 ? `<button class="btn small ghost" type="button" data-addreg="${esc(todo.map(p => p.id).join(','))}" aria-label="Add all ${todo.length} places in ${esc(R.name)} to ${esc(target ? dayLabel(t, target) : 'Not scheduled yet')}">＋ All ${todo.length}</button>` : ''}</div>${ps.map(row).join('')}`; }).join('')).join('');
     const a = f(near), b = f(rest);
-    host.innerHTML = (a.length ? `<p class="hint" style="margin:4px 0">${esc(t.destination || 'This trip')}</p>${a.map(row).join('')}` : '')
-      + (b.length ? `<p class="hint" style="margin:10px 0 4px">${a.length ? 'Everything else' : 'All your ideas'}</p>${b.map(row).join('')}` : '')
+    host.innerHTML = (a.length ? `<p class="hint" style="margin:4px 0">${esc(t.destination || 'This trip')}</p>${grouped(a)}` : '')
+      + (b.length ? `<p class="hint" style="margin:10px 0 4px">${a.length ? 'Everything else' : 'All your ideas'}</p>${grouped(b)}` : '')
       + (!a.length && !b.length ? `<p class="hint">${state.places.length ? 'No ideas match.' : 'Save some places first, then plan them here.'}</p>` : ''); };
   drawIdeas();
   if(!w) return;
@@ -732,7 +750,10 @@ function renderTrip(id){
   const da = $('#doneAdding'); if(da) da.onclick = () => { delete state.target[id]; render(); };
   $('#tgt').onchange = e => { state.target[id] = e.target.value === '_' ? '' : e.target.value; render(); };
   $$('[data-target]').forEach(b => b.onclick = () => { state.target[id] = b.dataset.target === '_' ? '' : b.dataset.target; render(); const s = $('.sidebar'); if(s && window.innerWidth <= 960) s.scrollIntoView({ behavior: 'smooth' }); else if(iq) iq.focus(); });
-  $('#ideaList').addEventListener('click', async e => { const b = e.target.closest('[data-addp]'); if(!b) return; b.disabled = true;
+  $('#ideaList').addEventListener('click', async e => { const all = e.target.closest('[data-addreg]');
+    if(all){ all.disabled = true; const ids = all.dataset.addreg.split(',').filter(Boolean);
+      try{ await addManyToTrip(id, ids, target); toast(`Added ${ids.length} places to ` + (target ? dayLabel(t, target) : 'Not scheduled yet')); }catch{ toast('Couldn’t add them'); all.disabled = false; } return; }
+    const b = e.target.closest('[data-addp]'); if(!b) return; b.disabled = true;
     try{ await addToTrip(id, b.dataset.addp, target); toast('Added to ' + (target ? dayLabel(t, target) : 'Not scheduled yet')); }catch{ toast('Couldn’t add it'); b.disabled = false; } });
   $$('[data-note]').forEach(f => f.onsubmit = async e => { e.preventDefault(); const inp = f.querySelector('input'), txt = inp.value.trim(); if(!txt) return; inp.value = '';
     try{ await addToTrip(id, '', f.dataset.note, { text: txt.slice(0, 160) }); }catch{ toast('Couldn’t add the note'); } });
@@ -786,14 +807,16 @@ async function sortIntoDays(t, btn){
   const entries = Object.entries(t.items || {}).filter(([, it]) => it && it.placeId && byId(it.placeId));
   if(entries.length < 2){ toast('Add at least two places first'); return; }
   const places = entries.map(([iid, it]) => ({ iid, p: byId(it.placeId), it }));
+  const reg = regionsById(places.map(x => x.p)), regOf = p => (reg.get(p.id) || {}).region || '?';
+  const regions = [...new Set(places.map(x => regOf(x.p)))];
   const notes = Object.values(t.items || {}).filter(it => it && !it.placeId && keys.includes(it.day)).map(it => `${it.day}: ${it.text}${it.time ? ' at ' + it.time : ''}`);
   const prompt = `Plan the days of a trip in a travel app.
 Trip: ${t.name || ''}${t.destination ? ', ' + t.destination : ''}.
 Days (use these keys exactly): ${keys.map((k, i) => `"${k}" = Day ${i + 1}${fromIso(k) ? ' (' + fmt(k, { weekday: 'long', month: 'long', day: 'numeric' }) + ')' : ''}`).join('; ')}.
-${notes.length ? 'Fixed notes already on some days (plan around them):\n' + notes.join('\n') + '\n' : ''}Places to fit in (key: name | kind | where | time needed | best time | opening hours | booking):
-${places.map(({ iid, p, it }) => `${iid}: ${p.title} | ${kindOf(p)} | ${whereOf(p) || '?'} | ${p.duration || '?'} | ${p.bestTime || '?'} | ${p.hours || '?'} | ${p.bookAhead ? 'book ahead' : '-'}${keys.includes(it.day) ? ' | now on ' + it.day : ''}`).join('\n')}
-Group places that are near each other on the same day, keep every day realistic (roughly 6 to 9 hours of plans plus meals and travel time), put restaurants and bars at meal or evening times, sunrise and sunset spots at the right time of day, respect opening hours and closed days, and spread the biggest things across the trip. A place that is far from the rest (a day trip) can have a day to itself. Leave a place out only if it truly can't fit.
-Return ONLY JSON: {"days": {"<day key>": [{"key": place key, "time": "HH:MM" 24-hour start time}]}, "unscheduled": [place keys], "note": "one or two plain sentences explaining how you grouped the days"}`;
+${notes.length ? 'Fixed notes already on some days (plan around them):\n' + notes.join('\n') + '\n' : ''}Places to fit in (key: name | region | kind | where | time needed | best time | opening hours | booking):
+${places.map(({ iid, p, it }) => `${iid}: ${p.title} | ${regOf(p)} | ${kindOf(p)} | ${whereOf(p) || '?'} | ${p.duration || '?'} | ${p.bestTime || '?'} | ${p.hours || '?'} | ${p.bookAhead ? 'book ahead' : '-'}${keys.includes(it.day) ? ' | now on ' + it.day : ''}`).join('\n')}
+Plan by region. ${regions.length > 1 ? `The places are in ${regions.length} regions (${regions.join(', ')}). Give each region its own block of consecutive days, roughly in proportion to how much there is to do there, and order the regions along a sensible route so the traveller never doubles back. Never put places from two regions on the same day, except on a travel day between two neighbouring regions. ` : ''}Inside a region, group places that are near each other (same city or area) on the same day, keep every day realistic (roughly 6 to 9 hours of plans plus meals and travel time), put restaurants and bars at meal or evening times, sunrise and sunset spots at the right time of day, respect opening hours and closed days, and spread the biggest things across the trip. A place that is far from the rest (a day trip) can have a day to itself. Leave a place out only if it truly can't fit.
+Return ONLY JSON: {"days": {"<day key>": [{"key": place key, "time": "HH:MM" 24-hour start time}]}, "unscheduled": [place keys], "note": "one or two plain sentences explaining which days go to which region and why"}`;
   btn.disabled = true; const old = btn.textContent; btn.innerHTML = '<span class="spin"></span> Planning…';
   let out; try{ out = await state.sample.json(prompt, {}); }catch(e){ toast(claudeErr(e)); btn.disabled = false; btn.textContent = old; return; }
   btn.disabled = false; btn.textContent = old;
@@ -803,7 +826,7 @@ Return ONLY JSON: {"days": {"<day key>": [{"key": place key, "time": "HH:MM" 24-
   if(!seen.size){ toast('Claude’s plan couldn’t be used. Try again.'); return; }
   const name = iid => (byId(t.items[iid].placeId) || {}).title || '';
   const left = places.filter(x => !seen.has(x.iid));
-  const ok = await confirmPanel('Use this plan?', `${out.note ? `<p>${esc(out.note)}</p>` : ''}<ol>${keys.filter(k => (plan[k] || []).length).map(k => `<li><b>${esc(dayLabel(t, k))}</b>: ${plan[k].map(x => esc((x.time ? x.time + ' ' : '') + name(x.key))).join(', ')}</li>`).join('')}</ol>${left.length ? `<p class="muted small">Not scheduled: ${left.map(x => esc(name(x.iid))).join(', ')}</p>` : ''}<p class="muted small">Your notes stay where they are.</p>`, 'Use this plan');
+  const ok = await confirmPanel('Use this plan?', `${out.note ? `<p>${esc(out.note)}</p>` : ''}<ol>${keys.filter(k => (plan[k] || []).length).map(k => `<li><b>${esc(dayLabel(t, k))}</b> <span class="dregion">📍 ${esc([...new Set(plan[k].map(x => regOf(byId(t.items[x.key].placeId))))].join(' & '))}</span>: ${plan[k].map(x => esc((x.time ? x.time + ' ' : '') + name(x.key))).join(', ')}</li>`).join('')}</ol>${left.length ? `<p class="muted small">Not scheduled: ${left.map(x => esc(name(x.iid))).join(', ')}</p>` : ''}<p class="muted small">Your notes stay where they are.</p>`, 'Use this plan');
   if(!ok) return;
   const patch = {};
   for(const k of keys){ const notesHere = itemsOf(t, k).filter(x => !x.placeId); const placed = (plan[k] || []).map(x => ({ iid: x.key, time: x.time }));

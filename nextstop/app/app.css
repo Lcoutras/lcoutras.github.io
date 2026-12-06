@@ -325,3 +325,11 @@ header.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--b
 a.chip{text-decoration:none;display:inline-flex;align-items:center}
 @media (max-width:520px){.tiles,.tiles.big{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.tile{border-radius:14px}.tile b{font-size:1.02rem}.tile small{font-size:.72rem}.tile .tl{padding:26px 10px 9px}}
 @media (prefers-reduced-motion:reduce){.tile{transition:none}}
+/* Trips: days and saved ideas by region */
+.dregion{display:inline-block;font-size:.8rem;font-weight:600;color:var(--sea);background:var(--sea-soft);border-radius:999px;padding:2px 9px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.dayhead h3 + .dregion{margin-right:auto}
+.dayhead:has(.dregion) h3{margin-right:0}
+.sbreg{display:flex;align-items:baseline;gap:6px;margin:12px 0 4px;padding-top:8px;border-top:1px solid var(--line)}
+.sbreg b{font-size:.88rem}
+.sbreg small{color:var(--muted);font-size:.74rem;margin-right:auto}
+.sbreg .btn{padding:2px 8px;font-size:.74rem}
