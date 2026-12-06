@@ -305,3 +305,4 @@ header.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--b
   .card .kindtag{font-size:.66rem;padding:2px 7px;left:6px;top:6px}.card .heart{width:30px;height:30px;right:6px;top:6px}
   .chead{font-size:1.25rem}
 }
+.photohint{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px;color:var(--muted);font-size:.92rem}

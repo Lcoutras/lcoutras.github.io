@@ -56,7 +56,7 @@ const safePage = (u: string) => {
 async function fetchLimited(u: URL, maxBytes: number, accept: string) {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 7000);
   try {
-    const res = await fetch(u, { signal: ctl.signal, redirect: "follow", headers: { "User-Agent": "Mozilla/5.0 (compatible; NextStop/1.0)", Accept: accept } });
+    const res = await fetch(u, { signal: ctl.signal, redirect: "follow", headers: { "User-Agent": "NextStop/1.0 (travel planner; +https://lcoutras.github.io/nextstop/)", Accept: accept } });
     if (!res.ok || !res.body) return null;
     const reader = res.body.getReader(); const chunks: Uint8Array[] = []; let n = 0;
     while (true) { const { done, value } = await reader.read(); if (done) break; n += value.length; if (n > maxBytes) { ctl.abort(); return null; } chunks.push(value); }
@@ -94,7 +94,7 @@ function imageSize(b: Uint8Array): { w: number; h: number } | null {
   return null;
 }
 const b64 = (bytes: Uint8Array) => { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
-type Photo = { page: string; site: string; media_type: string; data: string; w: number; h: number; fit: "fill" | "whole"; chosenBy?: string };
+type Photo = { page: string; site: string; media_type: string; data: string; w: number; h: number; fit: "fill" | "whole"; chosenBy?: string; credit?: string };
 // Without Claude: prefer pictures close to the card's 4:3 shape and large enough to look sharp.
 const shapeScore = (p: Photo) => -Math.abs(Math.log((p.w / p.h) / (4 / 3))) + Math.min(p.w, 1600) / 4000;
 // YouTube pages can't be read, but every video's own thumbnail sits at a fixed address.
@@ -105,7 +105,39 @@ const ytId = (u: URL): string | null => {
   else if (h === "youtube.com") { if (u.pathname === "/watch") id = u.searchParams.get("v"); else { const m = u.pathname.match(/^\/(shorts|embed|live)\/([\w-]+)/); if (m) id = m[2]; } }
   return id && /^[\w-]{6,15}$/.test(id) ? id : null;
 };
-async function findPhotos(urls: string[], apiKey?: string, dish?: string): Promise<Photo[]> {
+// Real photos of the place itself: Wikipedia's main image for the place's article, and matching files on
+// Wikimedia Commons. Both are free to reuse with credit, so the photographer and license are kept.
+type Found = { url: string; page: string; site: string; credit: string };
+const stripTags = (t: string) => decodeEntities(String(t || "").replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim();
+async function getJson(u: string): Promise<any> {
+  const r = await fetchLimited(new URL(u), 1_000_000, "application/json"); if (!r) return null;
+  try { return JSON.parse(new TextDecoder().decode(r.bytes)); } catch { return null; }
+}
+async function wikiImages(place: string): Promise<Found[]> {
+  const q = place.replace(/[^\p{L}\p{N} ,'&.-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 120); if (!q) return [];
+  const name = q.split(",")[0].trim();
+  const [wp, cm] = await Promise.all([
+    getJson(`https://en.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrlimit=3&gsrsearch=${encodeURIComponent(q)}&prop=pageimages&piprop=name`),
+    getJson(`https://commons.wikimedia.org/w/api.php?action=query&format=json&list=search&srnamespace=6&srlimit=6&srsearch=${encodeURIComponent(name + " " + (q.split(",")[1] || "").trim())}`),
+  ]);
+  const files: string[] = [];
+  const pages = Object.values((wp?.query?.pages || {}) as Record<string, { index?: number; pageimage?: string; title?: string }>).sort((a, b) => (a.index || 0) - (b.index || 0));
+  for (const pg of pages) if (pg.pageimage && !/\.svg$/i.test(pg.pageimage)) files.push("File:" + pg.pageimage);
+  for (const r of (cm?.query?.search || []) as { title: string }[]) if (/\.(jpe?g|png|webp)$/i.test(r.title) && !files.includes(r.title)) files.push(r.title);
+  if (!files.length) return [];
+  const info = await getJson(`https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1600&titles=${encodeURIComponent(files.slice(0, 7).join("|"))}`);
+  const byTitle = new Map<string, Found>();
+  for (const pg of Object.values((info?.query?.pages || {}) as Record<string, { title: string; imageinfo?: { thumburl?: string; url: string; descriptionurl: string; width: number; height: number; mime: string; extmetadata?: Record<string, { value: string }> }[] }>)) {
+    const ii = pg.imageinfo?.[0]; if (!ii || !/^image\/(jpeg|png|webp)$/.test(ii.mime) || ii.width < 500) continue;
+    const m = ii.extmetadata || {};
+    const who = stripTags(m.Artist?.value || "").slice(0, 60), lic = stripTags(m.LicenseShortName?.value || "").slice(0, 30);
+    byTitle.set(pg.title.replace(/_/g, " "), { url: ii.thumburl || ii.url, page: ii.descriptionurl, site: "Wikimedia Commons",
+      credit: [who, lic, "Wikimedia Commons"].filter(Boolean).join(" · ") });
+  }
+  return files.map((f) => byTitle.get(f.replace(/_/g, " "))).filter((x): x is Found => !!x).slice(0, 5);
+}
+async function findPhotos(urls: string[], apiKey?: string, dish?: string, place?: string): Promise<Photo[]> {
+  const wikiP = place ? wikiImages(place).catch(() => [] as Found[]) : Promise.resolve([] as Found[]); // runs alongside the page reads
   const pages = [...new Set(urls)].map(safePage).filter((x): x is URL => !!x).slice(0, 5);
   const perPage = await Promise.all(pages.map(async (page) => {
     const yt = ytId(page);
@@ -126,10 +158,19 @@ async function findPhotos(urls: string[], apiKey?: string, dish?: string): Promi
     }));
     return got.filter((x): x is Photo => !!x);
   }));
+  const wiki = await wikiP;
+  const fromWiki = (await Promise.all(wiki.map(async (f) => {
+    const u = safePage(f.url); if (!u) return null;
+    const img = await fetchLimited(u, 3_500_000, "image/*");
+    if (!img || !/^image\/(jpeg|png|webp)$/.test(img.type)) return null;
+    const sz = imageSize(img.bytes); if (!sz || sz.w < 400 || sz.h < 250) return null;
+    const ratio = sz.w / sz.h;
+    return { page: f.page, site: f.site, credit: f.credit, media_type: img.type, data: b64(img.bytes), w: sz.w, h: sz.h, fit: (ratio < 1.05 || ratio > 2.1 ? "whole" : "fill") as "fill" | "whole" };
+  }))).filter((x): x is Photo => !!x);
   const seen = new Set<string>();
-  let photos = perPage.flat().filter((f) => !seen.has(f.data.slice(0, 300)) && seen.add(f.data.slice(0, 300)));
+  let photos = [...fromWiki.slice(0, 4), ...perPage.flat()].filter((f) => !seen.has(f.data.slice(0, 300)) && seen.add(f.data.slice(0, 300)));
   photos.sort((a, b) => shapeScore(b) - shapeScore(a));
-  photos = photos.slice(0, 6);
+  photos = photos.slice(0, 7);
   if (!apiKey) photos = photos.map((p) => ({ ...p, chosenBy: "shape: no key" }));
   else if (photos.length > 1) {
     try { photos = await claudePick(photos, apiKey, dish); } catch (e) { console.log("pick failed", String(e).slice(0, 300)); photos = photos.map((p) => ({ ...p, chosenBy: "shape: " + String(e).slice(0, 160) })); }
@@ -166,7 +207,7 @@ async function claudePick(photos: Photo[], apiKey: string, dish?: string): Promi
     content.push({ type: "text", text: `Photo ${i + 1} (${p.w}×${p.h}, from ${p.site}):` });
     content.push({ type: "image", source: { type: "base64", media_type: p.media_type as "image/jpeg", data: p.data } });
   });
-  content.push({ type: "text", text: `These photos come from web pages${dish ? ` about "${dish}"` : ""}. Pick the ones to use as this place's cover photo on a 4:3 card in a travel app, best first.
+  content.push({ type: "text", text: `These photos come from web pages and Wikimedia Commons${dish ? `, found for "${dish}"` : ""}. Pick the ones to use as this place's cover photo on a 4:3 card in a travel app, best first.
 A good cover makes you want to go: it clearly shows the place itself (the view, the landmark, the trail, the beach, the room, the dining room or a signature dish for a restaurant), well lit, in focus, with no big text overlays, logos, maps, collages, screenshots or a person's face filling the frame. Leave out photos that don't show this place at all.
 For each photo you keep, say "fill" if cropping it to 4:3 from the center keeps the subject in frame, or "whole" if a crop would cut it off (then the full photo is shown with soft edges).
 Return ONLY JSON: {"order":[{"photo": number, "fit": "fill" | "whole"}]}` });
@@ -190,7 +231,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return reply(405, { code: "invalid_argument", message: "POST only" });
 
-  let body: { prompt?: string; images?: { media_type: string; data: string }[]; ping?: boolean; web?: boolean; photos?: string[]; dish?: string; effort?: string; maxSearch?: number; maxFetch?: number; nudge?: boolean; fast?: boolean; import_id?: string; link?: string };
+  let body: { prompt?: string; images?: { media_type: string; data: string }[]; ping?: boolean; web?: boolean; photos?: string[]; dish?: string; place?: string; effort?: string; maxSearch?: number; maxFetch?: number; nudge?: boolean; fast?: boolean; import_id?: string; link?: string };
   try { body = await req.json(); } catch { return reply(400, { code: "invalid_argument", message: "Bad JSON" }); }
 
   // Only a signed-in person's own token gets in.
@@ -212,7 +253,7 @@ Deno.serve(async (req: Request) => {
   };
 
   if (Array.isArray(body.photos)) { const over = await charge(); if (over) return over; }
-  if (Array.isArray(body.photos)) return ok200({ photos: await findPhotos(body.photos.map(String), Deno.env.get("ANTHROPIC_API_KEY"), String(body.dish || "").slice(0, 120)) });
+  if (Array.isArray(body.photos)) return ok200({ photos: await findPhotos(body.photos.map(String), Deno.env.get("ANTHROPIC_API_KEY"), String(body.dish || "").slice(0, 120), String(body.place || "").slice(0, 200)) });
 
   const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
   if (!apiKey) return reply(503, { code: "not_configured", message: "Claude isn't switched on yet: the Anthropic API key hasn't been added." });

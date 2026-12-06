@@ -154,7 +154,10 @@ function fieldsFrom(out){
   const bo = (Array.isArray(out.basedOn) ? out.basedOn : []).map(u => safeUrl(u)).filter(Boolean).slice(0, 3); if(bo.length) f.basedOn = bo;
   return f;
 }
-const photoPages = p => [p.sourceUrl, p.website, ...(p.basedOn || [])].filter(Boolean);
+const SOCIAL = /(^|\.)(facebook\.com|fb\.watch|instagram\.com|tiktok\.com)$/;
+/* Pages to take a photo from. A social post's picture only suits a place when the post was about that one place. */
+const photoPages = (p, withPost) => [withPost ? p.sourceUrl : '', p.website, ...(p.basedOn || [])].filter(u => u && (withPost || !SOCIAL.test(hostOf(u))));
+const placeQuery = p => [p.title, p.city || p.area, p.country].filter(Boolean).join(', ');
 async function photoFromList(id, list, mine){
   if(!list || !list.length || !state.assets) return '';
   const cur = byId(id); if(cur && cur.photoId && cur.photoId !== mine) return '';   /* someone added their own photo meanwhile */
@@ -182,7 +185,7 @@ async function fillPlace(id, { name, url, caption, images } = {}){
     else {
       await up({ ...fieldsFrom(out), fillClaim: Date.now() });
       const cur = byId(id) || {};
-      if(!cur.photoId || cur.photoId === mine){ try{ mine = await photoFromList(id, await window.NextStopWeb.findPhotos(photoPages({ ...cur, ...fieldsFrom(out), sourceUrl: url }), out.title || name, imp), mine) || mine; }catch{} }
+      if(!cur.photoId || cur.photoId === mine){ try{ mine = await photoFromList(id, await window.NextStopWeb.findPhotos(photoPages({ ...cur, ...fieldsFrom(out), sourceUrl: url }, true), out.title || name, imp, placeQuery({ ...cur, ...fieldsFrom(out) })), mine) || mine; }catch{} }
     }
     const cur = byId(id) || {};
     if(!cur.photoId && images[0] && state.assets){ try{ const a = await state.assets.upload(images[0]); await up({ photoId: a.id, photoCredit: 'your screenshot', photoFit: 'whole' }); }catch{} }
@@ -262,10 +265,19 @@ async function saveFromImport(m, picks){
 async function findPhotosFor(ids, imp){
   const queue = ids.slice();
   const one = async () => { while(queue.length){ const id = queue.shift(); const p = byId(id) || (await bdoc('places/' + id).get()).data() || {};
-    try{ if(!p.photoId && window.NextStopWeb.findPhotos){ const pages = photoPages(p).filter(u => u !== p.sourceUrl || queue.length === ids.length - 1);
-      if(pages.length) await photoFromList(id, await window.NextStopWeb.findPhotos(pages, p.title, imp), ''); } }catch{}
+    try{ if(!p.photoId && window.NextStopWeb.findPhotos) await photoFromList(id, await window.NextStopWeb.findPhotos(photoPages(p), p.title, imp, placeQuery(p)), ''); }catch{}
     await bdoc('places/' + id).update({ fillStatus: 'done' }).catch(() => {}); } };
   await Promise.all([one(), one(), one()]);
+}
+/* Places with no photo yet (and not being worked on): find them all, a few at a time */
+const noPhoto = () => state.places.filter(p => !p.photoId && !isFilling(p) && p.title);
+async function findMissingPhotos(btn){
+  const ids = noPhoto().map(p => p.id); if(!ids.length) return;
+  if(btn){ btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Finding photos…'; }
+  await Promise.all(ids.map(id => bdoc('places/' + id).update({ fillStatus: 'photo', fillClaim: Date.now() }).catch(() => {})));
+  await findPhotosFor(ids, '');
+  const got = ids.filter(id => (byId(id) || {}).photoId).length;
+  toast(got ? 'Found photos for ' + got + ' of ' + ids.length + ' place' + (ids.length === 1 ? '' : 's') + '.' : 'No photos found. You can add your own from a place’s Edit page.');
 }
 function importStrip(){
   const open = state.imports.filter(m => m.status === 'reading' || m.status === 'ready' || m.status === 'failed').sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -407,8 +419,10 @@ function renderIdeas(){
       <select class="inp" id="fCountry" aria-label="Country"><option value="">All countries</option>${clist.map(([c]) => `<option${f.country === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <select class="inp" id="fSort" aria-label="Sort"><option value="place">By country & region</option><option value="recent"${f.sort === 'recent' ? ' selected' : ''}>Newest first</option><option value="name"${f.sort === 'name' ? ' selected' : ''}>A–Z</option></select></div>
     <div class="chips">${['', ...kinds].map(k => `<button class="chip" type="button" data-kind="${esc(k)}" aria-pressed="${f.kind === k}">${k ? KIND_ICON[k] + ' ' + esc(k) : 'All kinds'}</button>`).join('')}</div>
+    ${canWrite() && state.sample && noPhoto().length ? `<p class="photohint"><span>${noPhoto().length} idea${noPhoto().length === 1 ? ' has' : 's have'} no photo yet.</span><button class="btn small" type="button" id="findPh">Find photos</button></p>` : ''}
     <div id="gridHost"></div>`;
   drawGrid(); wireQuick();
+  const fp = $('#findPh'); if(fp) fp.onclick = () => findMissingPhotos(fp);
   $('#q').addEventListener('input', e => { f.q = e.target.value; drawGrid(); });
   $('#fStatus').onchange = e => { f.status = e.target.value; drawGrid(); };
   $('#fCountry').onchange = e => { f.country = e.target.value; render(); };
@@ -449,7 +463,7 @@ function renderPlace(id){
   const w = canWrite();
   view.innerHTML = `<div class="backbar"><a class="btn small" href="#/">← All ideas</a></div>
   <section class="hero">
-    <div>${thumbHTML(p, true)}${p.photoCredit ? `<p class="muted small" style="margin:6px 4px 0">Photo: ${esc(p.photoCredit)}</p>` : ''}</div>
+    <div>${thumbHTML(p, true)}${p.photoCredit ? `<p class="muted small" style="margin:6px 4px 0">Photo: ${esc(p.photoCredit)}</p>` : ''}${w && !p.photoId && !isFilling(p) && state.sample ? '<p style="margin:8px 4px 0"><button class="btn small" type="button" id="onePh">Find a photo</button></p>' : ''}</div>
     <div>
       <div class="row" style="gap:8px;margin-bottom:8px"><span class="fact" style="padding:3px 10px">${KIND_ICON[kindOf(p)]} ${esc(kindOf(p))}</span>${p.been ? '<span class="fact" style="padding:3px 10px;border-color:var(--sea)">Been there ✓</span>' : ''}</div>
       <h1>${esc(p.title || 'Untitled')}</h1>
@@ -485,6 +499,7 @@ function renderPlace(id){
   $('#been').onchange = e => bdoc('places/' + p.id).update({ been: e.target.checked }).catch(() => toast('Couldn’t save'));
   $$('[data-star]').forEach(b => b.onclick = () => bdoc('places/' + p.id).update({ rating: +b.dataset.star }).catch(() => {}));
   const notes = $('#myNotes'); notes.onchange = () => bdoc('places/' + p.id).update({ myNotes: notes.value.slice(0, 4000) }).then(() => toast('Notes saved'), () => toast('Couldn’t save'));
+  const op = $('#onePh'); if(op) op.onclick = async () => { op.disabled = true; op.innerHTML = '<span class="spin"></span> Looking…'; await bdoc('places/' + p.id).update({ fillStatus: 'photo', fillClaim: Date.now() }).catch(() => {}); await findPhotosFor([p.id], ''); if(!(byId(p.id) || {}).photoId) toast('No photo found. Tap Edit to add your own.'); };
   const rt = $('#retry'); if(rt) rt.onclick = () => fillPlace(p.id, { name: p.title && !/^Saved from /.test(p.title) ? p.title : '', url: p.sourceUrl, caption: p.fillCaption });
   const rl = $('#relook'); if(rl) rl.onclick = () => { if(confirm('Look this place up again? Claude will refresh the details (this counts as one import).')) fillPlace(p.id, { name: p.title, url: p.sourceUrl, caption: p.fillCaption }); };
   $('#del').onclick = async () => { if(!confirm('Delete “' + (p.title || 'this place') + '”? It will also be taken out of any trips.')) return;

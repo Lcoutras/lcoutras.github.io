@@ -514,10 +514,10 @@
   window.NextStopWeb = { openShare, openAccount, imports: () => ({ left: importsLeft, limit: weeklyLimit, unlimited }),
     books: () => ({ list: books.map(b => ({ id: b.id, name: b.name, role: b.role })), active: activeBook }),
     openBook: async id => { try{ await rpc('ns_set_home', { book: id }); }catch{} location.hash = ''; location.reload(); }, recheckClaude: () => { claudeReady = null; return claudeOn(); }, signedInAs: () => me };
-  window.NextStopWeb.findPhotos = async (urls, dish, importId) => {
-    const r = await callClaude({ photos: (urls || []).filter(Boolean).slice(0, 5), dish: dish || '', ...(importId ? { import_id: importId } : {}) });
+  window.NextStopWeb.findPhotos = async (urls, dish, importId, place) => {
+    const r = await callClaude({ photos: (urls || []).filter(Boolean).slice(0, 5), dish: dish || '', ...(place ? { place: String(place).slice(0, 200) } : {}), ...(importId ? { import_id: importId } : {}) });
     return (r.photos || []).map(p => { const bin = atob(p.data); const a = new Uint8Array(bin.length); for(let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
-      const blob = new Blob([a], { type: p.media_type }); return { blob, url: URL.createObjectURL(blob), site: p.site, page: p.page, fit: p.fit === 'whole' ? 'whole' : 'fill', w: p.w, h: p.h }; });
+      const blob = new Blob([a], { type: p.media_type }); return { blob, url: URL.createObjectURL(blob), site: p.credit || p.site, page: p.page, fit: p.fit === 'whole' ? 'whole' : 'fill', w: p.w, h: p.h }; });
   };
 
   /* ---------- start: signed in already, or ask ---------- */
