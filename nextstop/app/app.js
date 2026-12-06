@@ -33,7 +33,7 @@ const normUrl = u => { u = String(u || '').trim(); if(!u) return ''; if(!/^https
 const safeUrl = u => normUrl(u);
 const hostOf = u => { try{ return new URL(u).hostname.replace(/^www\./, ''); }catch{ return ''; } };
 const platform = u => { const h = hostOf(u); return /tiktok/.test(h) ? 'TikTok' : /instagram/.test(h) ? 'Instagram' : /youtu/.test(h) ? 'YouTube' : /facebook|fb\.watch/.test(h) ? 'Facebook' : h; };
-const walled = u => /^(Facebook|Instagram)$/.test(platform(u || ''));   /* these show apps a login wall, so the caption has to come from you */
+const walled = u => /^(Facebook|Instagram)$/.test(platform(u || ''));   /* these sometimes hide posts from apps; Claude tries anyway, and the caption is the fallback */
 const whereOf = p => { const out = []; for(const x of [p.city, p.area, p.country]) { const v = String(x || '').trim(); if(v && !out.some(o => o.toLowerCase() === v.toLowerCase())) out.push(v); } return out.join(', '); };
 const titleKey = t => String(t || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/^(the|a|an)\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
 /* Group places by country, then by region inside each country. Countries and regions with more places come first. */
@@ -215,7 +215,7 @@ function askList(url, caption, images, imp){
 Link: ${url || '(none)'}
 ${caption ? 'Caption or notes they pasted:\n"""\n' + caption.slice(0, 8000) + '\n"""' : ''}
 ${images.length ? `Attached: ${images.length} screenshot(s) of the post. Read the on-screen text, captions, location tags, signs and landmarks.` : ''}
-If the app could read the post's caption or title, it appears below as "What the link says". Read the link with web_fetch too. TikTok, Instagram and Facebook pages usually can't be read; then use the caption, the screenshots and the words in the link, and search for the creator's post or video description. Use web_search to confirm the real name and location of places you are unsure of; you don't need to search every place. Keep the places in the order the post gives them. List each place once, and don't add places the post doesn't mention.
+If the app could read the post's caption or title, it appears below as "What the link says". Read the link with web_fetch too. If web_fetch can't open it (TikTok, Instagram and Facebook often block it), search the web for the exact link and for the post's ID (for example "1641983240776960"), because search engines often keep the caption of a public reel or video; also search for the creator's post, and use the caption, the screenshots and the words in the link. Use web_search to confirm the real name and location of places you are unsure of; you don't need to search every place. Keep the places in the order the post gives them. List each place once, and don't add places the post doesn't mention.
 Return ONLY a JSON object:
 {"source": "a short description of what the link is, e.g. '12 hidden beaches in the Algarve (TikTok)'",
  "places": [ one object per place, each with these keys:
@@ -283,7 +283,7 @@ function renderImport(id){
   if(m.status === 'failed' || m.status === 'reading'){
     const err = m.status === 'reading' ? 'Reading stopped part way (the app was closed or lost its connection).' : (m.error || 'Something went wrong.');
     view.innerHTML = back + `<div class="box readbox editor"><h1>Couldn’t find the places</h1><p class="note">${esc(err)}</p>
-      <p>TikTok and Instagram don’t let outsiders read their posts. Paste the caption (it often lists the places), or add screenshots of the places named in the video.</p>
+      <p>Facebook, Instagram and TikTok sometimes hide a post from apps. Paste the caption (it often lists the places), or add screenshots of the places named in the video. Trying again doesn’t use another import.</p>
       <label class="f"><span>Caption or notes</span><textarea class="inp" id="rCap" placeholder="Paste the caption, or type the places you remember">${esc(m.caption || '')}</textarea></label>
       <div class="f"><div class="row"><label class="btn small"><input type="file" id="rShots" accept="image/*" multiple hidden>Add screenshots</label><div class="shots" id="shots"></div></div></div>
       <div class="row"><button class="btn primary" type="button" id="rGo">Try again</button><button class="btn ghost danger" type="button" id="rDrop">Forget this link</button></div></div>`;
@@ -427,7 +427,6 @@ function drawGrid(){
 function wireQuick(){
   const q = $('#quick'); if(!q) return;
   q.onsubmit = async e => { e.preventDefault(); const b = q.querySelector('button[type=submit]'); b.disabled = true;
-    const u = normUrl($('#qUrl').value); if(walled(u)){ state.prefill = u; renderEditor.mode = 'link'; b.disabled = false; location.hash = '#/add'; return; }
     try{ await startImport($('#qUrl').value, '', []); }catch(err){ toast('Couldn’t read it: ' + (err.message || 'try again')); } b.disabled = false; };
 }
 view.addEventListener('click', async e => {
@@ -509,8 +508,8 @@ function renderEditor(id){
     ${mode === 'link' ? `
       ${state.sample ? '' : '<p class="note">Claude isn’t available right now, so links can’t be read. You can still type the place in.</p>'}
       <label class="f"><span>Link</span><input class="inp" id="lUrl" type="url" inputmode="url" placeholder="https://www.tiktok.com/@…/video/…" autocomplete="off" value="${esc(state.prefill || '')}"></label>
-      <div class="note" id="wallNote" ${walled(state.prefill) ? '' : 'hidden'}><b><span id="wallName">${esc(platform(state.prefill || '') || 'Facebook')}</span> doesn’t let apps read its posts</b>, so Claude can’t see this one by itself. On the post, tap the caption to open it in full, copy it and paste it below. If the places only appear in the video, add screenshots of them (up to 4).</div>
-      <label class="f"><span>Caption (optional for websites, TikTok and YouTube; needed for Facebook and Instagram)</span><textarea class="inp" id="lCap" placeholder="Paste the post’s caption. It often lists every place."></textarea></label>
+      <p class="muted small" id="wallNote" ${walled(state.prefill) ? '' : 'hidden'}><span id="wallName">${esc(platform(state.prefill || '') || 'Facebook')}</span> sometimes hides posts from apps. Claude will try the link first; pasting the caption makes it certain.</p>
+      <label class="f"><span>Caption (optional; it helps with Facebook and Instagram)</span><textarea class="inp" id="lCap" placeholder="Paste the post’s caption. It often lists every place."></textarea></label>
       <div class="f"><span class="muted small">Screenshots (optional): the places named in the video, location tags, the caption. Up to 4.</span>
         <div class="row"><label class="btn small"><input type="file" id="lShots" accept="image/*" multiple hidden>Add screenshots</label><div class="shots" id="shots"></div></div></div>
       <div class="row"><button class="btn primary" type="button" id="lGo" ${state.sample ? '' : 'disabled'}>Find the places</button><span class="muted small">${esc(importsLine())}</span></div>`
@@ -536,8 +535,8 @@ function renderEditor(id){
     $('#lShots').onchange = e => { state.shots = [...state.shots, ...e.target.files].filter(f => /^image\//.test(f.type)).slice(0, 4); e.target.value = ''; draw(); };
     draw(); state.prefill = '';
     const wall = () => { const u = normUrl($('#lUrl').value); $('#wallNote').hidden = !walled(u); if(walled(u)) $('#wallName').textContent = platform(u); };
-    $('#lUrl').addEventListener('input', wall); if(walled($('#lUrl').value)) $('#lCap').focus();
-    $('#lGo').onclick = async () => { if(walled(normUrl($('#lUrl').value)) && !$('#lCap').value.trim() && !state.shots.length && !confirm(platform(normUrl($('#lUrl').value)) + ' posts usually can’t be read without the caption or screenshots. Try anyway? It uses one of your imports.')) return;
+    $('#lUrl').addEventListener('input', wall);
+    $('#lGo').onclick = async () => {
       const b = $('#lGo'); b.disabled = true; const shots = state.shots; state.shots = [];
       try{ await startImport($('#lUrl').value, $('#lCap').value, shots); }catch(err){ toast('Couldn’t read it: ' + (err.message || 'try again')); b.disabled = false; } };
     return;

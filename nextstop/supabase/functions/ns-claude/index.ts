@@ -138,7 +138,7 @@ async function findPhotos(urls: string[], apiKey?: string, dish?: string): Promi
 }
 // What a link says about itself, read here before Claude starts: TikTok and YouTube share a post's caption or
 // title through their public oEmbed endpoints; other pages often carry it in their og: and description tags.
-// Facebook and Instagram usually return a login page, so this finds nothing there.
+// Facebook and Instagram often return a login page, but public posts sometimes still carry their caption in these tags.
 const decodeEntities = (t: string) => t.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
 async function linkText(link: string): Promise<string> {
   const page = safePage(link); if (!page) return "";
@@ -149,13 +149,13 @@ async function linkText(link: string): Promise<string> {
     const r = await fetchLimited(new URL(oembed), 300_000, "application/json");
     if (r) { try { const j = JSON.parse(new TextDecoder().decode(r.bytes)); const t = [j.title && `Caption/title: ${j.title}`, j.author_name && `By: ${j.author_name}`].filter(Boolean).join("\n"); if (t) return t.slice(0, 4000); } catch { /* not json */ } }
   }
-  if (/(^|\.)(facebook\.com|fb\.watch|instagram\.com)$/.test(h)) return "";
   const html = await fetchLimited(page, 1_500_000, "text/html");
   if (!html || !/html/.test(html.type)) return "";
   const doc = new TextDecoder().decode(html.bytes);
   const tag = (re: RegExp) => { const m = doc.match(re); return m ? decodeEntities(m[1]).trim() : ""; };
   const title = tag(/<meta[^>]+property=["']og:title["'][^>]*content=["']([^"']+)/i) || tag(/<title[^>]*>([^<]+)/i);
   const desc = tag(/<meta[^>]+property=["']og:description["'][^>]*content=["']([^"']+)/i) || tag(/<meta[^>]+name=["']description["'][^>]*content=["']([^"']+)/i);
+  if (/^(log ?in|sign ?up|facebook|instagram)\b/i.test(title) && !desc) return ""; // a login page, not the post
   return [title && `Title: ${title}`, desc && `Description: ${desc}`].filter(Boolean).join("\n").slice(0, 4000);
 }
 // Claude looks at the candidates and puts the most inviting, best-framed picture of the place first.
