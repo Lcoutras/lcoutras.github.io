@@ -51,6 +51,14 @@ function pickImage(images: any): string {
   vs.sort((a: { width?: number }, b: { width?: number }) => (a.width || 0) - (b.width || 0));
   return (vs.find((v: { width?: number }) => (v.width || 0) >= 480) || vs[vs.length - 1]).url;
 }
+// Viator's descriptions run long: keep whole sentences, or whole words with an ellipsis
+export function clip(t: string, max: number): string {
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max), end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
+  if (end > max * 0.4) return cut.slice(0, end + 1);
+  const sp = cut.lastIndexOf(" ");
+  return (sp > max * 0.6 ? cut.slice(0, sp) : cut).replace(/[\s,;:–-]+$/, "") + "…";
+}
 // deno-lint-ignore no-explicit-any
 function toTour(p: any): Tour | null {
   if (!p || typeof p.productCode !== "string" || typeof p.title !== "string") return null;
@@ -59,7 +67,7 @@ function toTour(p: any): Tour | null {
   const flags: string[] = Array.isArray(p.flags) ? p.flags : [];
   return {
     code: p.productCode.slice(0, 20), title: p.title.slice(0, 160),
-    summary: String(p.description || "").replace(/\s+/g, " ").trim().slice(0, 400), image: pickImage(p.images),
+    summary: clip(String(p.description || "").replace(/\s+/g, " ").trim(), 400), image: pickImage(p.images),
     rating: num(p.reviews && p.reviews.combinedAverageRating), reviews: num(p.reviews && p.reviews.totalReviews) || 0,
     minutes: num(d.fixedDurationInMinutes) ?? num(d.variableDurationFromMinutes), maxMinutes: num(d.variableDurationToMinutes),
     price: num(p.pricing && p.pricing.summary && p.pricing.summary.fromPrice), currency: String((p.pricing && p.pricing.currency) || "USD").slice(0, 3),
