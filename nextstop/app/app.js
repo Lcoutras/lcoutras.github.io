@@ -945,7 +945,7 @@ function tripHead(t, sub){
   const cd = countdown(t), npack = Object.values(t.packing || {}).filter(Boolean), done = npack.filter(x => x.checked).length;
   return `<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div>
   <div class="triphead"><div><h1>${esc(t.name || 'Trip')}</h1><div class="muted">${esc([t.destination, tripDates(t)].filter(Boolean).join(' · '))}${cd ? ` · <span class="countdown">${esc(cd)}</span>` : ''}</div></div>
-    ${canWrite() ? `<div class="row"><a class="btn small" href="#/t/${esc(t.id)}/edit">Edit trip</a></div>` : ''}</div>
+    ${canWrite() ? `<div class="row"><button class="btn small" type="button" data-sharetrip="${esc(t.id)}">🔗 Share</button><a class="btn small" href="#/t/${esc(t.id)}/edit">Edit trip</a></div>` : ''}</div>
   <nav class="subtabs" aria-label="Trip sections"><a href="#/t/${esc(t.id)}" ${sub === 'plan' ? 'aria-current="page"' : ''}>Plan</a><a href="#/t/${esc(t.id)}/pack" ${sub === 'pack' ? 'aria-current="page"' : ''}>Packing${npack.length ? ' · ' + done + '/' + npack.length : ''}</a><a href="#/t/${esc(t.id)}/map" ${sub === 'map' ? 'aria-current="page"' : ''}>Map</a><a href="#/t/${esc(t.id)}/go" ${sub === 'go' ? 'aria-current="page"' : ''}>On the day</a></nav>`;
 }
 const notFoundTrip = () => { view.innerHTML = '<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div><p class="status">This trip isn’t here anymore.</p>'; };
@@ -1190,7 +1190,8 @@ function renderTripEdit(id){
       <label class="f"><span>No dates? Number of days</span><input class="inp" id="tDays" type="number" min="1" max="30" value="${esc(t.nDays || 3)}"></label></div>
     <label class="f"><span>Trip notes (shown at the top of the plan)</span><textarea class="inp" id="tNotes" placeholder="Flights, where you’re staying, confirmation numbers…">${esc(t.notes || '')}</textarea></label>
     <p class="muted small">If you change the dates, each day’s plans move with it: what was on Day 1 stays on Day 1.</p>
-    <div class="row"><button class="btn primary" type="submit">Save</button><button class="btn danger" type="button" id="tDel" style="margin-left:auto">Delete trip</button></div></form>`;
+    <div class="row"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" id="tDup">Make a copy</button><button class="btn danger" type="button" id="tDel" style="margin-left:auto">Delete trip</button></div>
+    <p class="muted small">Make a copy to reuse this trip: same days, places, hotels and notes, with the packing list unticked.</p></form>`;
   $('#te').onsubmit = async e => { e.preventDefault();
     let start = $('#tStart').value, end = $('#tEnd').value; if(start && !end) end = start; if(end && !start) start = end; if(start && end && end < start) [start, end] = [end, start];
     if(start && daysBetween(start, end) > 44){ toast('Trips can be up to 45 days long'); return; }
@@ -1201,7 +1202,43 @@ function renderTripEdit(id){
     const stays = {}; for(const k of Object.keys(t.stays || {})) if(!(k in moved)) stays[k] = { __delete__: true }; Object.assign(stays, moved);
     try{ await bdoc('trips/' + id).update({ name: $('#tName').value.trim() || t.name, destination: $('#tDest').value.trim(), start, end, nDays: next.nDays, notes: $('#tNotes').value.trim().slice(0, 2000), ...(Object.keys(items).length ? { items } : {}), ...(Object.keys(stays).length ? { stays } : {}) });
       location.hash = '#/t/' + id; toast('Saved'); }catch(err){ toast('Couldn’t save: ' + (err.message || 'try again')); } };
+  $('#tDup').onclick = async e => { e.target.disabled = true; const nid = newId('t'), packing = {};
+    for(const [k, x] of Object.entries(t.packing || {})) if(x && x.text) packing[k] = { ...x, checked: false };
+    const items = {}; for(const [k, x] of Object.entries(t.items || {})) if(x){ const { done, ...rest } = x; items[k] = rest; }
+    try{ await bdoc('trips/' + nid).set({ name: ((t.name || 'Trip') + ' (copy)').slice(0, 80), destination: t.destination || '', start: t.start || '', end: t.end || '', nDays: t.nDays || 3, notes: t.notes || '', items, stays: { ...(t.stays || {}) }, packing, addedBy: state.me, createdAt: Date.now() });
+      location.hash = '#/t/' + nid + '/edit'; toast('Copied. Change the name and dates here.'); }catch(err){ e.target.disabled = false; toast('Couldn’t copy it: ' + (err.message || 'try again')); } };
   $('#tDel').onclick = async () => { if(!confirm('Delete the trip “' + (t.name || '') + '”? Your saved places stay on your idea board.')) return; await bdoc('trips/' + id).delete().catch(() => {}); location.hash = '#/trips'; toast('Trip deleted'); };
+}
+
+/* ---------- one trip as a read-only link ----------
+   The link shows this trip's days, places, hotels, notes and map to anyone who has it, without an account.
+   Never the packing list or who added what. Turning it off stops it at once; a new link is a new address. */
+async function shareTrip(t){
+  const api = window.NextStopWeb.tripLink;
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-label="Share this trip"><h3>🔗 Share “${esc(t.name || 'this trip')}”</h3><div id="shBody"><p class="muted">Checking…</p></div><div class="row"><button class="btn" type="button" data-n>Close</button></div></div>`;
+  document.body.append(m);
+  const close = () => { m.remove(); document.removeEventListener('keydown', k); };
+  const k = e => { if(e.key === 'Escape') close(); };
+  document.addEventListener('keydown', k);
+  m.onclick = e => { if(e.target === m || e.target.closest('[data-n]')) close(); };
+  const body = m.querySelector('#shBody');
+  const what = `<ul class="sharelist"><li>They see the days, places, hotels${t.notes ? ', <b>your trip notes</b>' : ''} and the map, without needing an account.</li><li>They don’t see your packing list, who added what, or anything else in your book, and they can’t change anything.</li><li>They can copy the trip into their own Next Stop.</li></ul>`;
+  const draw = c => {
+    if(!c){ body.innerHTML = `<p>Make a link anyone can open to see this trip.</p>${what}${t.notes ? '<p class="muted small">Check the trip notes first: anything in them, like confirmation numbers, will show.</p>' : ''}<button class="btn primary" type="button" id="shMake">Make a link</button>`;
+      $('#shMake', body).onclick = async e => { e.target.disabled = true; try{ draw(await api.make(t.id)); }catch(err){ e.target.disabled = false; toast('Couldn’t make the link: ' + (err.message || 'try again')); } };
+      return; }
+    const url = api.url(c);
+    body.innerHTML = `<p><b>This trip has a link.</b> Anyone you send it to can see it.</p>
+      <div class="sharelink"><input class="inp" id="shUrl" readonly value="${esc(url)}" aria-label="The trip's link"><button class="btn small primary" type="button" id="shCopy">Copy</button></div>
+      <div class="row">${navigator.share ? '<button class="btn small" type="button" id="shSend">Send…</button>' : ''}<a class="btn small" href="${esc(url)}" target="_blank" rel="noopener">See what they see</a><button class="btn small ghost danger" type="button" id="shOff">Turn off the link</button></div>${what}`;
+    $('#shUrl', body).onfocus = e => e.target.select();
+    $('#shCopy', body).onclick = async () => { try{ await navigator.clipboard.writeText(url); toast('Link copied'); }catch{ $('#shUrl', body).select(); toast('Press copy to copy the link'); } };
+    const send = $('#shSend', body); if(send) send.onclick = () => navigator.share({ title: t.name || 'A trip', text: (t.name || 'A trip') + ' on Next Stop', url }).catch(() => {});
+    $('#shOff', body).onclick = async e => { if(!confirm('Turn off this link? Anyone who has it won’t be able to open the trip any more. You can make a new link later.')) return;
+      e.target.disabled = true; try{ await api.off(t.id); toast('Link turned off'); draw(''); }catch(err){ e.target.disabled = false; toast('Couldn’t turn it off: ' + (err.message || 'try again')); } };
+  };
+  try{ draw(await api.get(t.id)); }catch(err){ body.innerHTML = `<p class="status">Couldn’t check the link (${esc(err.message || 'no connection')}).</p>`; }
 }
 
 /* ---------- packing ---------- */
@@ -1298,6 +1335,7 @@ async function start(){
   state.sampleReady = window.claude.use('sample').then(s => { state.sample = s || null; state.claude = s ? 'on' : 'off'; schedule(); }).catch(() => { state.claude = 'off'; });
   $('#acctBtn').onclick = $('#bnAcct').onclick = () => window.NextStopWeb.openAccount();
   $('#shareBtn').onclick = () => window.NextStopWeb.openShare();
+  view.addEventListener('click', e => { const b = e.target.closest('[data-sharetrip]'); if(b){ const t = tripById(b.dataset.sharetrip); if(t) shareTrip(t); } });
   render();
 }
 start();

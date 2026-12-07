@@ -373,3 +373,20 @@ textarea.inp.msgbox{min-height:170px}
 .sharehelp ol{padding-left:1.3em;display:grid;gap:8px}
 .copyrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
 .copyrow code{background:var(--sunk);padding:6px 8px;border-radius:8px;font-size:.82rem;overflow-wrap:anywhere}
+/* a trip shared by link (trip.html), and the trip's Share panel */
+body.shared{padding-bottom:40px}
+.sharedtag{margin:0 0 2px;text-transform:uppercase;letter-spacing:.08em;font-size:.72rem;font-weight:600}
+.sharedmap{height:min(52vh,460px);min-height:260px}
+.sitem details{border-radius:12px}
+.sitem summary{list-style:none;cursor:pointer}
+.sitem summary::-webkit-details-marker{display:none}
+.sitem .chev{color:var(--muted);transition:transform .15s;padding:0 6px}
+.sitem details[open] .chev{transform:rotate(180deg)}
+.sitem details[open] summary{border-bottom-left-radius:0;border-bottom-right-radius:0}
+.pdetail{border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px;padding:10px 14px 14px;background:var(--surface);font-size:.94rem}
+.pdetail p{margin:0 0 8px}.pdetail h4{margin:10px 0 4px;font-size:.92rem}.pdetail ul{margin:0;padding-left:1.15em}.pdetail li{margin:3px 0}
+.sharedfoot{margin:22px 0 10px}.sharedfoot p{margin:6px 0 12px}
+.sharelink{display:flex;gap:6px;align-items:center;margin:10px 0}
+.sharelink input{flex:1;min-width:0}
+.sharelist{margin:8px 0 12px;padding-left:1.15em;font-size:.92rem}.sharelist li{margin:3px 0}
+@media (max-width:520px){.sitem summary.item{grid-template-columns:auto 44px minmax(0,1fr) auto}}

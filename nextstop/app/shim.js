@@ -16,8 +16,10 @@
   /* Refresh adds ?fresh=… to fetch a new copy; an invite link adds ?join=…; tidy them away once read */
   const url = new URL(location.href);
   if(url.searchParams.get('join')) LS.set('ns:join', String(url.searchParams.get('join')).replace(/[^A-Za-z0-9]/g, '').slice(0, 40));
+  /* "Copy to my trips" on a shared trip opens …/app/?copy=<link code>: keep it until they're signed in */
+  if(url.searchParams.get('copy')) LS.set('ns:copy', { c: String(url.searchParams.get('copy')).replace(/[^a-z0-9]/g, '').slice(0, 40), at: Date.now() });
   const wantSignup = url.searchParams.get('signup') === '1';   /* the marketing page's "Create a free account" button */
-  if(url.searchParams.has('fresh') || url.searchParams.has('join') || url.searchParams.has('signup')){ url.searchParams.delete('fresh'); url.searchParams.delete('join'); url.searchParams.delete('signup'); history.replaceState(null, '', url.pathname + url.search + url.hash); }
+  if(url.searchParams.has('fresh') || url.searchParams.has('join') || url.searchParams.has('signup') || url.searchParams.has('copy')){ url.searchParams.delete('copy'); url.searchParams.delete('fresh'); url.searchParams.delete('join'); url.searchParams.delete('signup'); history.replaceState(null, '', url.pathname + url.search + url.hash); }
   /* The Share button: Android's share sheet (the manifest's share_target) and the iPhone Shortcut open …/app/?url=…&text=…&title=….
      Keep what was shared for the Ideas page, even if they have to sign in first, and tidy it out of the address bar. */
   { const SK = ['title', 'text', 'url'], sh = SK.map(k => String(url.searchParams.get(k) || '').trim()).filter(Boolean);
@@ -356,7 +358,30 @@
     const code = LS.get('ns:join', '');
     removeScreen();   /* the sign-in screen must be gone before the join question appears */
     if(code){ const ok = await offerJoin(code); LS.del('ns:join'); if(ok) { try{ applyMe(await rpc('ns_me', {})); }catch{} } }
+    const cp = LS.get('ns:copy', null); LS.del('ns:copy');
+    if(cp && cp.c && Date.now() - (cp.at || 0) < 864e5) await offerCopy(cp.c);
     removeScreen(); mountAccountUI(); readyResolve(); return true;
+  }
+  /* Copy a shared trip, and its places, into one of my books, then open it */
+  async function offerCopy(code){
+    let info = null; try{ info = await rpc('ns_shared_trip', { c: code }); }catch{}
+    if(!info || !info.trip){ toast('That shared trip isn’t available any more'); return; }
+    const mine = books.filter(b => b.role !== 'viewer');
+    if(!mine.length){ toast('You can only look at your books, so the trip couldn’t be copied'); return; }
+    const n = new Set(Object.values(info.trip.items || {}).map(it => it && it.placeId).filter(Boolean)).size;
+    await new Promise(res => {
+      const pick = mine.length > 1 ? '<label class="svfine" style="display:block;margin:6px 0 10px">Copy it into <select class="svinp" id="cpBook">' + mine.map(b => '<option value="' + esc(b.id) + '"' + (b.id === activeBook ? ' selected' : '') + '>' + esc(b.name) + '</option>').join('') + '</select></label>' : '';
+      const m = el('<div class="svpanel" role="dialog" aria-label="Copy this trip"><h3>Copy “' + esc(info.trip.name || 'this trip') + '” to your trips?</h3><p>You’ll get its days, ' + (n ? n + ' place' + (n === 1 ? '' : 's') + ', ' : '') + 'hotels and notes as your own trip to change however you like. Places you already have aren’t saved twice.</p>' + pick
+        + '<button class="svbtn primary" id="cpy" type="button">Copy to my trips</button><button class="svbtn" id="cpn" type="button">Not now</button></div>', 'svmodal');
+      document.body.append(m);
+      m.querySelector('#cpn').onclick = () => { m.remove(); res(); };
+      m.querySelector('#cpy').onclick = async () => { const b = m.querySelector('#cpy'); b.disabled = true; b.textContent = 'Copying…';
+        const sel = m.querySelector('#cpBook'), book = sel ? sel.value : activeBook;
+        try{ const tid = await rpc('ns_copy_trip', { c: code, book });
+          if(book !== activeBook){ try{ await rpc('ns_set_home', { book }); applyMe(await rpc('ns_me', {})); }catch{} }
+          location.hash = '#/t/' + encodeURIComponent(tid); m.remove(); toast('Copied to your trips'); res(); }
+        catch(e){ b.disabled = false; b.textContent = 'That didn’t work (' + (e.message || 'try again') + '). Try again'; } };
+    });
   }
   let pendingName = '';
   async function offerJoin(code){
@@ -383,7 +408,7 @@
     root.addEventListener('input', e => { if(e.target.id === 'svName') keep.name = e.target.value; if(e.target.id === 'svEmail') keep.email = e.target.value; });
     const draw = (note, isErr) => {
       root.innerHTML = '<div class="svbox"><div class="svlogo">next stop<b>➚</b></div>'
-        + '<p>' + (joinCode ? 'You’ve been invited to plan trips together. Sign in or create a free account to join.' : 'Save places from anywhere. Turn them into trips.') + '</p>'
+        + '<p>' + (joinCode ? 'You’ve been invited to plan trips together. Sign in or create a free account to join.' : LS.get('ns:copy', null) ? 'Sign in or create a free account, and the trip you were looking at is copied into your own trips.' : 'Save places from anywhere. Turn them into trips.') + '</p>'
         + '<div class="svtabs" role="tablist"><button type="button" role="tab" data-t="in" aria-selected="' + (tab === 'in') + '">Sign in</button><button type="button" role="tab" data-t="up" aria-selected="' + (tab === 'up') + '">Create account</button></div>'
         + (note ? '<div class="svmsg' + (isErr ? ' err' : '') + '" role="status">' + note + '</div>' : '')
         + '<button class="svbtn" type="button" data-oauth="google">' + GOOGLE + 'Continue with Google</button>'
@@ -520,6 +545,12 @@
   window.NextStopWeb = { openShare, openAccount, imports: () => ({ left: importsLeft, limit: weeklyLimit, unlimited }),
     books: () => ({ list: books.map(b => ({ id: b.id, name: b.name, role: b.role })), active: activeBook }),
     openBook: async id => { try{ await rpc('ns_set_home', { book: id }); }catch{} location.hash = ''; location.reload(); }, recheckClaude: () => { claudeReady = null; return claudeOn(); }, signedInAs: () => me };
+  /* one trip's read-only link: see it, make it, turn it off */
+  window.NextStopWeb.tripLink = {
+    get: trip => rpc('ns_trip_share_get', { book: activeBook, trip }),
+    make: trip => rpc('ns_share_trip', { book: activeBook, trip }),
+    off: trip => rpc('ns_unshare_trip', { book: activeBook, trip }),
+    url: c => new URL('trip.html?c=' + encodeURIComponent(c), location.href.split('#')[0].split('?')[0]).href };
   window.NextStopWeb.geocode = async asks => { const r = await callClaude({ geocode: (asks || []).slice(0, 25) }); const out = Array.isArray(r.places) ? r.places : []; out.tried = Array.isArray(r.tried) ? r.tried : null; return out; };   /* tried: the places actually looked up, so the rest aren't marked as not found */
   window.NextStopWeb.findPhotos = async (urls, dish, importId, place) => {
     const r = await callClaude({ photos: (urls || []).filter(Boolean).slice(0, 5), dish: dish || '', ...(place ? { place: String(place).slice(0, 200) } : {}), ...(importId ? { import_id: importId } : {}) });
@@ -536,7 +567,7 @@
       }
     }
     if(session){ if(await afterSignIn()) return; }
-    showSignIn('', (LS.get('ns:join', '') || wantSignup) ? 'up' : undefined);   /* invited people and the marketing page's create-account button start on Create account */
+    showSignIn('', (LS.get('ns:join', '') || LS.get('ns:copy', null) || wantSignup) ? 'up' : undefined);   /* invited people and the marketing page's create-account button start on Create account */
   }
   if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
