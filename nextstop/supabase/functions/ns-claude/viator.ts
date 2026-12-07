@@ -21,15 +21,22 @@ export function viatorCode(u: string): string {
   } catch { return ""; }
 }
 
-async function call(path: string, init: RequestInit = {}): Promise<Record<string, unknown> | null> {
+// Why a call came back empty: "auth" when Viator rejects the key, "error" when Viator failed or was slow.
+export type ViatorState = { fail?: "auth" | "error" };
+async function call(path: string, init: RequestInit = {}, st?: ViatorState): Promise<Record<string, unknown> | null> {
   const key = Deno.env.get("VIATOR_API_KEY"); if (!key) return null;
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 9000);
   try {
     const res = await fetch(base() + path, { ...init, signal: ctl.signal, headers: {
       "exp-api-key": key, "Accept": "application/json;version=2.0", "Accept-Language": "en-US", "Content-Type": "application/json" } });
-    if (!res.ok) { console.log(JSON.stringify({ viator: res.status, path: path.split("?")[0] })); return null; }
+    if (!res.ok) {
+      console.log(JSON.stringify({ viator: res.status, path: path.split("?")[0] }));
+      if (st && res.status !== 404) st.fail = res.status === 401 || res.status === 403 ? "auth" : (st.fail || "error");
+      try { await res.body?.cancel(); } catch { /* fine */ }
+      return null;
+    }
     return await res.json();
-  } catch (e) { console.log(JSON.stringify({ viator: "error", message: String(e).slice(0, 120) })); return null; }
+  } catch (e) { console.log(JSON.stringify({ viator: "error", message: String(e).slice(0, 120) })); if (st && !st.fail) st.fail = "error"; return null; }
   finally { clearTimeout(t); }
 }
 
@@ -60,21 +67,22 @@ function toTour(p: any): Tour | null {
   };
 }
 
-export async function viatorSearch(text: string, count = 6): Promise<Tour[]> {
+export async function viatorSearch(text: string, count = 6, st?: ViatorState): Promise<Tour[]> {
   const term = String(text || "").replace(/\s+/g, " ").trim().slice(0, 120); if (!term) return [];
   const j = await call("/search/freetext", { method: "POST", body: JSON.stringify({
     searchTerm: term, currency: "USD", productSorting: { sort: "DEFAULT" },
-    searchTypes: [{ searchType: "PRODUCTS", pagination: { start: 1, count: Math.max(1, Math.min(10, count)) } }] }) });
+    searchTypes: [{ searchType: "PRODUCTS", pagination: { start: 1, count: Math.max(1, Math.min(10, count)) } }] }) }, st);
   // deno-lint-ignore no-explicit-any
   const results = (j && (j as any).products && Array.isArray((j as any).products.results)) ? (j as any).products.results : [];
   return results.map(toTour).filter((t: Tour | null): t is Tour => !!t && !!t.url);
 }
 
 // One tour from its code: the product's details, with the price and booking link from search when the details lack them
-export async function viatorProduct(code: string): Promise<Tour | null> {
+export async function viatorProduct(code: string, st?: ViatorState): Promise<Tour | null> {
   if (!/^[A-Za-z0-9]{3,20}$/.test(code)) return null;
+  // Basic access may not include this endpoint, so its refusal doesn't count as a bad key; the search below decides.
   const t = toTour(await call("/products/" + encodeURIComponent(code)));
-  const hits = await viatorSearch(t ? t.title : code, 10);
+  const hits = await viatorSearch(t ? t.title : code, 10, st);
   const hit = hits.find((h) => h.code === code);
   if (!t) return hit || null;
   return { ...t, price: t.price ?? hit?.price ?? null, currency: hit?.currency || t.currency, url: t.url || hit?.url || "",

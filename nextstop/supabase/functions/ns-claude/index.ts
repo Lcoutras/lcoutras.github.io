@@ -3,7 +3,7 @@
 // and the Anthropic API key stays here as a secret (shared with Savor's function), never in the website.
 import Anthropic from "npm:@anthropic-ai/sdk@1.8.0";
 import { gmapsText, isGmaps } from "./gmaps.ts";
-import { isViator, tourText, viatorCode, viatorOn, viatorProduct, viatorSearch } from "./viator.ts";
+import { isViator, tourText, viatorCode, viatorOn, viatorProduct, viatorSearch, type Tour, type ViatorState } from "./viator.ts";
 
 const MODEL = "claude-sonnet-5-5";
 const PICK_MODEL = "claude-haiku-5-5"; // choosing a cover photo is a quick visual judgment
@@ -316,8 +316,12 @@ Deno.serve(async (req: Request) => {
     if (!viatorOn()) return ok200({ on: false, tours: [] });
     const over = await charge(); if (over) return over;   // counts against the daily guard, not imports
     const code = body.tours.url && isViator(String(body.tours.url)) ? viatorCode(String(body.tours.url)) : "";
-    if (code) { const t = await viatorProduct(code).catch(() => null); return ok200({ on: true, tours: t ? [t] : [] }); }
-    return ok200({ on: true, tours: await viatorSearch(String(body.tours.q || "")).catch(() => []) });
+    const st: ViatorState = {};
+    const tours = code ? [await viatorProduct(code, st).catch(() => null)].filter((t): t is Tour => !!t) : await viatorSearch(String(body.tours.q || ""), 6, st).catch(() => [] as Tour[]);
+    // A rejected key reads as "off", so the app hides tours rather than showing empty lists. A Viator failure is an error, so nothing empty is remembered.
+    if (!tours.length && st.fail === "auth") return ok200({ on: false, tours: [] });
+    if (!tours.length && st.fail) return reply(503, { code: "unavailable", message: "Viator didn't answer. Try again in a minute." });
+    return ok200({ on: true, tours });
   }
   if (Array.isArray(body.photos)) { const over = await charge(); if (over) return over; }
   if (Array.isArray(body.photos)) return ok200({ photos: await findPhotos(body.photos.map(String), Deno.env.get("ANTHROPIC_API_KEY"), String(body.dish || "").slice(0, 120), String(body.place || "").slice(0, 200)) });
