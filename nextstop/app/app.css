@@ -390,3 +390,18 @@ body.shared{padding-bottom:40px}
 .sharelink input{flex:1;min-width:0}
 .sharelist{margin:8px 0 12px;padding-left:1.15em;font-size:.92rem}.sharelist li{margin:3px 0}
 @media (max-width:520px){.sitem summary.item{grid-template-columns:auto 44px minmax(0,1fr) auto}}
+/* tours & tickets (Viator) */
+.tourbox{margin-top:18px}
+.tourbox h3{margin-bottom:10px}
+.tours{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.tour{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;border:1px solid var(--line);border-radius:14px;padding:8px;background:var(--bg)}
+.tour .tpic{width:96px;height:96px;border-radius:10px;overflow:hidden;display:grid;place-items:center;background:var(--sunk);font-size:2rem;text-decoration:none}
+.tour .tpic img{width:100%;height:100%;object-fit:cover}
+.tour b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.25;font-size:.95rem}
+.tour small{display:block;color:var(--muted);font-size:.8rem;margin:3px 0 6px}
+.tour .row{gap:6px;align-items:center}
+.tprice{font-weight:700;font-size:.9rem;margin-right:auto}
+.tournote{margin:10px 0 0}
+.bookbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:12px}
+.panel .tourbox{margin-top:0}.panel .tours{grid-template-columns:1fr}
+@media (max-width:520px){.tour{grid-template-columns:76px minmax(0,1fr)}.tour .tpic{width:76px;height:76px}}

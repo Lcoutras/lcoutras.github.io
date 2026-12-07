@@ -545,6 +545,8 @@
   window.NextStopWeb = { openShare, openAccount, imports: () => ({ left: importsLeft, limit: weeklyLimit, unlimited }),
     books: () => ({ list: books.map(b => ({ id: b.id, name: b.name, role: b.role })), active: activeBook }),
     openBook: async id => { try{ await rpc('ns_set_home', { book: id }); }catch{} location.hash = ''; location.reload(); }, recheckClaude: () => { claudeReady = null; return claudeOn(); }, signedInAs: () => me };
+  /* tours and tickets (Viator), through the server; { on: false } until the Viator key is added */
+  window.NextStopWeb.tours = { search: q => callClaude({ tours: { q: String(q || '').slice(0, 120) } }), fromLink: u => callClaude({ tours: { url: String(u || '').slice(0, 500) } }) };
   /* one trip's read-only link: see it, make it, turn it off */
   window.NextStopWeb.tripLink = {
     get: trip => rpc('ns_trip_share_get', { book: activeBook, trip }),

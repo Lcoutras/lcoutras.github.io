@@ -32,7 +32,7 @@ const lines = t => String(t || '').split('\n').map(s => s.replace(/^\s*[-•*]\s
 const normUrl = u => { u = String(u || '').trim(); if(!u) return ''; if(!/^https?:\/\//i.test(u) && /^[\w-]+(\.[\w-]+)+/.test(u)) u = 'https://' + u; try{ const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.toString() : ''; }catch{ return ''; } };
 const safeUrl = u => normUrl(u);
 const hostOf = u => { try{ return new URL(u).hostname.replace(/^www\./, ''); }catch{ return ''; } };
-const platform = u => { const h = hostOf(u); return /^maps\.app\.goo\.gl$|^goo\.gl$|(^|\.)maps\.google\.|^(www\.)?google\.[a-z.]+$/.test(h) && /goo\.gl|maps/.test(String(u)) ? 'Google Maps' : /tiktok/.test(h) ? 'TikTok' : /instagram/.test(h) ? 'Instagram' : /youtu/.test(h) ? 'YouTube' : /facebook|fb\.watch/.test(h) ? 'Facebook' : h; };
+const platform = u => { const h = hostOf(u); return /^maps\.app\.goo\.gl$|^goo\.gl$|(^|\.)maps\.google\.|^(www\.)?google\.[a-z.]+$/.test(h) && /goo\.gl|maps/.test(String(u)) ? 'Google Maps' : /tiktok/.test(h) ? 'TikTok' : /instagram/.test(h) ? 'Instagram' : /youtu/.test(h) ? 'YouTube' : /(^|\.)viator\.com$/.test(h) ? 'Viator' : /facebook|fb\.watch/.test(h) ? 'Facebook' : h; };
 const walled = u => /^(Facebook|Instagram)$/.test(platform(u || ''));   /* these sometimes hide posts from apps; Claude tries anyway, and the caption is the fallback */
 const whereOf = p => { const out = []; for(const x of [p.city, p.area, p.country]) { const v = String(x || '').trim(); if(v && !out.some(o => o.toLowerCase() === v.toLowerCase())) out.push(v); } return out.join(', '); };
 const titleKey = t => String(t || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/^(the|a|an)\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -320,6 +320,8 @@ async function runImport(id, images){
   const up = patch => bdoc('imports/' + id).update(patch).catch(() => {});
   await up({ status: 'reading', claim: Date.now(), error: '' });
   try{
+    let tour = null;
+    if(m.platform === 'Viator' && window.NextStopWeb.tours){ try{ const r = await window.NextStopWeb.tours.fromLink(m.url); tour = r && r.tours && r.tours[0] || null; if(tour) await up({ tour }); }catch{} }
     const out = m.message && !m.url ? await askMessage(m.caption || '', m.imp, m.kinds) : m.query && !m.url && !(images || []).length ? await askSearch([m.query, m.caption].filter(Boolean).join('. '), m.imp, null, m.kinds) : await askList(m.url, m.caption || '', images || [], m.imp);
     const all = (out && Array.isArray(out.places) ? out.places : []).map(fieldsFrom).filter(f => f.title);
     const found = all.filter(f => kindWanted(m, f)).slice(0, 40);
@@ -348,7 +350,9 @@ const importBusy = m => m.status === 'reading' && (reading.has(m.id) || Date.now
 async function saveFromImport(m, picks){
   const ids = [];
   for(const i of picks){ const f = m.places[i]; if(!f) continue;
-    ids.push(await savePlace({ ...f, sourceUrl: m.url || '', platform: m.platform || '', fromImport: m.id, fromSource: m.source || '', fillStatus: 'photo', fillClaim: Date.now() })); }
+    const t = m.tour && safeTourUrl(m.tour.url) && (picks.length === 1 || titleKey(f.title) === titleKey(m.tour.title)) ? m.tour : null;   /* a tour pasted from Viator keeps its booking link and price */
+    ids.push(await savePlace({ ...f, sourceUrl: m.url || '', platform: m.platform || '', fromImport: m.id, fromSource: m.source || '', fillStatus: 'photo', fillClaim: Date.now(),
+      ...(t ? { bookUrl: safeTourUrl(t.url), tourCode: t.code || '', tourPrice: t.price ?? null, tourCurrency: t.currency || '', tourRating: t.rating ?? null, tourReviews: t.reviews || 0, tourFreeCancel: !!t.freeCancel } : {}) })); }
   await bdoc('imports/' + m.id).update({ status: 'done', saved: ids, savedAt: Date.now() });
   findPhotosFor(ids, m.imp);
   return ids;
@@ -772,6 +776,81 @@ async function loadNames(ids){
   need.forEach(i => state.names[i] = '');
   try{ const r = await state.user.profiles(need); for(const i of need) state.names[i] = (r[i] && r[i].name) || ''; schedule(); }catch{}
 }
+/* ---------- tours & tickets (Viator) ----------
+   Matching tours for a place or a trip day, booked on viator.com through a tracked link (Next Stop may earn a
+   commission). Searches go through the server, which holds the Viator key; with no key it answers "off" and
+   nothing shows. Results are kept for a day so opening a place again costs nothing. */
+const TOUR_KINDS = ['Sight', 'Arts & museums', 'Outdoors', 'Beach', 'Activity', 'Day trip', 'Nightlife'];
+const tourCache = new Map();
+const toursOff = () => { try{ const t = +localStorage.getItem('ns:toursOff') || 0; return Date.now() - t < 36e5; }catch{ return false; } };
+const lsTours = { get(k){ try{ const all = JSON.parse(localStorage.getItem('ns:tours') || '{}'), v = all[k]; return v && Date.now() - v.at < 864e5 ? v : null; }catch{ return null; } },
+  set(k, v){ try{ const all = JSON.parse(localStorage.getItem('ns:tours') || '{}'); all[k] = v; const keys = Object.keys(all).sort((a, b) => all[b].at - all[a].at); for(const x of keys.slice(40)) delete all[x]; localStorage.setItem('ns:tours', JSON.stringify(all)); }catch{} } };
+function toursFor(q){
+  const key = titleKey(q); if(!key || toursOff() || !window.NextStopWeb.tours) return { off: true };
+  if(tourCache.has(key)) return tourCache.get(key);
+  const saved = lsTours.get(key); if(saved){ tourCache.set(key, saved); return saved; }
+  const entry = { busy: true }; tourCache.set(key, entry);
+  window.NextStopWeb.tours.search(q).then(r => {
+    if(r && r.on === false){ try{ localStorage.setItem('ns:toursOff', String(Date.now())); }catch{} tourCache.set(key, { off: true }); }
+    else { const v = { tours: (r && r.tours) || [], at: Date.now() }; tourCache.set(key, v); lsTours.set(key, v); }
+  }, () => tourCache.set(key, { failed: true })).finally(() => schedule());
+  return entry;
+}
+const money = (n, cur) => { try{ return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur || 'USD', maximumFractionDigits: n % 1 ? 2 : 0 }).format(n); }catch{ return (cur || '$') + ' ' + n; } };
+const tourHours = (a, b) => { const h = m => m < 60 ? m + ' min' : (Math.round(m / 6) / 10) + ' hr'; return a == null ? '' : b && b !== a ? h(a) + '–' + h(b) : h(a); };
+const tourLine = t => [t.rating != null ? '★ ' + t.rating.toFixed(1) + (t.reviews ? ' (' + t.reviews.toLocaleString() + ')' : '') : '', tourHours(t.minutes, t.maxMinutes), t.freeCancel ? 'Free cancellation' : ''].filter(Boolean).join(' · ');
+const safeTourUrl = u => { const x = safeUrl(u); return /^https:\/\/([a-z0-9-]+\.)*viator\.com\//i.test(x) ? x : ''; };
+function tourCard(t, i, act, done){
+  const url = safeTourUrl(t.url); if(!url) return '';
+  return `<div class="tour"><a class="tpic" href="${esc(url)}" target="_blank" rel="noopener sponsored">${/^https:\/\//.test(t.image || '') ? `<img src="${esc(t.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span>🎟️</span>`}</a>
+    <div class="tbody"><b>${esc(t.title)}</b><small>${esc(tourLine(t))}</small>
+      <div class="row">${t.price != null ? `<span class="tprice">From ${esc(money(t.price, t.currency))}</span>` : ''}<a class="btn small primary" href="${esc(url)}" target="_blank" rel="noopener sponsored">Book on Viator ↗</a>${done ? `<span class="small muted">✓ ${esc(done)}</span>` : act ? `<button class="btn small" type="button" data-tour="${i}">${act}</button>` : ''}</div></div></div>`;
+}
+const TOUR_NOTE = '<p class="muted small tournote">Tours from Viator. Next Stop may earn a commission if you book.</p>';
+/* save a tour as an idea (an Activity), near the place or day it was found for */
+async function saveTour(t, near){
+  const pid = await savePlace({ title: String(t.title || 'Tour').slice(0, 120), kind: 'Activity', summary: String(t.summary || '').slice(0, 400),
+    city: near.city || '', area: near.area || '', country: near.country || '', duration: tourHours(t.minutes, t.maxMinutes).replace(' hr', ' hours').replace(' min', ' minutes'),
+    costNote: t.price != null ? 'From ' + money(t.price, t.currency) + ' per person' : '', cost: t.price == null ? '' : t.price < 30 ? '$' : t.price < 90 ? '$$' : t.price < 200 ? '$$$' : '$$$$',
+    sourceUrl: safeTourUrl(t.url), platform: 'Viator', bookUrl: safeTourUrl(t.url), basedOn: [safeTourUrl(t.url)].filter(Boolean),
+    tourCode: t.code || '', tourPrice: t.price ?? null, tourCurrency: t.currency || '', tourRating: t.rating ?? null, tourReviews: t.reviews || 0, tourFreeCancel: !!t.freeCancel,
+    ...(hasXY(near) ? { lat: near.lat, lng: near.lng, geo: 'near' } : {}), fillStatus: 'photo', fillClaim: Date.now() });
+  findPhotosFor([pid], '');
+  return pid;
+}
+const savedTour = t => state.places.find(p => p.tourCode && p.tourCode === t.code);
+function drawTours(host, q, near, act, after, doneOf){
+  doneOf = doneOf || (t => savedTour(t) ? 'Saved' : '');
+  if(!host) return;
+  const r = toursFor(q), head = host.closest('.panel') ? '' : '<h3>🎟️ Tours &amp; tickets</h3>';
+  if(r.off || r.failed){ host.hidden = true; host.innerHTML = ''; return; }
+  host.hidden = false;
+  if(r.busy){ host.innerHTML = head + '<p class="muted small"><span class="spin"></span> Looking on Viator…</p>'; return; }
+  const list = r.tours.filter(t => safeTourUrl(t.url)).slice(0, 6);
+  if(!list.length){ host.innerHTML = head + '<p class="muted small">No tours on Viator for this one.</p>'; return; }
+  host.innerHTML = `${head}<div class="tours">${list.map((t, i) => tourCard(t, i, act, doneOf(t))).join('')}</div>${TOUR_NOTE}`;
+  host.querySelectorAll('[data-tour]').forEach(b => b.onclick = async () => { b.disabled = true; b.textContent = 'Saving…';
+    try{ const t = list[+b.dataset.tour], have = savedTour(t), pid = have ? have.id : await saveTour(t, near); await (after ? after(pid) : null);
+      b.replaceWith(Object.assign(document.createElement('span'), { className: 'small muted', textContent: after ? '✓ Added' : '✓ Saved' })); toast(after ? 'Added to the day' : 'Saved to your ideas'); }
+    catch(err){ b.disabled = false; b.textContent = act; toast('Couldn’t save it: ' + (err.message || 'try again')); } });
+}
+/* tours for one trip day: around the town most of the day's places are in */
+function dayTours(t, k){
+  const ps = itemsOf(t, k).map(it => it.placeId && byId(it.placeId)).filter(Boolean);
+  const count = new Map(); for(const p of ps){ const c = p.city || p.area; if(c) count.set(c, (count.get(c) || 0) + 1); }
+  const town = [...count].sort((a, b) => b[1] - a[1])[0];
+  const near = ps.find(p => (p.city || p.area) === (town && town[0])) || ps[0] || {};
+  const where = town ? town[0] + (near.country ? ', ' + near.country : '') : t.destination || '';
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-label="Tours"><h3>🎟️ Tours in ${esc(town ? town[0] : where)}</h3><p class="muted small" style="margin:-6px 0 0">For ${esc(dayLabel(t, k))}</p><div id="dtHost" class="tourbox"></div><div class="row"><button class="btn" type="button" data-n>Close</button></div></div>`;
+  document.body.append(m);
+  const close = () => { clearInterval(timer); m.remove(); };
+  m.onclick = e => { if(e.target === m || e.target.closest('[data-n]')) close(); };
+  const draw = () => drawTours($('#dtHost', m), 'tours in ' + where, near, canWrite() ? '＋ Add to this day' : '', async pid => { await addToTrip(t.id, pid, k); },
+    x => { const have = savedTour(x); return have && itemsOf(tripById(t.id) || t, k).some(it => it.placeId === have.id) ? 'On this day' : ''; });
+  draw(); const timer = setInterval(() => { const r = toursFor('tours in ' + where); if(!r.busy){ clearInterval(timer); draw(); } }, 400);
+}
+
 function renderPlace(id){
   const p = byId(id);
   if(!p){ view.innerHTML = '<div class="backbar"><a class="btn small" href="#/">← All ideas</a></div><p class="status">This place isn’t here anymore. It may have been deleted.</p>'; return; }
@@ -792,7 +871,8 @@ function renderPlace(id){
       ${p.summary ? `<p class="summary">${esc(p.summary)}</p>` : ''}
       ${p.fromSource ? `<p class="muted small" style="margin-top:-6px">From <a href="#/i/${esc(p.fromImport)}">${esc(p.fromSource)}</a></p>` : ''}
       ${facts.length || p.bookAhead ? `<div class="facts">${facts.map(([k, v]) => `<span class="fact"><b>${k}</b>${esc(v)}</span>`).join('')}${p.bookAhead ? `<span class="fact warn"><b>Book ahead</b>${esc(p.bookingNote || 'Reserve before you go')}</span>` : ''}</div>` : ''}
-      <div class="row"><a class="btn sea" href="${esc(mapsUrl(p))}" target="_blank" rel="noopener">Open in Maps ↗</a>${p.website ? `<a class="btn" href="${esc(p.website)}" target="_blank" rel="noopener">Website ↗</a>` : ''}${p.sourceUrl ? `<a class="btn" href="${esc(p.sourceUrl)}" target="_blank" rel="noopener">Original post ↗</a>` : ''}</div>
+      <div class="row"><a class="btn sea" href="${esc(mapsUrl(p))}" target="_blank" rel="noopener">Open in Maps ↗</a>${p.website ? `<a class="btn" href="${esc(p.website)}" target="_blank" rel="noopener">Website ↗</a>` : ''}${p.sourceUrl && !p.bookUrl ? `<a class="btn" href="${esc(p.sourceUrl)}" target="_blank" rel="noopener">Original post ↗</a>` : ''}</div>
+      ${safeTourUrl(p.bookUrl) ? `<div class="bookbar"><a class="btn primary" href="${esc(safeTourUrl(p.bookUrl))}" target="_blank" rel="noopener sponsored">Book on Viator ↗</a><span class="small">${esc([p.tourPrice != null ? 'From ' + money(p.tourPrice, p.tourCurrency) : '', tourLine({ rating: p.tourRating, reviews: p.tourReviews, freeCancel: p.tourFreeCancel })].filter(Boolean).join(' · '))}</span></div>` : ''}
       ${w ? `<div class="addtrip" style="margin-top:16px">${tlist.length ? `<b>Add to a trip</b><div class="row"><select class="inp" id="atTrip" aria-label="Trip">${tlist.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select><select class="inp" id="atDay" aria-label="Day"></select><button class="btn primary small" type="button" id="atGo">Add</button></div>` : `<b>Planning a trip?</b><span class="small">Make one, then add this place to a day.</span>`}
         <div class="row small">${planned.map(x => `<a href="#/t/${esc(x.t.id)}">In ${esc(x.t.name)}: ${esc(dayLabel(x.t, x.it.day))}</a>`).join(' · ')}<a href="#/trips?new=1" style="margin-left:auto">＋ New trip</a></div></div>` : ''}
     </div>
@@ -807,9 +887,11 @@ function renderPlace(id){
       ${w ? `<textarea class="inp" id="myNotes" placeholder="Who recommended it, what to order, which day it’s closed…">${esc(p.myNotes || '')}</textarea>` : `<p>${esc(p.myNotes || 'No notes yet.')}</p>`}
       <p class="muted small" style="margin:8px 0 0">Saved${state.names[p.addedBy] ? ' by ' + esc(state.names[p.addedBy]) : ''}${p.createdAt ? ' on ' + new Date(p.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : ''}</p></div>
   </section>
+  ${TOUR_KINDS.includes(kindOf(p)) && !p.bookUrl && p.title ? '<section class="box tourbox" id="tourBox" hidden></section>' : ''}
   ${p.inferred ? '<p class="note">The post didn’t name this place outright, so Claude worked out what it most likely is. Give it a quick check.</p>' : ''}
   ${(p.basedOn || []).length ? `<div class="box sources" style="margin-top:18px"><h3>Where the details came from</h3>${p.basedOn.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(hostOf(u))} · ${esc(u)}</a>`).join('')}</div>` : ''}
   ${w ? `<div class="row" style="margin-top:22px"><a class="btn" href="#/e/${esc(p.id)}">Edit</a>${state.sample && !isFilling(p) ? '<button class="btn" type="button" id="relook">Look it up again with Claude</button>' : ''}<button class="btn danger" type="button" id="del" style="margin-left:auto">Delete</button></div>` : ''}`;
+  drawTours($('#tourBox'), [p.title, p.city || p.area, p.country].filter(Boolean).join(' '), p, w ? '＋ Save' : '');
   if(!w) return;
   const tSel = $('#atTrip'), dSel = $('#atDay');
   const fillDays = () => { const t = tripById(tSel.value); if(!t) return; dSel.innerHTML = '<option value="">Not scheduled yet</option>' + dayKeys(t).map(k => `<option value="${esc(k)}">${esc(dayLabel(t, k))}</option>`).join(''); };
@@ -980,7 +1062,7 @@ function renderTrip(id){
       ${st ? `<span>🛏️ <b><a href="#/p/${esc(st.id)}">${esc(st.title)}</a></b>${st.city ? ` <small class="muted">${esc(st.city)}</small>` : ''}</span>${w ? `<button class="linkbtn" type="button" data-stay="${esc(k)}">Change</button>` : ''}`
         : w ? `<button class="linkbtn" type="button" data-stay="${esc(k)}">🛏️ Where are you staying tonight?</button>` : ''}</div>`; };
   const dayBox = (k, label, list, extra) => `<section class="day${k === '' ? ' unsched' : ''}${w && chosen && target === k ? ' target' : ''}" data-day="${k === '' ? '_' : esc(k)}">
-      <div class="dayhead"><h3>${label}</h3>${k ? regTag(list) : ''}${k && list.some(it => it.placeId) ? `<a class="btn small ghost" href="#/t/${esc(t.id)}/go/${esc(k)}">On the day →</a>` : ''}${w ? `<button class="btn small" type="button" data-target="${k === '' ? '_' : esc(k)}">${chosen && target === k ? 'Adding here ✓' : '＋ Add places'}</button>` : ''}</div>
+      <div class="dayhead"><h3>${label}</h3>${k ? regTag(list) : ''}${k && list.some(it => it.placeId) ? `<a class="btn small ghost" href="#/t/${esc(t.id)}/go/${esc(k)}">On the day →</a>` : ''}${k && list.some(it => it.placeId) && !toursOff() && window.NextStopWeb.tours ? `<button class="btn small ghost" type="button" data-daytours="${esc(k)}">🎟️ Tours</button>` : ''}${w ? `<button class="btn small" type="button" data-target="${k === '' ? '_' : esc(k)}">${chosen && target === k ? 'Adding here ✓' : '＋ Add places'}</button>` : ''}</div>
       ${k ? stayBar(k) : ''}
       ${list.length ? `<ul class="items">${list.map(it => itemHTML(t, it, keys)).join('')}</ul>` : `<p class="hint">${extra || (w ? 'Drag ideas here, or tap “＋ Add places”.' : 'Nothing planned.')}</p>`}
       ${w && k !== '' ? `<form class="daynote" data-note="${esc(k)}"><input class="inp" placeholder="Add a note: flight 9:40, check in after 3pm…" maxlength="160" aria-label="Add a note to ${esc(label)}"><button class="btn small" type="submit">Add</button></form>` : ''}
@@ -1009,6 +1091,7 @@ function renderTrip(id){
       + (b.length ? `<p class="hint" style="margin:10px 0 4px">${a.length ? 'Everything else' : 'All your ideas'}</p>${grouped(b)}` : '')
       + (!a.length && !b.length ? `<p class="hint">${state.places.length ? 'No ideas match.' : 'Save some places first, then plan them here.'}</p>` : ''); };
   drawIdeas();
+  $$('[data-daytours]').forEach(b => b.onclick = () => dayTours(t, b.dataset.daytours));
   if(!w) return;
   const iq = $('#ideaQ'); iq.addEventListener('input', () => { state.ideaQ = iq.value; drawIdeas(); });
   $('#sbToggle').onclick = () => { const s = $('.sidebar'); s.classList.toggle('folded'); $('#sbToggle').setAttribute('aria-expanded', !s.classList.contains('folded')); };

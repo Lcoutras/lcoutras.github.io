@@ -3,6 +3,7 @@
 // and the Anthropic API key stays here as a secret (shared with Savor's function), never in the website.
 import Anthropic from "npm:@anthropic-ai/sdk@1.8.0";
 import { gmapsText, isGmaps } from "./gmaps.ts";
+import { isViator, tourText, viatorCode, viatorOn, viatorProduct, viatorSearch } from "./viator.ts";
 
 const MODEL = "claude-sonnet-5-5";
 const PICK_MODEL = "claude-haiku-5-5"; // choosing a cover photo is a quick visual judgment
@@ -235,6 +236,7 @@ const decodeEntities = (t: string) => t.replace(/&amp;/g, "&").replace(/&quot;/g
 async function linkText(link: string): Promise<string> {
   const page = safePage(link); if (!page) return "";
   if (isGmaps(page)) return (await gmapsText(page).catch(() => "")).slice(0, 12000); // a place, route or shared list, with exact positions
+  if (isViator(link) && viatorOn() && viatorCode(link)) { const t = await viatorProduct(viatorCode(link)).catch(() => null); if (t) return tourText(t); } // a Viator tour, from Viator itself
   const h = page.hostname.toLowerCase();
   const oembed = /(^|\.)tiktok\.com$/.test(h) ? `https://www.tiktok.com/oembed?url=${encodeURIComponent(page.toString())}`
     : ytId(page) ? `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(page.toString())}` : "";
@@ -283,7 +285,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return reply(405, { code: "invalid_argument", message: "POST only" });
 
-  let body: { prompt?: string; images?: { media_type: string; data: string }[]; ping?: boolean; web?: boolean; photos?: string[]; dish?: string; place?: string; effort?: string; maxSearch?: number; maxFetch?: number; nudge?: boolean; fast?: boolean; import_id?: string; link?: string; geocode?: { id?: string; q?: string[] }[] };
+  let body: { prompt?: string; images?: { media_type: string; data: string }[]; ping?: boolean; web?: boolean; photos?: string[]; dish?: string; place?: string; effort?: string; maxSearch?: number; maxFetch?: number; nudge?: boolean; fast?: boolean; import_id?: string; link?: string; geocode?: { id?: string; q?: string[] }[]; tours?: { q?: string; url?: string } };
   try { body = await req.json(); } catch { return reply(400, { code: "invalid_argument", message: "Bad JSON" }); }
 
   // Only a signed-in person's own token gets in.
@@ -308,6 +310,14 @@ Deno.serve(async (req: Request) => {
     const asks = body.geocode.slice(0, 25).map((a) => ({ id: String(a && a.id || "").slice(0, 60), q: (Array.isArray(a && a.q) ? a.q : []).map((x) => String(x).replace(/[\r\n]/g, " ").slice(0, 200)).filter(Boolean).slice(0, 3) })).filter((a) => a.id && a.q.length);
     const over = await charge(); if (over) return over;   // counts against the daily guard, not imports
     return ok200(await geocode(asks, Deno.env.get("ANTHROPIC_API_KEY")));
+  }
+  // Tours and tickets (Viator): a search, or one tour from its link. Off, and free, until the Viator key is added.
+  if (body.tours && typeof body.tours === "object") {
+    if (!viatorOn()) return ok200({ on: false, tours: [] });
+    const over = await charge(); if (over) return over;   // counts against the daily guard, not imports
+    const code = body.tours.url && isViator(String(body.tours.url)) ? viatorCode(String(body.tours.url)) : "";
+    if (code) { const t = await viatorProduct(code).catch(() => null); return ok200({ on: true, tours: t ? [t] : [] }); }
+    return ok200({ on: true, tours: await viatorSearch(String(body.tours.q || "")).catch(() => []) });
   }
   if (Array.isArray(body.photos)) { const over = await charge(); if (over) return over; }
   if (Array.isArray(body.photos)) return ok200({ photos: await findPhotos(body.photos.map(String), Deno.env.get("ANTHROPIC_API_KEY"), String(body.dish || "").slice(0, 120), String(body.place || "").slice(0, 200)) });
