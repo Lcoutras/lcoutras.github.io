@@ -29,12 +29,13 @@ const daysBetween = (a, b) => Math.round((fromIso(b) - fromIso(a)) / 86400000);
 function dayKeys(t){
   if(t.start && t.end && fromIso(t.start) && fromIso(t.end) && t.end >= t.start){
     const out = [], d = fromIso(t.start); while(iso(d) <= t.end && out.length < 45){ out.push(iso(d)); d.setDate(d.getDate() + 1); } return out; }
+  if(t.nDays === 0 || t.nDays === '0') return [];   /* no days yet: one list of things to do */
   const n = Math.max(1, Math.min(30, Number(t.nDays) || 3)); return Array.from({ length: n }, (_, i) => 'd' + (i + 1));
 }
 function tripDates(t){
   if(t.start && t.end) return fmt(t.start, { month: 'short', day: 'numeric' }) + ' – ' + fmt(t.end, { month: 'short', day: 'numeric', year: 'numeric' }) + ' · ' + (daysBetween(t.start, t.end) + 1) + ' days';
   if(t.start) return 'From ' + fmt(t.start, { month: 'short', day: 'numeric', year: 'numeric' });
-  return dayKeys(t).length + ' days';
+  return dayKeys(t).length ? dayKeys(t).length + ' days' : 'No dates or days yet';
 }
 
 async function rpc(fn, args){
@@ -98,7 +99,7 @@ function render(data){
     <div class="maplegend" id="legend" role="list"></div>
     <div class="mapbox sharedmap" id="map"></div>
     <div class="days">${keys.map(dayBox).join('')}
-      ${loose.length ? `<section class="day unsched"><div class="dayhead"><h3>Also on the list</h3></div><ul class="items">${loose.map(itemHTML).join('')}</ul></section>` : ''}</div>
+      ${loose.length ? `<section class="day ${keys.length ? 'unsched' : 'wish'}"><div class="dayhead"><h3>${keys.length ? 'Also on the list' : 'Things to do'}</h3></div><ul class="items">${loose.map(itemHTML).join('')}</ul></section>` : ''}</div>
     <div class="box sharedfoot"><h3>Plan your own with Next Stop</h3><p>Save places from TikTok, Instagram, Google Maps or a friend’s message, then turn them into a trip like this one.</p>
       <div class="row"><button class="btn primary" type="button" id="copyTrip2">＋ Copy this trip to my trips</button><a class="btn" href="../">What is Next Stop?</a></div></div>`;
   photoQ.push(...view.querySelectorAll('img[data-photo]')); loadPhotos();
@@ -109,7 +110,7 @@ function render(data){
 
 function drawMap(t, P, keys, byDay){
   const L = window.L, host = $('#map');
-  const days = [...keys.map((k, i) => ({ k, label: 'Day ' + (i + 1), hue: DAY_HUES[i % DAY_HUES.length] })), { k: '', label: 'Also on the list', hue: null }]
+  const days = [...keys.map((k, i) => ({ k, label: 'Day ' + (i + 1), hue: DAY_HUES[i % DAY_HUES.length] })), { k: '', label: keys.length ? 'Also on the list' : 'Things to do', hue: null }]
     .map(d => ({ ...d, places: byDay(d.k).map(it => it.placeId && P[it.placeId]).filter(Boolean) })).filter(d => d.places.length);
   const hotels = [...new Set(keys.map(k => (t.stays || {})[k]).filter(id => id && P[id]))].map(id => P[id]);
   const all = [...days.flatMap(d => d.places), ...hotels].filter(hasXY);

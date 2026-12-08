@@ -189,6 +189,8 @@ header.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--b
 .dayhead h3{font-size:1.12rem;margin-right:auto}
 .dayhead h3 small{font-family:var(--body);font-weight:500;color:var(--muted);font-size:.86rem;margin-left:6px}
 .day.unsched{background:var(--sunk);border-style:dashed}
+.day.wish{border-top:4px solid var(--sea, #2a8c8c)}
+
 .items{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .item{display:grid;grid-template-columns:auto 56px minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:7px 8px;background:var(--bg)}
 .item.note-item{grid-template-columns:auto minmax(0,1fr) auto}
