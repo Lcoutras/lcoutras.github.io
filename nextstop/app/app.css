@@ -481,3 +481,24 @@ label.row:has(> input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}la
 .bkdup{display:inline-block;background:var(--sun);color:#3b2800;border-radius:6px;padding:0 6px;font-weight:600}
 .bkfit{align-items:flex-start;gap:8px;background:var(--sunk);border-radius:12px;padding:10px}
 .bkfit input{margin-top:3px}
+/* Costs */
+.costwrap{max-width:780px;display:grid;gap:14px}
+.costsum{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.ctotal{display:grid;gap:2px}.ctotal small{color:var(--muted)}.ctotal b{font-family:Fraunces,Georgia,serif;font-size:2rem;line-height:1.1}
+.catbar{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:.88rem;color:var(--muted)}.catbar b{color:var(--ink);font-weight:600}
+.owes{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
+.owes li{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;background:var(--sunk);border-radius:12px}
+.pbal{margin-top:10px}.pbal summary{cursor:pointer;color:var(--sea);font-size:.9rem}
+.pbal ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px}
+.pbal li{display:grid;grid-template-columns:1fr auto;gap:0 10px;padding:6px 0;border-top:1px solid var(--line)}
+.pbal li small{grid-column:1;color:var(--muted)}.pbal li b{grid-column:2;grid-row:1 / span 2;align-self:center;font-weight:600}
+.pbal .pos{color:var(--sea)}.pbal .neg{color:var(--accent)}
+.costs{list-style:none;margin:6px 0 0;padding:0;display:grid}
+.costrow{display:grid;grid-template-columns:auto 1fr auto auto;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.costrow:first-child{border-top:0}
+.costrow.settle{color:var(--muted)}
+.cico{font-size:1.2rem}.cwhat{min-width:0}.cwhat b{display:block;overflow-wrap:anywhere}.cwhat small{color:var(--muted)}
+.camt{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.whoset{display:grid;gap:6px}.whoset label{gap:8px}
+.splitf{border:0;padding:0;margin:0}.splitf legend{padding:0;margin-bottom:4px}
+.splitf{display:grid;gap:5px;font-size:.86rem;color:var(--muted);font-weight:500}.splitf .chips{margin:0}
