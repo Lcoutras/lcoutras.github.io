@@ -27,7 +27,10 @@ const COSTS = ['Free', '$', '$$', '$$$', '$$$$'];
 const PACK_CATS = ['Clothes', 'Toiletries', 'Documents & money', 'Tech', 'Gear', 'Health', 'Other'];
 const kindOf = p => KINDS.includes(p && p.kind) ? p.kind : 'Other';
 const hue = s => { let h = 0; for(const c of String(s || 'x')) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
-const toast = t => { const x = $('#toast'); x.textContent = t; x.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => x.classList.remove('show'), 2600); };
+/* a message at the bottom; with an action (Undo) it stays a little longer and can be tapped */
+const toast = (t, act) => { const x = $('#toast'); x.textContent = t; x.classList.toggle('act', !!act);
+  if(act){ const b = document.createElement('button'); b.type = 'button'; b.textContent = act.label; b.onclick = () => { x.classList.remove('show', 'act'); act.fn(); }; x.append(' ', b); }
+  x.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => x.classList.remove('show', 'act'), act ? 6000 : 2600); };
 const lines = t => String(t || '').split('\n').map(s => s.replace(/^\s*[-•*]\s*/, '').trim()).filter(Boolean);
 const normUrl = u => { u = String(u || '').trim(); if(!u) return ''; if(!/^https?:\/\//i.test(u) && /^[\w-]+(\.[\w-]+)+/.test(u)) u = 'https://' + u; try{ const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.toString() : ''; }catch{ return ''; } };
 const safeUrl = u => normUrl(u);
@@ -1200,7 +1203,7 @@ function renderTrip(id){
   const dayBox = (k, label, list, extra) => `<section class="day${k === '' ? (keys.length ? ' unsched' : ' wish') : ''}${w && chosen && target === k ? ' target' : ''}" data-day="${k === '' ? '_' : esc(k)}">
       <div class="dayhead"><h3>${label}</h3>${k ? regTag(list) : ''}${k && list.some(it => it.placeId) ? `<a class="btn small ghost" href="#/t/${esc(t.id)}/go/${esc(k)}">On the day →</a>` : ''}${k && list.some(it => it.placeId) && !toursOff() && window.NextStopWeb.tours ? `<button class="btn small ghost" type="button" data-daytours="${esc(k)}">🎟️ Tours</button>` : ''}${k && w && state.sample && canPlanDay(t, k) ? `<button class="btn small ghost" type="button" data-planday="${esc(k)}">✨ Plan day</button>` : ''}${w ? `<button class="btn small" type="button" data-target="${k === '' ? '_' : esc(k)}">${chosen && target === k ? 'Adding here ✓' : '＋ Add places'}</button>` : ''}</div>
       ${k ? stayBar(k) : ''}
-      ${list.length ? `<ul class="items">${planList(t, k, list, keys)}</ul>` : `<p class="hint">${extra || (w ? 'Drag ideas here, or tap “＋ Add places”.' : 'Nothing planned.')}</p>`}
+      ${list.length ? `<ul class="items">${planList(t, k, list, keys)}</ul>${k ? routeHint(t, k) : ''}` : `<p class="hint">${extra || (w ? 'Drag ideas here, or tap “＋ Add places”.' : 'Nothing planned.')}</p>`}
       ${w && (k !== '' || !keys.length) ? `<form class="daynote" data-note="${esc(k)}"><input class="inp" placeholder="Add a note or plan: Flight 9:40–12:10, Dinner 8pm…" maxlength="160" aria-label="Add a note to ${esc(label)}"><button class="btn small" type="submit">Add</button></form>` : ''}
     </section>`;
   const ideas = state.places.slice().sort((a, b) => (matchesDest(t, b) - matchesDest(t, a)) || (b.createdAt || 0) - (a.createdAt || 0));
@@ -1417,6 +1420,63 @@ function tripFolders(t){
 function kindFolders(list){
   const by = new Map(); for(const p of list){ const k = kindOf(p); if(!by.has(k)) by.set(k, []); by.get(k).push(p); }
   return [...by].sort((a, b) => b[1].length - a[1].length).map(([k, ps]) => ({ name: KIND_ICON[k] + ' ' + k, hue: KIND_HUE[k] ?? 210, places: ps.sort((a, b) => abc(a.title, b.title)).map(p => ({ p })) }));
+}
+/* ---------- shortest route ----------
+   The order of a day's stops that means the least travel, worked out on the phone in an instant (no Claude, so it
+   works offline). What has a set time, is booked, or is a note stays where it is: only the stops in between move, and
+   only among themselves. The day starts from last night's hotel and ends at tonight's. A day only offers it when the
+   new order saves at least 10 minutes. */
+const legMins = (a, b) => { const tr = a && b ? travel(a, b) : null; return tr ? tr.mins + tr.km / 100 : 0; };   /* km breaks ties between equal times */
+function bestPath(start, pts, end){
+  const cost = order => { let c = 0, prev = start; for(const p of order){ c += legMins(prev, p); prev = p; } return c + legMins(prev, end); };
+  if(pts.length <= 1) return pts.slice();
+  if(pts.length <= 7){   /* every order */
+    let best = pts.slice(), bc = cost(best);
+    const perm = (rest, acc) => { if(!rest.length){ const c = cost(acc); if(c < bc - 1e-9){ bc = c; best = acc.slice(); } return; }
+      for(let i = 0; i < rest.length; i++){ acc.push(rest[i]); perm([...rest.slice(0, i), ...rest.slice(i + 1)], acc); acc.pop(); } };
+    perm(pts, []); return best; }
+  /* more stops: nearest first, then untangle crossings (2-opt) */
+  let left = pts.slice(), cur = start || left[0], route = [];
+  if(!start){ route.push(left.shift()); cur = route[0]; }
+  while(left.length){ let j = 0; for(let i = 1; i < left.length; i++) if(legMins(cur, left[i]) < legMins(cur, left[j])) j = i; cur = left.splice(j, 1)[0]; route.push(cur); }
+  for(let better = true, guard = 0; better && guard < 50; guard++){ better = false;
+    for(let i = 0; i < route.length - 1; i++) for(let j = i + 1; j < route.length; j++){
+      const next = [...route.slice(0, i), ...route.slice(i, j + 1).reverse(), ...route.slice(j + 1)];
+      if(cost(next) < cost(route) - 1e-9){ route = next; better = true; } } }
+  return route;
+}
+const routeCache = new Map();
+function shortestFor(t, day){
+  const list = itemsOf(t, day), stay0 = startOf(t, day), stay1 = stayOf(t, day);
+  const sig = [list.map(it => { const p = it.placeId && byId(it.placeId); return it.iid + (it.time || '') + (it.booked ? 'b' : '') + (p && hasXY(p) ? p.lat + ',' + p.lng : ''); }).join('|'), stay0 && stay0.id, stay1 && stay1.id].join('#');
+  if(routeCache.has(day + t.id) && routeCache.get(day + t.id).sig === sig) return routeCache.get(day + t.id).out;
+  const fixed = it => !it.placeId || it.time || it.booked || !byId(it.placeId);
+  const where = it => { const p = it.placeId && byId(it.placeId); return p && hasXY(p) ? p : null; };
+  /* the day in stretches between fixed stops; the stops in a stretch are reordered from the place before it to the place after it */
+  const order = [], segs = []; let seg = [];
+  for(const it of list){ if(fixed(it)){ segs.push(seg); segs.push(it); seg = []; } else seg.push(it); }
+  segs.push(seg);
+  let prev = stay0;
+  segs.forEach((s, i) => {
+    if(!Array.isArray(s)){ order.push(s); prev = where(s) || prev; return; }
+    const next = segs.slice(i + 1).find(x => !Array.isArray(x) && where(x)), end = next ? where(next) : stay1;
+    const on = s.filter(where), off = s.filter(it => !where(it));
+    const best = bestPath(prev, on.map(where), end).map(p => on.find(it => where(it) === p));
+    order.push(...best, ...off); if(best.length) prev = where(best[best.length - 1]);
+  });
+  const total = items => { let c = 0, p = stay0; for(const it of items){ const w = where(it); if(w){ c += legMins(p, w); p = w; } } return Math.round(c + legMins(p, stay1)); };
+  const before = total(list), after = total(order), changed = order.some((it, i) => it.iid !== list[i].iid);
+  const out = { order, before, after, saves: changed ? before - after : 0 };
+  routeCache.set(day + t.id, { sig, out });
+  return out;
+}
+const routeHint = (t, day) => { if(!canWrite() || !day) return ''; const r = shortestFor(t, day);
+  return r.saves >= 10 ? `<p class="routehint"><span>🧭 A different order saves about <b>${esc(fmtM(r.saves))}</b> of travel.</span><button class="btn small" type="button" data-shortest="${esc(day)}">Reorder</button></p>` : ''; };
+async function reorderShortest(t, day){
+  const r = shortestFor(t, day); if(r.saves < 1){ toast('This day is already in the shortest order'); return; }
+  const old = itemsOf(t, day);
+  try{ await writeOrder(t.id, day, r.order); toast(`Reordered: about ${fmtM(r.saves)} less travel`, { label: 'Undo', fn: () => writeOrder(t.id, day, old).catch(() => toast('Couldn’t undo')) }); }
+  catch{ toast('Couldn’t reorder'); }
 }
 /* A timed item keeps its time on the new day and lands in time order there. A booking is for a date, so say so. */
 async function moveItem(t, iid, day){
@@ -2296,7 +2356,7 @@ function renderGo(id, dayArg){
         <div class="stopnav"><button class="btn" type="button" id="prev" ${i === 0 ? 'disabled' : ''}>← Previous</button><button class="btn sea" type="button" id="next" ${i >= stops.length - 1 ? 'disabled' : ''}>Next stop →</button></div>
       </div>
     </article>
-    <section><div class="sechead"><h2 style="font-size:1.2rem">The whole day</h2><div class="row">${w && state.sample && canPlanDay(t, day) ? `<button class="btn small sea" type="button" data-planday="${esc(day)}">✨ Plan day</button>` : ''}${routePlaces.length > 1 ? `<a class="btn small" href="${esc(routeUrl(routePlaces))}" target="_blank" rel="noopener">Route in Maps ↗</a>` : ''}${fromIso(day) && !isMaybe(t) ? `<button class="btn small" type="button" id="calDay">📅 Add day to calendar</button>` : ''}</div></div>
+    <section><div class="sechead"><h2 style="font-size:1.2rem">The whole day</h2><div class="row">${w && state.sample && canPlanDay(t, day) ? `<button class="btn small sea" type="button" data-planday="${esc(day)}">✨ Plan day</button>` : ''}${routePlaces.length > 1 ? `<a class="btn small" href="${esc(routeUrl(routePlaces))}" target="_blank" rel="noopener">Route in Maps ↗</a>` : ''}${fromIso(day) && !isMaybe(t) ? `<button class="btn small" type="button" id="calDay">📅 Add day to calendar</button>` : ''}</div></div>${routeHint(t, day)}
       ${timelineHTML(t, day, i)}</section>`}
   </div>`;
   keepAwake();
@@ -2335,6 +2395,7 @@ async function start(){
     if(!t.start){ location.hash = '#/t/' + t.id + '/edit?official=1'; return; }
     const ok = await confirmPanel('Make it a trip?', `<p style="margin:0">${esc(t.name || 'This plan')} moves from Planning to <b>Trips</b>, with its countdown, and you can add it to your calendar.</p><p class="muted small" style="margin:0">${esc(tripDates(t))}. Need different dates? Change them on Edit trip.</p>`, '✈️ Make it a trip');
     if(ok) bdoc('trips/' + t.id).update({ maybe: false }).then(() => toast('It’s a trip now. Enjoy the countdown!')).catch(() => toast('Couldn’t save')); });
+  view.addEventListener('click', e => { const b = e.target.closest('[data-shortest]'); if(!b) return; const t = tripById(route()[1]); if(t){ b.disabled = true; reorderShortest(t, b.dataset.shortest); } });
   view.addEventListener('click', e => { const b = e.target.closest('[data-importbk]'); if(b){ const t = tripById(b.dataset.importbk); if(t) bookingsDialog(t); } });
   view.addEventListener('click', e => { const b = e.target.closest('[data-caltrip]'); if(b){ const t = tripById(b.dataset.caltrip); if(t) downloadIcs(t, dayKeys(t), ''); } });
   render();

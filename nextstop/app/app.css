@@ -505,3 +505,7 @@ label.row:has(> input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}la
 /* Export to Google Maps */
 .kmlsteps{margin:0;padding-left:1.3em;display:grid;gap:6px}
 #kmlGo{justify-self:start}
+/* Shortest route */
+.routehint{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:8px 0 0;padding:8px 12px;border-radius:12px;background:var(--sea-soft);font-size:.9rem}
+.toast.act{pointer-events:auto}
+.toast button{margin-left:8px;border:0;background:transparent;color:var(--sun);font:inherit;font-weight:700;text-decoration:underline;cursor:pointer;padding:0}
