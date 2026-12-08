@@ -91,7 +91,7 @@ function render(data){
   const loose = byDay('');
   const nPlaces = new Set(items.map(it => it.placeId).filter(Boolean)).size;
   view.innerHTML = `
-    <div class="triphead"><div><p class="muted small sharedtag">A trip shared with you</p><h1>${esc(t.name || 'A trip')}</h1>
+    <div class="triphead"><div><p class="muted small sharedtag">${t.maybe ? 'A trip idea shared with you · not decided yet' : 'A trip shared with you'}</p><h1>${esc(t.name || 'A trip')}</h1>
       <div class="muted">${esc([t.destination, tripDates(t), nPlaces ? nPlaces + ' place' + (nPlaces === 1 ? '' : 's') : ''].filter(Boolean).join(' · '))}</div></div>
       <div class="row"><button class="btn primary" type="button" id="copyTrip">＋ Copy to my trips</button></div></div>
     ${t.notes ? `<p class="note">${esc(t.notes)}</p>` : ''}

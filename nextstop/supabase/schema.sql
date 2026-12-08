@@ -501,7 +501,8 @@ begin
   end loop;
   return jsonb_build_object('book', sh.book_id, 'places', places,
     'trip', jsonb_strip_nulls(jsonb_build_object('name', t->'name', 'destination', t->'destination', 'start', t->'start', 'end', t->'end',
-      'nDays', t->'nDays', 'notes', t->'notes', 'items', items, 'stays', stays)));
+      'nDays', t->'nDays', 'notes', t->'notes', 'items', items, 'stays', stays,
+      'maybe', case when t->>'maybe' = 'true' then true end)));
 end $$;
 
 -- Anyone with the link (signed in or not)

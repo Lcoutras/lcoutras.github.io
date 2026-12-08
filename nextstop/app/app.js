@@ -77,9 +77,12 @@ function tripDates(t){
   if(t.start) return 'From ' + fmt(t.start, { month: 'short', day: 'numeric', year: 'numeric' });
   return dayKeys(t).length + ' days · dates not set';
 }
+/* A maybe trip is one you're still deciding on. You plan it like any trip (days, Sort into days, Plan day, notes),
+   but it stays out of Coming up, has no countdown and no calendar file until you make it official. */
+const isMaybe = t => !!(t && t.maybe);
 function countdown(t){
   const today = todayIso();
-  if(!t.start) return '';
+  if(!t.start || isMaybe(t)) return '';
   if(t.end && today > t.end) return 'Back home';
   if(today >= t.start){ const keys = dayKeys(t); const i = keys.indexOf(today); return i >= 0 ? 'Happening now · Day ' + (i + 1) + ' of ' + keys.length : 'Happening now'; }
   const n = daysBetween(today, t.start); return n === 1 ? 'Tomorrow!' : 'In ' + n + ' days';
@@ -425,6 +428,7 @@ function planTripHere(places, name){
     <label class="f"><span>Trip name</span><input class="inp" id="ptName" value="${esc(name)}" maxlength="80"></label>
     <div class="formgrid"><label class="f"><span>How many days</span><input class="inp" id="ptDays" type="number" min="1" max="30" value="${days}"></label>
       <label class="f"><span>First day (optional)</span><input class="inp" id="ptStart" type="date"></label></div>
+    <label class="row small" style="gap:8px"><input type="checkbox" id="ptMaybe" checked> Keep it as a maybe for now. Make it official when you decide to go.</label>
     <div class="row"><button class="btn primary" type="submit">Plan it</button><button class="btn" type="button" data-n>Cancel</button></div></form>`;
   document.body.append(m);
   const close = () => m.remove();
@@ -434,7 +438,7 @@ function planTripHere(places, name){
     const nDays = Math.max(1, Math.min(30, +m.querySelector('#ptDays').value || days)), start = m.querySelector('#ptStart').value;
     const end = start ? iso(new Date(fromIso(start).getTime() + (nDays - 1) * 864e5 + 3600e3)) : '';
     const id = newId('t'), items = {}; places.forEach((p, i) => { items[newId('i')] = { day: '', order: i, placeId: p.id, time: '' }; });
-    try{ await bdoc('trips/' + id).set({ name: m.querySelector('#ptName').value.trim() || name, destination: name, start: start || '', end, nDays, items, packing: {}, notes: '', addedBy: state.me, createdAt: Date.now() });
+    try{ await bdoc('trips/' + id).set({ name: m.querySelector('#ptName').value.trim() || name, destination: name, start: start || '', end, nDays, items, packing: {}, notes: '', ...(m.querySelector('#ptMaybe').checked ? { maybe: true } : {}), addedBy: state.me, createdAt: Date.now() });
       close(); if(state.sample && n >= 2) state.autoSort = id; location.hash = '#/t/' + id; }
     catch(err){ toast('Couldn’t create it: ' + (err.message || 'try again')); b.disabled = false; } };
 }
@@ -873,8 +877,8 @@ function renderPlace(id){
       ${facts.length || p.bookAhead ? `<div class="facts">${facts.map(([k, v]) => `<span class="fact"><b>${k}</b>${esc(v)}</span>`).join('')}${p.bookAhead ? `<span class="fact warn"><b>Book ahead</b>${esc(p.bookingNote || 'Reserve before you go')}</span>` : ''}</div>` : ''}
       <div class="row"><a class="btn sea" href="${esc(mapsUrl(p))}" target="_blank" rel="noopener">Open in Maps ↗</a>${p.website ? `<a class="btn" href="${esc(p.website)}" target="_blank" rel="noopener">Website ↗</a>` : ''}${p.sourceUrl && !p.bookUrl ? `<a class="btn" href="${esc(p.sourceUrl)}" target="_blank" rel="noopener">Original post ↗</a>` : ''}</div>
       ${safeTourUrl(p.bookUrl) ? `<div class="bookbar"><a class="btn primary" href="${esc(safeTourUrl(p.bookUrl))}" target="_blank" rel="noopener sponsored">Book on Viator ↗</a><span class="small">${esc([p.tourPrice != null ? 'From ' + money(p.tourPrice, p.tourCurrency) : '', tourLine({ rating: p.tourRating, reviews: p.tourReviews, freeCancel: p.tourFreeCancel })].filter(Boolean).join(' · '))}</span></div>` : ''}
-      ${w ? `<div class="addtrip" style="margin-top:16px">${tlist.length ? `<b>Add to a trip</b><div class="row"><select class="inp" id="atTrip" aria-label="Trip">${tlist.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select><select class="inp" id="atDay" aria-label="Day"></select><button class="btn primary small" type="button" id="atGo">Add</button></div>` : `<b>Planning a trip?</b><span class="small">Make one, then add this place to a day.</span>`}
-        <div class="row small">${planned.map(x => `<a href="#/t/${esc(x.t.id)}">In ${esc(x.t.name)}: ${esc(dayLabel(x.t, x.it.day))}</a>`).join(' · ')}<a href="#/trips?new=1" style="margin-left:auto">＋ New trip</a></div></div>` : ''}
+      ${w ? `<div class="addtrip" style="margin-top:16px">${tlist.length ? `<b>Add to a trip</b><div class="row"><select class="inp" id="atTrip" aria-label="Trip">${tlist.map(t => `<option value="${esc(t.id)}">${esc(t.name)}${isMaybe(t) ? ' (maybe)' : ''}</option>`).join('')}</select><select class="inp" id="atDay" aria-label="Day"></select><button class="btn primary small" type="button" id="atGo">Add</button></div>` : `<b>Planning a trip?</b><span class="small">Make one, then add this place to a day.</span>`}
+        <div class="row small">${planned.map(x => `<a href="#/t/${esc(x.t.id)}">In ${esc(x.t.name)}${isMaybe(x.t) ? ' (maybe)' : ''}: ${esc(dayLabel(x.t, x.it.day))}</a>`).join(' · ')}<a href="#/trips?new=1" style="margin-left:auto">＋ New trip</a></div></div>` : ''}
     </div>
   </section>
   <section class="cols">
@@ -993,12 +997,15 @@ function tripCover(t){ for(const it of Object.values(t.items || {})){ const p = 
 function tripCard(t){
   const n = Object.values(t.items || {}).filter(it => it && it.placeId).length, cd = countdown(t), cov = tripCover(t);
   return `<a class="tripcard" href="#/t/${esc(t.id)}"><div class="band" style="--h:${hue(t.destination || t.name)}">${cov ? `<img src="/_blob/${esc(cov)}" alt="">` : ''}<b>${esc(t.name || 'Trip')}</b></div>
-    <div class="tb"><span>${esc(t.destination || '')}</span><span class="muted small">${esc(tripDates(t))}</span><span class="row small" style="justify-content:space-between">${cd ? `<span class="countdown">${esc(cd)}</span>` : '<span></span>'}<span class="muted">${n} stop${n === 1 ? '' : 's'}</span></span></div></a>`;
+    <div class="tb"><span>${esc(t.destination || '')}</span><span class="muted small">${esc(tripDates(t))}</span><span class="row small" style="justify-content:space-between">${isMaybe(t) ? '<span class="maybetag">Maybe</span>' : cd ? `<span class="countdown">${esc(cd)}</span>` : '<span></span>'}<span class="muted">${n} stop${n === 1 ? '' : 's'}</span></span></div></a>`;
 }
 function renderTrips(){
   const today = todayIso();
-  const past = state.trips.filter(t => t.end && t.end < today).sort((a, b) => b.end.localeCompare(a.end));
-  const next = state.trips.filter(t => !past.includes(t)).sort((a, b) => (a.start || '9999') .localeCompare(b.start || '9999') || (b.createdAt || 0) - (a.createdAt || 0));
+  /* the trip list redraws when anything syncs; keep a half-filled New trip form as it was */
+  const was = $('#tripForm'), kept = was && !was.hidden ? [...was.querySelectorAll('input')].map(i => [i.id, i.type === 'checkbox' ? i.checked : i.value]) : null;
+  const maybes = state.trips.filter(isMaybe).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const past = state.trips.filter(t => !isMaybe(t) && t.end && t.end < today).sort((a, b) => b.end.localeCompare(a.end));
+  const next = state.trips.filter(t => !isMaybe(t) && !past.includes(t)).sort((a, b) => (a.start || '9999') .localeCompare(b.start || '9999') || (b.createdAt || 0) - (a.createdAt || 0));
   const showNew = /new=1/.test(location.hash) || !state.trips.length;
   view.innerHTML = `<div class="sechead"><h1>Trips</h1>${canWrite() ? '<button class="btn primary" type="button" id="newT">＋ New trip</button>' : ''}</div>
     <form class="box newtrip" id="tripForm" ${showNew && canWrite() ? '' : 'hidden'} novalidate>
@@ -1007,11 +1014,14 @@ function renderTrips(){
         <label class="f"><span>Where to</span><input class="inp" id="tDest" placeholder="e.g. Lisbon & the Algarve, Portugal" maxlength="120"></label></div>
       <div class="formgrid"><label class="f"><span>First day</span><input class="inp" id="tStart" type="date"></label><label class="f"><span>Last day</span><input class="inp" id="tEnd" type="date"></label>
         <label class="f"><span>No dates yet? Number of days</span><input class="inp" id="tDays" type="number" min="1" max="30" value="3"></label></div>
+      <label class="row small" style="gap:8px"><input type="checkbox" id="tMaybe"> Just a maybe for now: plan it without making it official</label>
       <div class="row"><button class="btn primary" type="submit">Create trip</button>${state.trips.length ? '<button class="btn ghost" type="button" id="tCancel">Cancel</button>' : ''}</div></form>
     ${!state.trips.length ? `<div class="empty" style="margin-top:16px"><h2>No trips yet</h2><p>Make one, then drag your saved ideas into its days.</p></div>` : ''}
     ${next.length ? `<div class="sechead" style="margin-top:18px"><h2>Coming up</h2></div><div class="tripgrid">${next.map(tripCard).join('')}</div>` : ''}
+    ${maybes.length ? `<div class="sechead" style="margin-top:28px"><h2>Maybe trips</h2></div><p class="muted small" style="margin:-6px 0 12px">Trips you’re still deciding on. Plan them as much as you like; they stay out of Coming up and your calendar until you make them official.</p><div class="tripgrid">${maybes.map(tripCard).join('')}</div>` : ''}
     ${past.length ? `<div class="sechead" style="margin-top:28px"><h2>Past trips</h2></div><div class="tripgrid">${past.map(tripCard).join('')}</div>` : ''}`;
   const form = $('#tripForm'), nb = $('#newT');
+  if(kept && canWrite()){ form.hidden = false; for(const [k, v] of kept){ const i = k && $('#' + k); if(i){ if(i.type === 'checkbox') i.checked = v; else i.value = v; } } }
   if(nb) nb.onclick = () => { form.hidden = false; $('#tName').focus(); };
   const cx = $('#tCancel'); if(cx) cx.onclick = () => { form.hidden = true; if(/new=1/.test(location.hash)) location.hash = '#/trips'; };
   form.onsubmit = async e => { e.preventDefault();
@@ -1020,14 +1030,14 @@ function renderTrips(){
     if(start && !end) end = start; if(end && !start) start = end; if(start && end && end < start) [start, end] = [end, start];
     if(start && daysBetween(start, end) > 44){ toast('Trips can be up to 45 days long'); return; }
     const id = newId('t');
-    try{ await bdoc('trips/' + id).set({ name: name || dest, destination: dest, start: start || '', end: end || '', nDays: Math.max(1, Math.min(30, +$('#tDays').value || 3)), items: {}, packing: {}, notes: '', addedBy: state.me, createdAt: Date.now() });
+    try{ await bdoc('trips/' + id).set({ name: name || dest, destination: dest, start: start || '', end: end || '', nDays: Math.max(1, Math.min(30, +$('#tDays').value || 3)), items: {}, packing: {}, notes: '', ...($('#tMaybe').checked ? { maybe: true } : {}), addedBy: state.me, createdAt: Date.now() });
       location.hash = '#/t/' + id; }catch(err){ toast('Couldn’t create it: ' + (err.message || 'try again')); } };
 }
 function tripHead(t, sub){
   const cd = countdown(t), npack = Object.values(t.packing || {}).filter(Boolean), done = npack.filter(x => x.checked).length;
   return `<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div>
-  <div class="triphead"><div><h1>${esc(t.name || 'Trip')}</h1><div class="muted">${esc([t.destination, tripDates(t)].filter(Boolean).join(' · '))}${cd ? ` · <span class="countdown">${esc(cd)}</span>` : ''}</div></div>
-    <div class="row">${canWrite() ? `<button class="btn small" type="button" data-sharetrip="${esc(t.id)}">🔗 Share</button>` : ''}${dayKeys(t).some(fromIso) && Object.values(t.items || {}).some(Boolean) ? `<button class="btn small" type="button" data-caltrip="${esc(t.id)}" title="Download a calendar file with the trip's times and bookings">📅 Calendar</button>` : ''}${canWrite() ? `<a class="btn small" href="#/t/${esc(t.id)}/edit">Edit trip</a>` : ''}</div></div>
+  <div class="triphead"><div>${isMaybe(t) ? '<span class="maybetag">Maybe trip · not official yet</span>' : ''}<h1>${esc(t.name || 'Trip')}</h1><div class="muted">${esc([t.destination, tripDates(t)].filter(Boolean).join(' · '))}${cd ? ` · <span class="countdown">${esc(cd)}</span>` : ''}</div></div>
+    <div class="row">${isMaybe(t) && canWrite() ? `<button class="btn small primary" type="button" data-official="${esc(t.id)}">✓ Make it official</button>` : ''}${canWrite() ? `<button class="btn small" type="button" data-sharetrip="${esc(t.id)}">🔗 Share</button>` : ''}${!isMaybe(t) && dayKeys(t).some(fromIso) && Object.values(t.items || {}).some(Boolean) ? `<button class="btn small" type="button" data-caltrip="${esc(t.id)}" title="Download a calendar file with the trip's times and bookings">📅 Calendar</button>` : ''}${canWrite() ? `<a class="btn small" href="#/t/${esc(t.id)}/edit">Edit trip</a>` : ''}</div></div>
   <nav class="subtabs" aria-label="Trip sections"><a href="#/t/${esc(t.id)}" ${sub === 'plan' ? 'aria-current="page"' : ''}>Plan</a><a href="#/t/${esc(t.id)}/pack" ${sub === 'pack' ? 'aria-current="page"' : ''}>Packing${npack.length ? ' · ' + done + '/' + npack.length : ''}</a><a href="#/t/${esc(t.id)}/map" ${sub === 'map' ? 'aria-current="page"' : ''}>Map</a><a href="#/t/${esc(t.id)}/go" ${sub === 'go' ? 'aria-current="page"' : ''}>On the day</a></nav>`;
 }
 const notFoundTrip = () => { view.innerHTML = '<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div><p class="status">This trip isn’t here anymore.</p>'; };
@@ -1293,6 +1303,8 @@ function renderTripEdit(id){
       <label class="f"><span>Where to</span><input class="inp" id="tDest" value="${esc(t.destination || '')}" maxlength="120"></label></div>
     <div class="formgrid"><label class="f"><span>First day</span><input class="inp" id="tStart" type="date" value="${esc(t.start || '')}"></label><label class="f"><span>Last day</span><input class="inp" id="tEnd" type="date" value="${esc(t.end || '')}"></label>
       <label class="f"><span>No dates? Number of days</span><input class="inp" id="tDays" type="number" min="1" max="30" value="${esc(t.nDays || 3)}"></label></div>
+    <label class="row small" style="gap:8px"><input type="checkbox" id="tMaybe" ${isMaybe(t) && !/official=1/.test(location.hash) ? 'checked' : ''}> Maybe trip: plan it without making it official (no countdown or calendar)</label>
+    ${/official=1/.test(location.hash) ? '<p class="note" style="margin:0">Add the dates if you know them, then Save to make it official. You can also save without dates.</p>' : ''}
     <label class="f"><span>Trip notes (shown at the top of the plan)</span><textarea class="inp" id="tNotes" placeholder="Flights, where you’re staying, confirmation numbers…">${esc(t.notes || '')}</textarea></label>
     <p class="muted small">If you change the dates, each day’s plans move with it: what was on Day 1 stays on Day 1.</p>
     <div class="row"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" id="tDup">Make a copy</button><button class="btn danger" type="button" id="tDel" style="margin-left:auto">Delete trip</button></div>
@@ -1305,8 +1317,8 @@ function renderTripEdit(id){
     for(const [iid, it] of Object.entries(t.items || {})){ if(!it) continue; const i = oldK.indexOf(it.day); const nd = i >= 0 && i < newK.length ? newK[i] : ''; if(nd !== it.day) items[iid] = { day: nd }; }
     const moved = {}; oldK.forEach((k, i) => { const pid = (t.stays || {})[k]; if(pid && i < newK.length) moved[newK[i]] = pid; });
     const stays = {}; for(const k of Object.keys(t.stays || {})) if(!(k in moved)) stays[k] = { __delete__: true }; Object.assign(stays, moved);
-    try{ await bdoc('trips/' + id).update({ name: $('#tName').value.trim() || t.name, destination: $('#tDest').value.trim(), start, end, nDays: next.nDays, notes: $('#tNotes').value.trim().slice(0, 2000), ...(Object.keys(items).length ? { items } : {}), ...(Object.keys(stays).length ? { stays } : {}) });
-      location.hash = '#/t/' + id; toast('Saved'); }catch(err){ toast('Couldn’t save: ' + (err.message || 'try again')); } };
+    try{ await bdoc('trips/' + id).update({ name: $('#tName').value.trim() || t.name, destination: $('#tDest').value.trim(), start, end, nDays: next.nDays, notes: $('#tNotes').value.trim().slice(0, 2000), maybe: $('#tMaybe').checked, ...(Object.keys(items).length ? { items } : {}), ...(Object.keys(stays).length ? { stays } : {}) });
+      location.hash = '#/t/' + id; toast(isMaybe(t) && !$('#tMaybe').checked ? 'It’s official. Enjoy the countdown!' : 'Saved'); }catch(err){ toast('Couldn’t save: ' + (err.message || 'try again')); } };
   $('#tDup').onclick = async e => { e.target.disabled = true; const nid = newId('t'), packing = {};
     for(const [k, x] of Object.entries(t.packing || {})) if(x && x.text) packing[k] = { ...x, checked: false };
     const items = {}; for(const [k, x] of Object.entries(t.items || {})) if(x){ const { done, booked, conf, link, ...rest } = x; items[k] = rest; }   /* bookings belong to the old trip */
@@ -1660,6 +1672,7 @@ function icsFor(t, days){
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Next Stop//Trip planner//EN', 'CALSCALE:GREGORIAN', `X-WR-CALNAME:${x(t.name || 'Trip')}`, ...ev.flat(), 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n';
 }
 function downloadIcs(t, days, label){
+  if(isMaybe(t)){ toast('Make the trip official to add it to your calendar'); return; }
   const txt = icsFor(t, days); if(!txt){ toast('Nothing on these days yet'); return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/calendar;charset=utf-8' }));
   a.download = (String(t.name || 'trip').replace(/[^\w -]+/g, '').trim() || 'trip') + (label ? ' ' + label : '') + '.ics';
@@ -1693,7 +1706,7 @@ function renderGo(id, dayArg){
         <div class="stopnav"><button class="btn" type="button" id="prev" ${i === 0 ? 'disabled' : ''}>← Previous</button><button class="btn sea" type="button" id="next" ${i >= stops.length - 1 ? 'disabled' : ''}>Next stop →</button></div>
       </div>
     </article>
-    <section><div class="sechead"><h2 style="font-size:1.2rem">The whole day</h2><div class="row">${w && state.sample && canPlanDay(t, day) ? `<button class="btn small sea" type="button" data-planday="${esc(day)}">✨ Plan day</button>` : ''}${routePlaces.length > 1 ? `<a class="btn small" href="${esc(routeUrl(routePlaces))}" target="_blank" rel="noopener">Route in Maps ↗</a>` : ''}${fromIso(day) ? `<button class="btn small" type="button" id="calDay">📅 Add day to calendar</button>` : ''}</div></div>
+    <section><div class="sechead"><h2 style="font-size:1.2rem">The whole day</h2><div class="row">${w && state.sample && canPlanDay(t, day) ? `<button class="btn small sea" type="button" data-planday="${esc(day)}">✨ Plan day</button>` : ''}${routePlaces.length > 1 ? `<a class="btn small" href="${esc(routeUrl(routePlaces))}" target="_blank" rel="noopener">Route in Maps ↗</a>` : ''}${fromIso(day) && !isMaybe(t) ? `<button class="btn small" type="button" id="calDay">📅 Add day to calendar</button>` : ''}</div></div>
       ${timelineHTML(t, day, i)}</section>`}
   </div>`;
   keepAwake();
@@ -1723,6 +1736,10 @@ async function start(){
   $('#acctBtn').onclick = $('#bnAcct').onclick = () => window.NextStopWeb.openAccount();
   $('#shareBtn').onclick = () => window.NextStopWeb.openShare();
   view.addEventListener('click', e => { const b = e.target.closest('[data-sharetrip]'); if(b){ const t = tripById(b.dataset.sharetrip); if(t) shareTrip(t); } });
+  view.addEventListener('click', async e => { const b = e.target.closest('[data-official]'); if(!b) return; const t = tripById(b.dataset.official); if(!t) return;
+    if(!t.start){ location.hash = '#/t/' + t.id + '/edit?official=1'; return; }
+    const ok = await confirmPanel('Make it official?', `<p style="margin:0">${esc(t.name || 'This trip')} moves to <b>Coming up</b> with its countdown, and you can add it to your calendar.</p><p class="muted small" style="margin:0">${esc(tripDates(t))}. Need different dates? Change them on Edit trip.</p>`, '✓ Make it official');
+    if(ok) bdoc('trips/' + t.id).update({ maybe: false }).then(() => toast('It’s official. Enjoy the countdown!')).catch(() => toast('Couldn’t save')); });
   view.addEventListener('click', e => { const b = e.target.closest('[data-caltrip]'); if(b){ const t = tripById(b.dataset.caltrip); if(t) downloadIcs(t, dayKeys(t), ''); } });
   render();
 }
