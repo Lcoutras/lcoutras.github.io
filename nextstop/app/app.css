@@ -464,3 +464,4 @@ body.shared{padding-bottom:40px}
 .cmpai{margin-top:12px}
 .cmp td,.cmp th{overflow-wrap:anywhere}.cmp .btn{white-space:normal;text-align:center}
 .cmp thead th:first-child{width:84px}@media (min-width:700px){.cmp thead th:first-child{width:130px}.cmp tbody th{width:130px}}
+label.row:has(> input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}label.row > input[type=checkbox]{flex:none;margin-top:3px}

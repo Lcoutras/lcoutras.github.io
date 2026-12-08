@@ -1293,7 +1293,7 @@ function confirmPanel(title, html, yes, wire, read){
     const k = e => { if(e.key === 'Escape') done(false); };
     document.addEventListener('keydown', k);
     m.onclick = e => { if(e.target === m || e.target.closest('[data-n]')) done(false); else if(e.target.closest('[data-y]')) done(true); };
-    m.querySelector('[data-y]').focus();
+    m.querySelector('[data-y]').focus({ preventScroll: true });   /* open at the top, so the explanation is read first */
   });
 }
 /* ---------- Compare trips ----------
