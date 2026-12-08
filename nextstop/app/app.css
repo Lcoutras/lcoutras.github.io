@@ -346,7 +346,7 @@ a.chip{text-decoration:none;display:inline-flex;align-items:center}
 .findkinds button[aria-pressed="true"]{background:#f4efe6;color:var(--band,#17384f);border-color:#f4efe6;font-weight:600}
 /* Map */
 .hereacts{display:flex;gap:8px;flex-wrap:wrap;margin:-6px 0 16px}
-.mapbox{height:min(68vh,620px);min-height:340px;border-radius:16px;overflow:hidden;border:1px solid var(--line);background:var(--sea-soft);margin-bottom:8px}
+.mapbox{height:min(68vh,620px);min-height:340px;border-radius:16px;overflow:hidden;border:1px solid var(--line);background:var(--sea-soft);margin-bottom:8px;position:relative;z-index:0;isolation:isolate}
 .leafmap{width:100%;height:100%}
 .pin{display:grid;place-items:center;width:30px;height:30px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:hsl(var(--h) 70% 45%);border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35)}
 .pin b{transform:rotate(45deg);font-size:14px;line-height:1;color:#fff;font-weight:700;font-family:var(--body)}
@@ -502,3 +502,6 @@ label.row:has(> input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}la
 .whoset{display:grid;gap:6px}.whoset label{gap:8px}
 .splitf{border:0;padding:0;margin:0}.splitf legend{padding:0;margin-bottom:4px}
 .splitf{display:grid;gap:5px;font-size:.86rem;color:var(--muted);font-weight:500}.splitf .chips{margin:0}
+/* Export to Google Maps */
+.kmlsteps{margin:0;padding-left:1.3em;display:grid;gap:6px}
+#kmlGo{justify-self:start}

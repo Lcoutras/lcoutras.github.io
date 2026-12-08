@@ -727,7 +727,7 @@ function renderIdeas(){
     const title = where.length ? where[where.length - 1] : 'All your places';
     body = crumbs([['All countries', '#/'], ...where.map((x, i) => [x, '#/c/' + where.slice(0, i + 1).map(encodeURIComponent).join('/')]), ['Map', '']])
       + `<div class="lvhead"><h1>🗺️ ${esc(title)}</h1><span class="muted">${here.length} place${here.length === 1 ? '' : 's'}</span></div>` + tools
-      + `<div class="mapbox" id="map"></div><p class="muted small" id="mapNote"></p>`;
+      + `<div class="mapbox" id="map"></div><p class="muted small" id="mapNote"></p>${here.length ? '<p class="row"><button class="btn small" type="button" id="toGoogle">🗺️ Open in Google Maps</button><span class="muted small">These places, a layer for each kind</span></p>' : ''}`;
   } else if(r[0] === 'all'){                                  /* everything, newest first */
     body = crumbs([['All countries', '#/'], ['Newest first', '']]) + tools + `<div class="grid">${list.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map(cardHTML).join('')}</div>`;
   } else if(r[0] === 'c' && r[1]){
@@ -762,6 +762,7 @@ function renderIdeas(){
   view.innerHTML = (r[0] === 'c' || r[0] === 'all' || r[0] === 'map' ? '' : banner) + body;
   wireQuick();
   if(r[0] === 'map') placesMap(here, location.hash.split('?')[0] + '|' + f.q + '|' + f.kinds.join() + '|' + f.status);
+  const tg = r[0] === 'map' && $('#toGoogle'); if(tg) tg.onclick = () => exportToGoogle(where.length ? where[where.length - 1] + ' · Next Stop' : 'My Next Stop places', () => kindFolders(here), tg);
   const ph = $('#planHere'); if(ph) ph.onclick = () => planTripHere(here, where.length ? where[where.length - 1] : here.length && new Set(here.map(p => p.country)).size === 1 ? here[0].country : 'My trip');
   const fp = $('#findPh'); if(fp) fp.onclick = () => findMissingPhotos(fp);
   const q = $('#q'); if(q){ q.addEventListener('input', e => { f.q = e.target.value; clearTimeout(renderIdeas.t); renderIdeas.t = setTimeout(() => { if(!$('#q')) return; renderIdeas(); const n = $('#q'); if(n){ n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 250); }); }
@@ -1330,7 +1331,8 @@ function renderTripMap(id){
   const nightsAt = h => keys.map((k, i) => (t.stays || {})[k] === h.id ? i + 1 : 0).filter(Boolean);
   const all = [...days.flatMap(d => d.places), ...hotels], off = all.filter(p => !hasXY(p));
   view.innerHTML = tripHead(t, 'map') + (all.length ? `<div class="maplegend" role="list">${days.map(d => `<span role="listitem"><i style="--h:${d.hue ?? 0}"${d.hue == null ? ' class="grey"' : ''}></i>${esc(d.label)} · ${d.places.length}</span>`).join('')}${hotels.length ? `<span role="listitem">🛏️ Where you stay</span>` : ''}</div>
-    <div class="mapbox" id="map"></div><p class="muted small" id="mapNote">${off.length ? `${off.length} place${off.length === 1 ? ' isn’t' : 's aren’t'} on the map yet.` : 'Numbers show the order of each day’s stops. Tap a pin for the place.'}</p>`
+    <div class="mapbox" id="map"></div><p class="muted small" id="mapNote">${off.length ? `${off.length} place${off.length === 1 ? ' isn’t' : 's aren’t'} on the map yet.` : 'Numbers show the order of each day’s stops. Tap a pin for the place.'}</p>
+    <p class="row"><button class="btn small" type="button" id="toGoogle">🗺️ Open in Google Maps</button><span class="muted small">Your days as layers in Google My Maps</span></p>`
     : '<p class="status">Add places to this trip to see them on a map.</p>');
   if(!all.length) return;
   drawMap('#map', 'trip|' + id, (L, layer) => { const pts = [];
@@ -1340,7 +1342,81 @@ function renderTripMap(id){
     hotels.filter(hasXY).forEach(h => { const n = nightsAt(h); L.marker([h.lat, h.lng], { icon: L.divIcon({ className: '', html: '<span class="hotelpin">🛏️</span>', iconSize: [32, 32], iconAnchor: [16, 16], popupAnchor: [0, -14] }), title: h.title, zIndexOffset: 500 })
       .bindPopup(`<small>Night${n.length > 1 ? "s" : ""} ${n.length > 2 ? n[0] + '–' + n[n.length - 1] : n.join(' & ')}</small><br>` + pinPopup(h)).addTo(layer); pts.push([h.lat, h.lng]); });
     return pts; });
+  $('#toGoogle').onclick = e => exportToGoogle(t.name || 'Trip', () => tripFolders(tripById(id) || t), e.currentTarget);
   if(off.length && canWrite()) ensureCoords(off);
+}
+/* ---------- export to Google Maps ----------
+   A KML file of a trip (a layer per day, in order, and where you stay) or of the ideas you're looking at (a layer per
+   kind). Google My Maps imports it, and the map then shows in the Google Maps app under Saved → Maps. Only what's
+   useful on a map goes in: never confirmation numbers or booking links, so the map can be shared. */
+const xmlEsc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+function kmlColor(hue){   /* KML colours are aabbggrr */
+  if(hue == null) return 'ff9a968a';
+  const h = hue / 360, s = .7, l = .45, q = l + s - l * s, p = 2 * l - q;
+  const f = t => { t = (t + 1) % 1; const v = t < 1 / 6 ? p + (q - p) * 6 * t : t < .5 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p; return Math.round(v * 255).toString(16).padStart(2, '0'); };
+  return 'ff' + f(h - 1 / 3) + f(h) + f(h + 1 / 3);
+}
+function kmlText(name, folders){
+  const desc = x => { const p = x.p, bits = [x.when, [KIND_ICON[kindOf(p)] + ' ' + kindOf(p), p.city || p.area, p.country].filter(Boolean).join(' · '), p.summary, p.hours ? 'Hours: ' + p.hours : '', p.address, safeUrl(p.website || '')];
+    return bits.filter(Boolean).map(b => String(b).replace(/]]>/g, ']] >')).join('\n'); };
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${xmlEsc(name)}</name>
+${folders.map((f, i) => `<Style id="s${i}"><IconStyle><color>${kmlColor(f.hue)}</color><Icon><href>https://maps.google.com/mapfiles/kml/paddle/wht-blank.png</href></Icon></IconStyle></Style>`).join('\n')}
+${folders.map((f, i) => `<Folder><name>${xmlEsc(f.name)}</name>
+${f.places.map(x => `<Placemark><name>${xmlEsc(x.label || x.p.title || 'Place')}</name><styleUrl>#s${i}</styleUrl><description><![CDATA[${desc(x)}]]></description>${x.p.address ? `<address>${xmlEsc(x.p.address)}</address>` : ''}<Point><coordinates>${(+x.p.lng).toFixed(6)},${(+x.p.lat).toFixed(6)},0</coordinates></Point></Placemark>`).join('\n')}
+</Folder>`).join('\n')}
+</Document></kml>
+`;
+}
+/* My Maps takes up to 10 layers: the smallest ones after that are put together */
+function capFolders(folders, rest){
+  if(folders.length <= 10) return folders;
+  const keep = folders.slice(0, 9), more = folders.slice(9);
+  return [...keep, { name: rest, hue: null, places: more.flatMap(f => f.places.map(x => ({ ...x, when: [f.name, x.when].filter(Boolean).join(' · ') }))) }];
+}
+async function exportToGoogle(name, build, btn){
+  const old = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Getting the map ready…';
+  const need = build().flatMap(f => f.places.map(x => x.p)).filter(p => !hasXY(p));
+  if(need.length) await Promise.race([ensureCoords(need), sleep(20000)]).catch(() => {});
+  btn.disabled = false; btn.innerHTML = old;
+  const folders = build().map(f => ({ ...f, places: f.places.map(x => ({ ...x, p: byId(x.p.id) || x.p })) }));
+  const on = folders.map(f => ({ ...f, places: f.places.filter(x => hasXY(x.p)) })).filter(f => f.places.length);
+  const n = on.reduce((a, f) => a + f.places.length, 0), missing = folders.reduce((a, f) => a + f.places.filter(x => !hasXY(x.p)).length, 0);
+  if(!n){ toast('None of these places are on the map yet, so there’s nothing to export'); return; }
+  const file = (String(name || 'Next Stop').replace(/[^\w -]+/g, '').trim() || 'Next Stop') + '.kml';
+  const url = URL.createObjectURL(new Blob([kmlText(name, capFolders(on, 'More'))], { type: 'application/vnd.google-earth.kml+xml' }));
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-label="Export to Google Maps"><h3>🗺️ Open in Google Maps</h3>
+    <p style="margin:0">A map file with ${n} place${n === 1 ? '' : 's'}${on.length > 1 ? `, in ${Math.min(on.length, 10)} layers` : ''}.${missing ? ` ${missing} place${missing === 1 ? ' isn’t' : 's aren’t'} included because ${missing === 1 ? 'it isn’t' : 'they aren’t'} on the map yet.` : ''}</p>
+    <a class="btn primary" id="kmlGo" href="${url}" download="${esc(file)}">⬇️ Download the map file</a>
+    <ol class="kmlsteps"><li>On a computer, go to <b>mymaps.google.com</b> and sign in with your Google account.</li>
+      <li>Click <b>＋ Create a new map</b>, then <b>Import</b> under the first layer, and choose <b>${esc(file)}</b>.</li>
+      <li>On your phone, open <b>Google Maps</b>, tap <b>You</b> (or <b>Saved</b>), then <b>Maps</b>, and pick the map. Its pins show while you get around.</li></ol>
+    <p class="muted small" style="margin:0">Confirmation numbers and booking links aren’t in the file, so you can share the map. It’s a copy: changes in Next Stop don’t show on it. Export again for the latest.</p>
+    <div class="row"><button class="btn" type="button" data-n>Done</button></div></div>`;
+  document.body.append(m);
+  const close = () => { m.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); document.removeEventListener('keydown', k); }, k = e => { if(e.key === 'Escape') close(); };
+  document.addEventListener('keydown', k);
+  m.onclick = e => { if(e.target === m || e.target.closest('[data-n]')) close(); };
+  m.querySelector('#kmlGo').focus({ preventScroll: true });
+}
+/* a trip: a layer per day, the places in the order you'll visit them, then the ones without a day, then where you stay */
+function tripFolders(t){
+  const keys = dayKeys(t), out = [];
+  keys.forEach((k, i) => { const list = itemsOf(t, k).filter(it => it.placeId && byId(it.placeId));
+    if(list.length) out.push({ name: `Day ${i + 1}${fromIso(k) ? ' · ' + fmt(k) : ''}`, hue: DAY_HUES[i % DAY_HUES.length],
+      places: list.map((it, j) => ({ p: byId(it.placeId), label: `${j + 1}. ${byId(it.placeId).title || 'Place'}`, when: [`Day ${i + 1}${fromIso(k) ? ', ' + fmt(k, { weekday: 'long', month: 'long', day: 'numeric' }) : ''}`, it.time ? (it.time + (it.end ? '–' + it.end : '')) : '', it.booked ? 'Booked' : ''].filter(Boolean).join(' · ') })) }); });
+  const loose = itemsOf(t, '').filter(it => it.placeId && byId(it.placeId));
+  if(loose.length) out.push({ name: listName(t), hue: null, places: loose.map(it => ({ p: byId(it.placeId) })) });
+  const hotels = [...new Set(keys.map(k => (t.stays || {})[k]).filter(Boolean))].map(byId).filter(Boolean);
+  if(hotels.length) out.push({ name: 'Where you stay', hue: 220, places: hotels.map(h => { const n = keys.map((k, i) => (t.stays || {})[k] === h.id ? i + 1 : 0).filter(Boolean);
+    return { p: h, when: `Night${n.length > 1 ? 's' : ''} ${n.length > 2 ? n[0] + '–' + n[n.length - 1] : n.join(' & ')}` }; }) });
+  return out;
+}
+/* ideas: a layer per kind, the biggest first */
+function kindFolders(list){
+  const by = new Map(); for(const p of list){ const k = kindOf(p); if(!by.has(k)) by.set(k, []); by.get(k).push(p); }
+  return [...by].sort((a, b) => b[1].length - a[1].length).map(([k, ps]) => ({ name: KIND_ICON[k] + ' ' + k, hue: KIND_HUE[k] ?? 210, places: ps.sort((a, b) => abc(a.title, b.title)).map(p => ({ p })) }));
 }
 /* A timed item keeps its time on the new day and lands in time order there. A booking is for a date, so say so. */
 async function moveItem(t, iid, day){
