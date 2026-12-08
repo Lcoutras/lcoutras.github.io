@@ -17,3 +17,11 @@ The travel sibling of Savor. Save places and adventures from any link, then turn
 ## One-time setting in the Supabase dashboard
 Authentication → URL Configuration → **Redirect URLs**: add `https://lcoutras.github.io/nextstop/app/`.
 Without this, Google and Apple sign-in return people to Savor instead of Next Stop. Email sign-in works either way.
+
+## Before a public launch (parked until Next Stop goes mainstream)
+Fine for a personal and family app; revisit these before opening it to the public, charging for it, or getting press.
+- **Place photos.** Photos from Wikimedia Commons are licensed and credited. Photos taken from a place's own website or from a social post belong to whoever took them, and the trip share link shows them to anyone with the link. Options: show only Wikimedia and people's own uploads on shared links, or move to a licensed source (Google Places photos, Unsplash).
+- **Reading other sites.** Google Maps shared lists and Facebook, Instagram and TikTok posts are read without those sites' official APIs, which their terms generally forbid. Move to official APIs, or to pasting captions and screenshots, at scale.
+- **Map tiles.** The maps use OpenStreetMap's free tile server, which allows only light use. Heavy public traffic needs a tile provider (MapTiler, Stadia, or similar), keeping the OpenStreetMap credit.
+- **Trademarks and partners.** Keep naming Google Maps, Viator and others only to say what works with what: no logos, nothing that suggests they endorse Next Stop. Check that the Viator use matches its partner terms. Check that no one owns "Next Stop" as a trademark for travel apps.
+- **A lawyer's check.** A short review of the terms of service, trademarks and patents. The features themselves (booking import, cost splitting, offline, route reorder, journal, map export) are common across travel apps, and none of their code, wording or design was copied.
