@@ -570,7 +570,8 @@
     const rn = m.querySelector('#acRename'); if(rn) rn.onclick = async () => { const n = prompt('New name for this trip book', cur.name || ''); if(!n) return; try{ await rpc('ns_rename_book', { book: activeBook, new_name: n }); location.reload(); }catch{ toast('Couldn’t rename'); } };
     m.querySelector('#acShare').onclick = () => { m.remove(); openShare(); };
     m.querySelector('#acPhone').onclick = () => { m.remove(); location.hash = '#/share'; };
-    m.querySelector('#acOut').onclick = async () => { try{ await realFetch(AUTH + 'logout', { method: 'POST', headers: { apikey: CFG.supabaseKey, Authorization: 'Bearer ' + (session ? session.access_token : '') } }); }catch{}
+    m.querySelector('#acOut').onclick = async () => { await Promise.race([window.NextStopWeb.push.disable().catch(() => {}), new Promise(r => setTimeout(r, 3000))]);   /* this phone stops getting your alerts */
+      try{ await realFetch(AUTH + 'logout', { method: 'POST', headers: { apikey: CFG.supabaseKey, Authorization: 'Bearer ' + (session ? session.access_token : '') } }); }catch{}
       saveSession(null); clearPhotoCache(); dataStore.wipe(); try{ Object.keys(localStorage).filter(k => k.startsWith('nextstop:') || k.startsWith('ns:since') || k.startsWith('ns:outbox') || k === 'ns:boot').forEach(k => localStorage.removeItem(k)); }catch{} setTimeout(() => { location.hash = ''; location.reload(); }, 150); };
   }
   async function openShare(){
@@ -622,6 +623,54 @@
     make: trip => rpc('ns_share_trip', { book: activeBook, trip }),
     off: trip => rpc('ns_unshare_trip', { book: activeBook, trip }),
     url: c => new URL('trip.html?c=' + encodeURIComponent(c), location.href.split('#')[0].split('?')[0]).href };
+  /* ---------- leave-time alerts (Web Push) ----------
+     Each phone that turns alerts on gets its own subscription; the app hands the server the alerts it works out,
+     and the ns-push function sends each one when it's due, even with the app closed. */
+  const PUSH_FN = BASE + '/functions/v1/ns-push';
+  const pushFlag = () => 'ns:pushOn:' + me.id;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = () => navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+  const pushReady = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const keyBytes = k => { const t = k.replace(/-/g, '+').replace(/_/g, '/'); const b = atob(t + '==='.slice((t.length + 3) % 4)); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+  async function pushSub(){ if(!pushReady()) return null; const reg = await navigator.serviceWorker.getRegistration(); return reg ? reg.pushManager.getSubscription() : null; }
+  window.NextStopWeb.push = {
+    /* 'install' (iPhone, not opened from the Home Screen yet), 'unsupported', 'denied', 'off' or 'on' */
+    async state(){
+      if(!pushReady()) return ios && !standalone() ? 'install' : 'unsupported';
+      if(Notification.permission === 'denied') return 'denied';
+      if(Notification.permission !== 'granted' || LS.get(pushFlag(), '') !== '1') return 'off';
+      try{ return (await pushSub()) ? 'on' : 'off'; }catch{ return 'off'; }
+    },
+    async enable(){
+      if(!pushReady()) throw { code: 'unsupported', message: 'This browser can’t show notifications' };
+      const perm = await Notification.requestPermission();
+      if(perm !== 'granted') throw { code: 'denied', message: perm === 'denied' ? 'Notifications are blocked' : 'Notifications weren’t allowed' };
+      const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no({ code: 'unavailable', message: 'The app isn’t ready yet, try again in a moment' }), 8000))]);
+      let r; try{ r = await realFetch(PUSH_FN, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: CFG.supabaseKey }, body: '{"op":"key"}' }); }catch{ throw { code: 'unavailable', message: 'No connection' }; }
+      const { key } = await r.json(); if(!key) throw { code: 'unavailable', message: 'Alerts aren’t available right now' };
+      let sub = await reg.pushManager.getSubscription();
+      if(sub){ const have = sub.options && sub.options.applicationServerKey; if(have && btoa(String.fromCharCode(...new Uint8Array(have))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') !== key){ await sub.unsubscribe(); sub = null; } }
+      if(!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+      const j = sub.toJSON();
+      await rpc('ns_push_subscribe', { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth });
+      LS.set(pushFlag(), '1');
+    },
+    async disable(){
+      LS.del(pushFlag());
+      const sub = await pushSub().catch(() => null);
+      if(sub){ await rpc('ns_push_unsubscribe', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe().catch(() => {}); }
+    },
+    schedule: alerts => rpc('ns_push_schedule', { book: activeBook, alerts }),
+    async test(url){
+      const sub = await pushSub(); if(!sub) throw { code: 'off', message: 'Alerts are off on this phone' };
+      const token = await freshToken(false); if(!token) throw { code: 'unavailable', message: 'No connection' };
+      let r; try{ r = await realFetch(PUSH_FN, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: CFG.supabaseKey, Authorization: 'Bearer ' + token }, body: JSON.stringify({ op: 'test', endpoint: sub.endpoint, url: url || '' }) }); }catch{ throw { code: 'unavailable', message: 'No connection' }; }
+      const o = await r.json().catch(() => ({})); if(!r.ok || !o.sent) throw { code: 'failed', message: o.error || (o.results && o.results[0]) || 'It didn’t go through' }; return o;
+    },
+    book: () => activeBook
+  };
+  if('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { const go = e.data && e.data.go; if(typeof go === 'string' && go.startsWith(location.origin)) location.href = go; });
+
   window.NextStopWeb.geocode = async asks => { const r = await callClaude({ geocode: (asks || []).slice(0, 25) }); const out = Array.isArray(r.places) ? r.places : []; out.tried = Array.isArray(r.tried) ? r.tried : null; return out; };   /* tried: the places actually looked up, so the rest aren't marked as not found */
   window.NextStopWeb.findPhotos = async (urls, dish, importId, place) => {
     const r = await callClaude({ photos: (urls || []).filter(Boolean).slice(0, 5), dish: dish || '', ...(place ? { place: String(place).slice(0, 200) } : {}), ...(importId ? { import_id: importId } : {}) });

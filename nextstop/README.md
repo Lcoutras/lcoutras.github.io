@@ -12,6 +12,7 @@ The travel sibling of Savor. Save places and adventures from any link, then turn
   - **On the day:** one stop at a time, with directions, a route for the whole day in Google Maps, and the screen kept awake.
 - `app/shim.js` is Savor's account layer (sign in, sync, photos, sharing, Claude) pointed at the `ns_*` functions.
 - `supabase/schema.sql` sets up the database (already applied). It uses the **same Supabase project as Savor**, so the same logins work, but every table is separate (`ns_*`). Nothing in Savor's `sv_*` tables is touched.
+- `supabase/functions/ns-push/` sends leave-time alerts as phone notifications (deployed, no secrets needed: it makes its own signing key and keeps it in the database). `supabase/push.sql` sets up its tables and the once-a-minute job (already applied).
 - `supabase/functions/ns-claude/` is the Claude function (deployed). It uses the same `ANTHROPIC_API_KEY` secret as Savor's. Free accounts get 10 link imports a week (`ns_profiles.weekly_imports`), and `plan = 'owner'` means unlimited.
 
 ## One-time setting in the Supabase dashboard

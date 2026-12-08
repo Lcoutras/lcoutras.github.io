@@ -2509,6 +2509,77 @@ function liveStrip(t){
   return `<a class="livestrip${L.next && !L.next.est && L.leaveIn < 0 ? ' is-late' : ''}" href="#/t/${esc(t.id)}/go/${esc(day)}"><span class="lv-dot" aria-hidden="true"></span><span>${txt}</span><span class="lv-more">On the day →</span></a>`;
 }
 
+/* ---------- leave-time alerts ----------
+   A notification a set number of minutes before you need to leave for a stop with a set time (a booking, or a time you
+   set yourself), on each phone that turned alerts on, even with the app closed. The app works the alerts out from the
+   plan, the same way the live day does, and hands the server the next two weeks' worth whenever the plan changes. */
+const PUSH_LEAD = 'ns:pushLead', LEADS = [5, 10, 15, 20, 30, 45];
+const pushLead = () => { try{ const n = +localStorage.getItem(PUSH_LEAD); return LEADS.includes(n) ? n : 15; }catch{ return 15; } };
+function tripAlerts(t, lead, until){
+  const out = [], now = Date.now();
+  if(isMaybe(t)) return out;
+  for(const day of dayKeys(t)){
+    const d0 = fromIso(day); if(!d0 || day < todayIso() || d0.getTime() > until) continue;
+    const plan = dayPlan(t, day);
+    for(const r of plan.rows){
+      if(r.est || r.start == null || r.it.done || !r.p) continue;
+      const before = [...plan.rows].reverse().find(x => x.n < r.n && x.p && hasXY(x.p));
+      const from = before ? before.p : hasXY(plan.morning) ? plan.morning : null;
+      const tr = from && from.id !== r.p.id ? travel(from, r.p) : null, go = tr && tr.mode !== 'here' ? tr : null;
+      const leaveBy = r.start - (go ? go.mins : 0), at = new Date(d0.getTime() + (leaveBy - lead) * 60000);
+      if(at.getTime() < now - 60000) continue;
+      const what = `${r.p.title} at ${hhmm(r.start)}${r.it.booked ? ' (booked)' : ''}`;
+      out.push({ at: at.toISOString(), tag: (t.id + '-' + r.it.iid).slice(0, 80), url: `#/t/${t.id}/go/${day}`,
+        title: go ? `Leave in ${lead} min for ${r.p.title}` : `${r.p.title} in ${lead} min`,
+        body: go ? `${what}. About ${fmtM(go.mins)} ${go.mode === 'walk' ? 'on foot' : 'by car'} from ${from.title}: leave by ${hhmm(leaveBy)}.` : `${what}.` });
+    }
+  }
+  return out;
+}
+let pushTimer = null;
+/* hands the server the latest alerts (only when they changed); called whenever the trips change */
+function syncAlerts(soon){
+  if(state.push !== 'on' || !state.loadedT) return;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(async () => {
+    const lead = pushLead(), until = Date.now() + 14 * 864e5;
+    const list = state.trips.flatMap(t => tripAlerts(t, lead, until)).sort((a, b) => a.at.localeCompare(b.at)).slice(0, 150);
+    const api = window.NextStopWeb.push, key = 'ns:pushSent:' + api.book(), sig = JSON.stringify(list);
+    try{ if(localStorage.getItem(key) === sig) return; }catch{}
+    try{ await api.schedule(list); try{ localStorage.setItem(key, sig); }catch{} }catch{ /* offline: the next change, or the next time the app opens, tries again */ }
+  }, soon ? 50 : 2500);
+}
+async function checkPush(){ try{ state.push = await window.NextStopWeb.push.state(); }catch{ state.push = 'unsupported'; } schedule(); syncAlerts(true); }
+const ALERT_HIDE = 'ns:alertsHide';
+/* the switch, on On the day: only for trips still to come or happening, and only where a phone can show notifications */
+function alertsBox(t){
+  const st = state.push;
+  if(!st || st === 'unsupported' || isMaybe(t) || !t.end || t.end < todayIso() || !dayKeys(t).some(fromIso)) return '';
+  const n = tripAlerts(t, pushLead(), Infinity).length;
+  if(st === 'on') return `<details class="alertbox on"><summary>🔔 Leave-time alerts are on · ${pushLead()} min before you need to leave${n ? ` · ${n} coming up` : ''}</summary>
+    <div class="row" style="margin-top:10px"><label class="row small" style="gap:6px">Alert me <select class="inp small" id="alLead">${LEADS.map(m => `<option value="${m}" ${m === pushLead() ? 'selected' : ''}>${m} min</option>`).join('')}</select> before I need to leave</label></div>
+    <p class="muted small" style="margin:8px 0">For every stop with a set time in your trips, like a booking. Travel is worked out from the stop before, as on the timeline. ${n ? '' : 'Nothing on this trip has a set time yet: tap ✎ on a stop to give it one.'}</p>
+    <div class="row"><button class="btn small" type="button" id="alTest">Send a test</button><button class="btn small ghost danger" type="button" id="alOff">Turn off on this phone</button></div></details>`;
+  try{ if(localStorage.getItem(ALERT_HIDE + ':' + t.id)) return ''; }catch{}
+  const head = '<b>🔔 Leave-time alerts</b>';
+  if(st === 'install') return `<div class="alertbox"><p>${head}: get a notification when it’s time to leave for a booking. On iPhone, add Next Stop to your Home Screen first (tap <b>Share</b>, then <b>Add to Home Screen</b>), then open it from there and turn them on here.</p><button class="x" type="button" id="alHide" aria-label="Hide">×</button></div>`;
+  if(st === 'denied') return `<div class="alertbox"><p>${head}: notifications are blocked for Next Stop. To get them, allow notifications for this site in your browser or phone settings, then come back here.</p><button class="x" type="button" id="alHide" aria-label="Hide">×</button></div>`;
+  return `<div class="alertbox"><p>${head}: get a notification on this phone when it’s time to leave for anything with a set time, like a booking, even with the app closed.</p><div class="row"><button class="btn small primary" type="button" id="alOn">Turn on</button><button class="btn small ghost" type="button" id="alHide">Not now</button></div></div>`;
+}
+function wireAlerts(t){
+  const api = window.NextStopWeb.push;
+  const on = $('#alOn'); if(on) on.onclick = async () => { on.disabled = true; on.textContent = 'Turning on…';
+    try{ await api.enable(); state.push = 'on'; try{ localStorage.removeItem('ns:pushSent:' + api.book()); }catch{} syncAlerts(true); toast('Leave-time alerts are on for this phone'); }
+    catch(e){ state.push = await api.state().catch(() => 'off'); toast(e && e.code === 'denied' ? 'Notifications weren’t allowed. You can allow them in your settings.' : 'Couldn’t turn them on: ' + ((e && e.message) || 'try again')); }
+    render(); };
+  const off = $('#alOff'); if(off) off.onclick = async () => { off.disabled = true; await api.disable().catch(() => {}); state.push = 'off'; try{ localStorage.removeItem('ns:pushSent:' + api.book()); }catch{} toast('Alerts are off on this phone'); render(); };
+  const test = $('#alTest'); if(test) test.onclick = async () => { test.disabled = true; test.textContent = 'Sending…';
+    try{ await api.test(location.hash); toast('Sent. It should show on this phone in a few seconds.'); }catch(e){ toast('The test didn’t go through: ' + ((e && e.message) || 'try again')); }
+    test.disabled = false; test.textContent = 'Send a test'; };
+  const ld = $('#alLead'); if(ld) ld.onchange = () => { try{ localStorage.setItem(PUSH_LEAD, ld.value); }catch{} syncAlerts(true); render(); };
+  const hide = $('#alHide'); if(hide) hide.onclick = () => { try{ localStorage.setItem(ALERT_HIDE + ':' + t.id, '1'); }catch{} render(); };
+}
+
 function renderGo(id, dayArg){
   const t = tripById(id); if(!t) return notFoundTrip();
   if(noDays(t)){ view.innerHTML = tripHead(t, 'go') + `<div class="empty"><h2>No days yet</h2><p>On the day follows a trip day by day. <a href="#/t/${esc(id)}">Split the trip into days</a> on the Plan tab first.</p></div>`; return; }
@@ -2525,6 +2596,7 @@ function renderGo(id, dayArg){
   view.innerHTML = tripHead(t, 'go') + `<div class="goday">
     <nav class="daypick" aria-label="Days">${keys.map((k, n) => `<a href="#/t/${esc(id)}/go/${esc(k)}" ${k === day ? 'aria-current="page"' : ''}>Day ${n + 1}${fromIso(k) ? `<small>${esc(fmt(k, { weekday: 'short', day: 'numeric' }))}</small>` : ''}</a>`).join('')}</nav>
     ${L && stops.length ? liveHTML(t, day, L) : ''}
+    ${alertsBox(t)}
     ${!stops.length ? `<div class="empty"><h2>Nothing planned for ${esc(dayLabel(t, day))}</h2><p>${w ? `Add places on the <a href="#/t/${esc(id)}">Plan</a> tab.` : 'Nothing here yet.'}</p>${w && !isMaybe(t) ? `<button class="btn" type="button" data-jnew="${esc(day)}">📔 Add to journal</button>` : ''}</div>` : `
     <article class="stop">
       ${p ? thumbHTML(p, true) : ''}
@@ -2551,6 +2623,7 @@ function renderGo(id, dayArg){
   view.querySelectorAll('[data-sorttime]').forEach(b => b.onclick = () => sortByTime(t, b.dataset.sorttime));
   view.querySelectorAll('[data-planday]').forEach(b => b.onclick = () => planDay(t, b.dataset.planday, b));
   const cd = $('#calDay'); if(cd) cd.onclick = () => downloadIcs(t, [day], dayLabel(t, day));
+  wireAlerts(t);
   view.querySelectorAll('[data-livedone]').forEach(b => b.onclick = () => { b.disabled = true; delete state.stop[key];
     bdoc('trips/' + id).update({ items: { [b.dataset.livedone]: { done: true } } }).catch(() => toast('Couldn’t save')); });
   const ll = $('#liveLoc'); if(ll) ll.onclick = () => { try{ if(liveLocOn()){ localStorage.removeItem(LIVE_LOC); state.here = null; } else { localStorage.setItem(LIVE_LOC, '1'); state.hereErr = ''; } }catch{} if(liveLocOn()) wantHere(); render(); };
@@ -2568,13 +2641,14 @@ async function start(){
   const err = () => { view.innerHTML = '<p class="status">Couldn’t load your trip book. Check your connection and refresh.</p>'; };
   state.db.collection('books/' + state.book + '/places').onSnapshot(s => { state.places = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(p => p && p.createdAt); state.loadedP = true; schedule(); }, err);
   state.db.collection('books/' + state.book + '/imports').onSnapshot(s => { state.imports = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(m => m && m.createdAt); schedule(); }, () => {});
-  state.db.collection('books/' + state.book + '/trips').onSnapshot(s => { state.trips = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => t && t.createdAt); state.loadedT = true; schedule(); }, err);
+  state.db.collection('books/' + state.book + '/trips').onSnapshot(s => { state.trips = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => t && t.createdAt); state.loadedT = true; schedule(); syncAlerts(); }, err);
+  checkPush();
   state.sampleReady = window.claude.use('sample').then(s => { state.sample = s || null; state.claude = s ? 'on' : 'off'; schedule(); }).catch(() => { state.claude = 'off'; });
   /* Offline: everything saved on this device still opens and can be changed (it syncs when the connection is back),
      but Claude needs the internet, so its buttons go away until then */
   state.offline = !!(window.NextStopWeb.isOffline && window.NextStopWeb.isOffline());
   window.addEventListener('ns-offline', () => { state.offline = true; if(state.sample){ state.offSample = state.sample; state.sample = null; } schedule(); });
-  window.addEventListener('ns-online', async () => { state.offline = false; const s = state.offSample || await window.NextStopWeb.recheckClaude().catch(() => null); state.offSample = null; state.sample = s || null; state.claude = s ? 'on' : 'off'; schedule(); });
+  window.addEventListener('ns-online', async () => { state.offline = false; syncAlerts(); const s = state.offSample || await window.NextStopWeb.recheckClaude().catch(() => null); state.offSample = null; state.sample = s || null; state.claude = s ? 'on' : 'off'; schedule(); });
   $('#acctBtn').onclick = $('#bnAcct').onclick = () => window.NextStopWeb.openAccount();
   $('#shareBtn').onclick = () => window.NextStopWeb.openShare();
   /* the live day moves on with the clock: redraw a trip that's happening today once a minute */

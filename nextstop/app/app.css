@@ -565,3 +565,10 @@ label.row:has(> input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}la
 .livestrip.is-late{border-left-color:var(--danger)}
 .livestrip .lv-more{margin-left:auto;font-weight:600;color:var(--sea,#1f7a72);white-space:nowrap}
 .is-late .lv-dot{background:var(--danger);box-shadow:0 0 0 4px rgba(179,38,30,.16)}
+/* leave-time alerts */
+.alertbox{position:relative;border:1px dashed var(--line);border-radius:14px;padding:12px 14px;margin:0 0 16px;background:var(--surface);display:grid;gap:8px;font-size:15px}
+.alertbox p{margin:0;padding-right:22px}
+.alertbox > .x{position:absolute;top:6px;right:6px}
+.alertbox.on{border-style:solid}
+.alertbox.on summary{cursor:pointer;font-weight:600;list-style-position:inside}
+.alertbox select.small{padding:4px 8px;width:auto}

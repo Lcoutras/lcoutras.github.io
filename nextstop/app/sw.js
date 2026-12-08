@@ -40,3 +40,20 @@ self.addEventListener('fetch', e => {
     return Promise.race([net.catch(() => have), new Promise(r => setTimeout(() => r(have), 4000))]);
   })());
 });
+
+/* Leave-time alerts: shown even when the app is closed. Tapping one opens the app on that day's On the day. */
+self.addEventListener('push', e => {
+  let m = {}; try{ m = e.data ? e.data.json() : {}; }catch{ m = { title: 'Next Stop', body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(self.registration.showNotification(m.title || 'Next Stop', { body: m.body || '', tag: m.tag || 'nextstop', renotify: true,
+    icon: new URL('../travel-icon-192.png', SCOPE).href, badge: new URL('../travel-icon-192.png', SCOPE).href, data: { url: m.url || '' } }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = SCOPE + (String((e.notification.data || {}).url || '').startsWith('#/') ? e.notification.data.url : '');
+  e.waitUntil((async () => {
+    const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const app = open.find(c => c.url.startsWith(SCOPE));
+    if(app){ await app.focus(); try{ await app.navigate(url); }catch{ app.postMessage({ go: url }); } return; }
+    await self.clients.openWindow(url);
+  })());
+});
