@@ -1067,7 +1067,7 @@ function plannerTip(t, keys){
   if(!items.some(it => it.placeId && keys.includes(it.day))) return '';
   if(state.sample && items.some(it => it.placeId && !keys.includes(it.day))) return '';
   const first = keys.find(k => itemsOf(t, k).some(it => it.placeId));
-  return `<div class="tipbar" role="note"><span>🗓️ <b>Plan your days.</b> Tap ✎ on a stop to give it a time or save a booking, and type plans like “Flight 9:40” or “Dinner 8pm” in a day’s box. <a href="#/t/${esc(t.id)}/go/${esc(first)}">See the day’s timeline →</a></span><button class="x" type="button" id="tipX" aria-label="Close tip">×</button></div>`;
+  return `<div class="tipbar" role="note"><span>🗓️ <b>Plan your days.</b> Tap ✎ on a stop to give it a time or save a booking, type plans like “Flight 9:40” or “Dinner 8pm” in a day’s box${state.sample ? ', or tap <b>✨ Plan day</b> and Claude fits the day together' : ''}. <a href="#/t/${esc(t.id)}/go/${esc(first)}">See the day’s timeline →</a></span><button class="x" type="button" id="tipX" aria-label="Close tip">×</button></div>`;
 }
 function renderTrip(id){
   const t = tripById(id); if(!t) return notFoundTrip();
@@ -1086,7 +1086,7 @@ function renderTrip(id){
       ${st ? `<span>🛏️ <b><a href="#/p/${esc(st.id)}">${esc(st.title)}</a></b>${st.city ? ` <small class="muted">${esc(st.city)}</small>` : ''}</span>${w ? `<button class="linkbtn" type="button" data-stay="${esc(k)}">Change</button>` : ''}`
         : w ? `<button class="linkbtn" type="button" data-stay="${esc(k)}">🛏️ Where are you staying tonight?</button>` : ''}</div>`; };
   const dayBox = (k, label, list, extra) => `<section class="day${k === '' ? ' unsched' : ''}${w && chosen && target === k ? ' target' : ''}" data-day="${k === '' ? '_' : esc(k)}">
-      <div class="dayhead"><h3>${label}</h3>${k ? regTag(list) : ''}${k && list.some(it => it.placeId) ? `<a class="btn small ghost" href="#/t/${esc(t.id)}/go/${esc(k)}">On the day →</a>` : ''}${k && list.some(it => it.placeId) && !toursOff() && window.NextStopWeb.tours ? `<button class="btn small ghost" type="button" data-daytours="${esc(k)}">🎟️ Tours</button>` : ''}${w ? `<button class="btn small" type="button" data-target="${k === '' ? '_' : esc(k)}">${chosen && target === k ? 'Adding here ✓' : '＋ Add places'}</button>` : ''}</div>
+      <div class="dayhead"><h3>${label}</h3>${k ? regTag(list) : ''}${k && list.some(it => it.placeId) ? `<a class="btn small ghost" href="#/t/${esc(t.id)}/go/${esc(k)}">On the day →</a>` : ''}${k && list.some(it => it.placeId) && !toursOff() && window.NextStopWeb.tours ? `<button class="btn small ghost" type="button" data-daytours="${esc(k)}">🎟️ Tours</button>` : ''}${k && w && state.sample && canPlanDay(t, k) ? `<button class="btn small ghost" type="button" data-planday="${esc(k)}">✨ Plan day</button>` : ''}${w ? `<button class="btn small" type="button" data-target="${k === '' ? '_' : esc(k)}">${chosen && target === k ? 'Adding here ✓' : '＋ Add places'}</button>` : ''}</div>
       ${k ? stayBar(k) : ''}
       ${list.length ? `<ul class="items">${planList(t, k, list, keys)}</ul>` : `<p class="hint">${extra || (w ? 'Drag ideas here, or tap “＋ Add places”.' : 'Nothing planned.')}</p>`}
       ${w && k !== '' ? `<form class="daynote" data-note="${esc(k)}"><input class="inp" placeholder="Add a note or plan: Flight 9:40–12:10, Dinner 8pm…" maxlength="160" aria-label="Add a note to ${esc(label)}"><button class="btn small" type="submit">Add</button></form>` : ''}
@@ -1138,6 +1138,7 @@ function renderTrip(id){
   view.querySelectorAll('[data-down]').forEach(b => b.onclick = () => nudge(b.dataset.down, 1));
   view.querySelectorAll('[data-time]').forEach(b => b.onclick = () => editItem(t, b.dataset.time));
   view.querySelectorAll('[data-sorttime]').forEach(b => b.onclick = () => sortByTime(t, b.dataset.sorttime));
+  view.querySelectorAll('[data-planday]').forEach(b => b.onclick = () => planDay(t, b.dataset.planday, b));
   wireDrag(t);
   view.querySelectorAll('[data-stay]').forEach(b => b.onclick = () => stayPicker(t, b.dataset.stay));
   const tx = $('#tipX'); if(tx) tx.onclick = () => { try{ localStorage.setItem(TIP_KEY, '1'); }catch{} $('.tipbar').remove(); };
@@ -1266,16 +1267,17 @@ Return ONLY JSON: {"days": {"<day key>": [{"key": place key, "time": "HH:MM" 24-
   const endFor = (iid, time) => { const it = t.items[iid], s = hm(it.time), e = hm(it.end); return s != null && e != null && time ? hhmm(hm(time) + (e - s + 1440) % 1440) : ''; };
   for(const k of keys){ const keep = itemsOf(t, k).filter(fixed); const placed = (plan[k] || []).map(x => ({ iid: x.key, time: x.time }));
     const merged = [...placed, ...keep.map(n => ({ iid: n.iid, time: n.time || '', keep: true }))].sort((a, b) => (a.time || '99') < (b.time || '99') ? -1 : (a.time || '99') > (b.time || '99') ? 1 : 0);
-    merged.forEach((x, i) => { patch[x.iid] = x.keep ? { day: k, order: i } : { day: k, order: i, time: x.time, end: endFor(x.iid, x.time) }; }); }
+    merged.forEach((x, i) => { patch[x.iid] = x.keep ? { day: k, order: i } : { day: k, order: i, time: x.time, end: endFor(x.iid, x.time), auto: !!x.time }; }); }
   left.forEach((x, i) => { patch[x.iid] = { day: '', order: i }; });
   try{ await bdoc('trips/' + t.id).update({ items: patch }); toast('Days planned'); }catch{ toast('Couldn’t save the plan'); }
 }
-function confirmPanel(title, html, yes){
+function confirmPanel(title, html, yes, wire, read){
   return new Promise(res => {
     const m = document.createElement('div'); m.className = 'modal';
     m.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h3>${esc(title)}</h3>${html}<div class="row"><button class="btn primary" type="button" data-y>${esc(yes)}</button><button class="btn" type="button" data-n>Cancel</button></div></div>`;
     document.body.append(m);
-    const done = v => { m.remove(); document.removeEventListener('keydown', k); res(v); };
+    const done = v => { const out = v && read ? read(m) : v; m.remove(); document.removeEventListener('keydown', k); res(out); };
+    if(wire) wire(m);
     const k = e => { if(e.key === 'Escape') done(false); };
     document.addEventListener('keydown', k);
     m.onclick = e => { if(e.target === m || e.target.closest('[data-n]')) done(false); else if(e.target.closest('[data-y]')) done(true); };
@@ -1426,6 +1428,7 @@ function dayPlan(t, day){
   stops.forEach((it, n) => {
     const p = it.placeId ? byId(it.placeId) : null;
     const tr = p && prevPlace && hasXY(p) && prevPlace.id !== p.id ? travel(prevPlace, p) : null;
+    if(tr) tr.origin = prevPlace;   /* travel is measured from the last place, even when a note sits between */
     const mins = itemMins(it, p);
     let start = hm(it.time), est = false;
     /* a note with no end ("Flight lands 9:40") is a moment: leave half an hour before the next guessed stop */
@@ -1438,7 +1441,7 @@ function dayPlan(t, day){
       : `Starts before ${itemTitle(cursorBy || prev)} ends (${hhmm(cursor)})`;
     else if(start != null && !est && cursor != null && prev && !prev.est){
       const need = tr ? tr.mins : 0, gap = start - cursor;
-      if(gap < need) row.warn = `Only ${fmtM(gap)} to get here from ${itemTitle(prev)}: about ${fmtM(need)} ${tr.mode === 'walk' ? 'on foot' : 'by car'}`;
+      if(gap < need) row.warn = `Only ${fmtM(gap)} to get here from ${tr.origin ? tr.origin.title : itemTitle(prev)}: about ${fmtM(need)} ${tr.mode === 'walk' ? 'on foot' : 'by car'}`;
       else if(gap - need >= 30) row.free = gap - need;
     }
     rows.push(row);
@@ -1461,23 +1464,24 @@ function bookingBits(it, p){
   else if(p && safeTourUrl(p.bookUrl) && !it.booked) out.push(`<a class="small" href="${esc(safeTourUrl(p.bookUrl))}" target="_blank" rel="noopener sponsored">Book on Viator ↗</a>`);
   return out.join('');
 }
-function timelineHTML(t, day, cur){
-  const d = dayPlan(t, day), w = canWrite();
+function timelineHTML(t, day, cur, preview){
+  const d = dayPlan(t, day), w = canWrite() && !preview;
+  const stay = p => preview ? `<b>${esc(p.title)}</b>` : `<a href="#/p/${esc(p.id)}">${esc(p.title)}</a>`;
   const go = tr => tr && tr.mode !== 'here' && tr.mins ? `<li class="tl-go">${esc(travelText(tr))}</li>` : '';
   return `<ol class="timeline">
-    ${d.morning ? `<li class="tl-stay">🛏️ Starts from <a href="#/p/${esc(d.morning.id)}">${esc(d.morning.title)}</a></li>` : ''}
+    ${d.morning ? `<li class="tl-stay">🛏️ Starts from ${stay(d.morning)}</li>` : ''}
     ${d.rows.map(r => `${r.free ? `<li class="tl-free">Free time · ${esc(fmtM(r.free))}</li>` : ''}${go(r.tr)}${r.warn ? `<li class="tl-warn">⚠️ ${esc(r.warn)}${r.order && w ? ' <button class="linkbtn" type="button" data-sorttime="' + esc(day) + '">Put in time order</button>' : ''}</li>` : ''}
       <li class="tl-item${r.est ? ' est' : ''}${r.it.done ? ' done' : ''}${r.n === cur ? ' cur' : ''}${r.mins ? '' : ' point'}" style="--len:${Math.round(Math.min(240, r.mins * .8))}px">
         <span class="tl-time">${r.start != null ? `${r.est ? '<i>about</i>' : ''}<b>${hhmm(r.start)}</b>${r.mins ? `<small>${hhmm(r.end)}</small>` : ''}` : '<b>–</b>'}</span>
-        <div class="tl-card"><a class="tl-main" href="#" data-goto="${r.n}">${r.p ? `<span class="mini">${miniHTML(r.p)}</span>` : `<span class="tl-ico">${esc(r.it.icon || '📝')}</span>`}
-          <span class="grow"><b>${r.it.done ? '✓ ' : ''}${esc(itemTitle(r))}</b><small>${esc([r.mins ? fmtM(r.mins) : '', r.p ? (r.p.city || r.p.area) : ''].filter(Boolean).join(' · '))}</small></span></a>
-          ${bookingBits(r.it, r.p) ? `<div class="tl-book">${bookingBits(r.it, r.p)}</div>` : ''}
+        <div class="tl-card"><${preview ? 'div' : 'a'} class="tl-main"${preview ? '' : ` href="#" data-goto="${r.n}"`}>${r.p ? `<span class="mini">${miniHTML(r.p)}</span>` : `<span class="tl-ico">${esc(r.it.icon || '📝')}</span>`}
+          <span class="grow"><b>${r.it.done ? '✓ ' : ''}${esc(itemTitle(r))}</b><small>${esc([r.mins ? fmtM(r.mins) : '', r.p ? (r.p.city || r.p.area) : ''].filter(Boolean).join(' · '))}</small></span></${preview ? 'div' : 'a'}>
+          ${!preview && bookingBits(r.it, r.p) ? `<div class="tl-book">${bookingBits(r.it, r.p)}</div>` : preview && r.it.booked ? '<div class="tl-book"><span class="badge ok">✓ Booked</span></div>' : ''}
         </div>
         ${w ? `<button class="x tl-edit" type="button" data-edit="${esc(r.it.iid)}" aria-label="Time and booking for ${esc(itemTitle(r))}">✎</button>` : ''}
       </li>`).join('')}
-    ${go(d.trEnd)}${d.tonight ? `<li class="tl-stay">🛏️ Tonight: <a href="#/p/${esc(d.tonight.id)}">${esc(d.tonight.title)}</a></li>` : ''}
+    ${go(d.trEnd)}${d.tonight ? `<li class="tl-stay">🛏️ Tonight: ${stay(d.tonight)}</li>` : ''}
   </ol>
-  <p class="muted small" style="margin:8px 0 0">“About” times follow on from the stop before. Travel times are rough guesses from the map; tap Directions for the real route.</p>`;
+  ${preview ? '' : `<p class="muted small" style="margin:8px 0 0">“About” times follow on from the stop before. Travel times are rough guesses from the map; tap Directions for the real route.</p>`}`;
 }
 /* Where an item at `time` fits in a day (without item `iid`): before the first set time that's later, and before the first
    untimed stop that the planner expects to still be going on then. So "Flight lands 9:40" goes ahead of a day of
@@ -1506,6 +1510,7 @@ async function saveItem(t, iid, fields){
   if('time' in fields && fields.time !== (it.time || '') && fields.time && !fitsHere(all, here, fields.time)){
     const list = all.filter(x => x.iid !== iid); list.splice(slotFor(t, day, iid, fields.time), 0, { iid });
     list.forEach((x, i) => { patch[x.iid] = { day, order: i }; }); }
+  if('time' in fields && fields.time !== (it.time || '')) fields.auto = false;   /* a time you set yourself stays put when Claude re-plans */
   patch[iid] = { ...(patch[iid] || {}), ...fields };
   await bdoc('trips/' + t.id).update({ items: patch });
 }
@@ -1572,6 +1577,65 @@ function editItem(t, iid){
   };
   ($m('#eiT') || $m('#eiS')).focus();
 }
+/* ---------- Plan this day with Claude ----------
+   Claude orders the day's flexible places and gives them times, around what's fixed: notes ("Flight lands 9:40"), bookings,
+   and times you set yourself. Times Claude suggested stay flexible, so planning the day again can move them.
+   You see the plan as the day's timeline first; nothing changes until you say so. */
+const fixedItem = it => !it.placeId || it.booked || (it.time && !it.auto);
+const canPlanDay = (t, k) => { const ps = itemsOf(t, k).filter(it => it.placeId && byId(it.placeId)); return ps.length >= 2 && ps.some(it => !fixedItem(it)); };
+async function planDay(t, day, btn){
+  if(!state.sample){ toast('Claude isn’t available right now'); return; }
+  const list = itemsOf(t, day), keys = dayKeys(t), n = keys.indexOf(day);
+  const flex = list.filter(it => it.placeId && byId(it.placeId) && !fixedItem(it)), fixed = list.filter(fixedItem);
+  if(!flex.length){ toast('Everything on this day already has a time you set'); return; }
+  const old = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Planning…';
+  const done = () => { btn.disabled = false; btn.innerHTML = old; };
+  await Promise.race([ensureCoords(flex.map(it => byId(it.placeId))), sleep(15000)]).catch(() => {});
+  const xy = p => hasXY(p) ? ' @ ' + (+p.lat).toFixed(4) + ',' + (+p.lng).toFixed(4) : '';
+  const morning = startOf(t, day), tonight = stayOf(t, day);
+  const fixedLine = it => { const p = it.placeId && byId(it.placeId);
+    return `${it.time ? it.time + (it.end ? '–' + it.end : '') : 'no set time'} ${p ? p.title + (it.booked ? ' (booked)' : ' (time set by the traveller)') + xy(p) + (p.duration && !it.end ? ', takes ' + p.duration : '') : it.text + ' (their note)'}`; };
+  const prompt = `Plan one day of a trip in a travel app as a realistic schedule.
+Trip: ${t.name || ''}${t.destination ? ', ' + t.destination : ''}.
+Day ${n + 1}${fromIso(day) ? ', ' + fmt(day, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) : ''}.
+The day starts from: ${morning ? morning.title + xy(morning) : tonight ? tonight.title + xy(tonight) + ' (assume they start here)' : 'not set'}.
+They sleep tonight at: ${tonight ? tonight.title + xy(tonight) : 'not set'}.
+${fixed.length ? 'Fixed plans (keep exactly as they are, plan around them, never overlap them):\n' + fixed.map(fixedLine).join('\n') + '\n' : ''}Places to schedule (key: name | latitude,longitude | kind | time needed | best time | opening hours):
+${flex.map(it => { const p = byId(it.placeId); return `${it.iid}: ${p.title} | ${hasXY(p) ? (+p.lat).toFixed(4) + ',' + (+p.lng).toFixed(4) : '?'} | ${kindOf(p)} | ${p.duration || '?'} | ${p.bestTime || '?'} | ${p.hours || '?'}`; }).join('\n')}
+Rules: start around 9:00 (not before 8:30 unless a place is best at sunrise), and after an arrival such as a flight landing leave about an hour before the first stop. Order the stops along an efficient route with no zig-zagging and allow realistic travel time between them (walk under 2 km, otherwise drive or transit). Give each stop a realistic length from its time needed. Put food places at meal times, respect opening hours and the day of the week, put sunset spots at sunset, and end the day near tonight's place. If everything can't fit comfortably, leave out the least important places rather than rushing.
+If no food place or note covers lunch (12:00–14:30), suggest one lunch break. Suggest a dinner break only if the day runs past 18:30 and nothing covers dinner. A break is a short note like "Lunch near Belém".
+Return ONLY JSON: {"stops": [{"key": place key, "time": "HH:MM", "end": "HH:MM"}], "leftOut": [place keys], "breaks": [{"time": "HH:MM", "end": "HH:MM", "text": "Lunch near …"}], "note": "one or two plain sentences on how the day flows and why anything was left out"}`;
+  let out; try{ out = await state.sample.json(prompt, {}); }catch(e){ done(); toast(claudeErr(e)); return; }
+  done();
+  const T = /^([01]\d|2[0-3]):[0-5]\d$/, ok = new Set(flex.map(it => it.iid)), seen = new Set();
+  const stops = (Array.isArray(out && out.stops) ? out.stops : []).filter(x => x && ok.has(x.key) && T.test(x.time || '') && !seen.has(x.key) && seen.add(x.key))
+    .map(x => ({ iid: x.key, time: x.time, end: T.test(x.end || '') && x.end > x.time ? x.end : '' }));
+  if(!stops.length){ toast('Claude’s plan couldn’t be used. Try again.'); return; }
+  const breaks = (Array.isArray(out.breaks) ? out.breaks : []).filter(x => x && T.test(x.time || '') && String(x.text || '').trim()).slice(0, 2)
+    .map(x => ({ iid: newId('i'), time: x.time, end: T.test(x.end || '') && x.end > x.time ? x.end : '', text: String(x.text).trim().slice(0, 60) }));
+  const left = flex.filter(it => !seen.has(it.iid));
+  /* the day's new order: untimed notes first, then everything with a time, in time order */
+  const build = withBreaks => {
+    const timed = [...fixed.filter(it => it.time).map(it => ({ iid: it.iid, time: it.time })), ...stops, ...(withBreaks ? breaks.map(b => ({ ...b, brk: true })) : [])]
+      .sort((a, b) => a.time < b.time ? -1 : a.time > b.time ? 1 : 0);
+    const order = [...fixed.filter(it => !it.time), ...timed], patch = {};
+    order.forEach((x, i) => { patch[x.iid] = x.brk ? { day, order: i, placeId: '', text: x.text, icon: '🍽️', time: x.time, end: x.end, auto: true }
+      : stops.includes(x) ? { day, order: i, time: x.time, end: x.end, auto: true } : { day, order: i }; });
+    const un = itemsOf(t, ''); let o = un.length ? (un[un.length - 1].order || 0) + 1 : 0;
+    left.forEach(it => { patch[it.iid] = { day: '', order: o++, time: '', end: '', auto: false }; });
+    return patch; };
+  const previewOf = patch => { const items = { ...(t.items || {}) }; for(const [k, v] of Object.entries(patch)) items[k] = { ...(items[k] || {}), ...v }; return timelineHTML({ ...t, items }, day, -1, true); };
+  const title = id => (byId((t.items[id] || {}).placeId) || {}).title || '';
+  const ans = await confirmPanel(`Plan for ${dayLabel(t, day)}`, `${out.note ? `<p style="margin:0">${esc(String(out.note).slice(0, 400))}</p>` : ''}
+    <div id="pdPrev">${previewOf(build(true))}</div>
+    ${breaks.length ? `<label class="row small" style="gap:8px"><input type="checkbox" id="pdBreaks" checked> Add ${breaks.length === 1 ? 'the 🍽️ break' : 'the 🍽️ breaks'} as ${breaks.length === 1 ? 'a note' : 'notes'}</label>` : ''}
+    ${left.length ? `<p class="muted small" style="margin:0">Doesn’t fit: ${left.map(it => esc(title(it.iid))).join(', ')}. ${left.length === 1 ? 'It moves' : 'They move'} to <b>Not scheduled yet</b>, so you can put ${left.length === 1 ? 'it' : 'them'} on another day.</p>` : ''}
+    <p class="muted small" style="margin:0">${fixed.length ? 'Your notes, bookings and the times you set stay as they are. ' : ''}You can change any time after with ✎.</p>`, 'Use this plan',
+    m => { const cb = m.querySelector('#pdBreaks'); if(cb) cb.onchange = () => { m.querySelector('#pdPrev').innerHTML = previewOf(build(cb.checked)); }; },
+    m => ({ breaks: !!(m.querySelector('#pdBreaks') || {}).checked }));
+  if(!ans) return;
+  try{ await bdoc('trips/' + t.id).update({ items: build(ans.breaks) }); toast(dayLabel(t, day) + ' planned'); }catch{ toast('Couldn’t save the plan'); }
+}
 /* Calendar file (.ics): timed stops become events at local time; untimed places become one all-day reminder per day */
 function icsFor(t, days){
   const enc = new TextEncoder(), x = s => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
@@ -1629,7 +1693,7 @@ function renderGo(id, dayArg){
         <div class="stopnav"><button class="btn" type="button" id="prev" ${i === 0 ? 'disabled' : ''}>← Previous</button><button class="btn sea" type="button" id="next" ${i >= stops.length - 1 ? 'disabled' : ''}>Next stop →</button></div>
       </div>
     </article>
-    <section><div class="sechead"><h2 style="font-size:1.2rem">The whole day</h2><div class="row">${routePlaces.length > 1 ? `<a class="btn small" href="${esc(routeUrl(routePlaces))}" target="_blank" rel="noopener">Route in Maps ↗</a>` : ''}${fromIso(day) ? `<button class="btn small" type="button" id="calDay">📅 Add day to calendar</button>` : ''}</div></div>
+    <section><div class="sechead"><h2 style="font-size:1.2rem">The whole day</h2><div class="row">${w && state.sample && canPlanDay(t, day) ? `<button class="btn small sea" type="button" data-planday="${esc(day)}">✨ Plan day</button>` : ''}${routePlaces.length > 1 ? `<a class="btn small" href="${esc(routeUrl(routePlaces))}" target="_blank" rel="noopener">Route in Maps ↗</a>` : ''}${fromIso(day) ? `<button class="btn small" type="button" id="calDay">📅 Add day to calendar</button>` : ''}</div></div>
       ${timelineHTML(t, day, i)}</section>`}
   </div>`;
   keepAwake();
@@ -1638,6 +1702,7 @@ function renderGo(id, dayArg){
   view.querySelectorAll('[data-goto]').forEach(a => a.onclick = e => { e.preventDefault(); go(+a.dataset.goto); });
   view.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => editItem(t, b.dataset.edit));
   view.querySelectorAll('[data-sorttime]').forEach(b => b.onclick = () => sortByTime(t, b.dataset.sorttime));
+  view.querySelectorAll('[data-planday]').forEach(b => b.onclick = () => planDay(t, b.dataset.planday, b));
   const cd = $('#calDay'); if(cd) cd.onclick = () => downloadIcs(t, [day], dayLabel(t, day));
   const dc = $('#doneCk'); if(dc) dc.onchange = async () => { await bdoc('trips/' + id).update({ items: { [it.iid]: { done: dc.checked } } }).catch(() => toast('Couldn’t save')); if(dc.checked && i < stops.length - 1) go(i + 1); };
 }
