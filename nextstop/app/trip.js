@@ -73,10 +73,12 @@ function render(data){
   document.title = (t.name || 'A trip') + ' · Next Stop';
   const items = Object.entries(t.items || {}).map(([iid, it]) => ({ iid, ...it })).filter(it => !it.placeId || P[it.placeId]);
   const byDay = k => items.filter(it => k === '' ? !keys.includes(it.day) : it.day === k).sort((a, b) => (a.order || 0) - (b.order || 0));
+  /* same time column as the app: start, with the end under it when there is one */
+  const tm = it => `<span class="tm">${esc(it.time || '')}${it.time && it.end ? `<small>${esc(it.end)}</small>` : ''}</span>`;
   const itemHTML = it => {
-    if(!it.placeId) return `<li class="item note-item"><span class="tm">${esc(it.time || '')}</span><div class="it"><b>${esc(it.text)}</b><small>Note</small></div></li>`;
+    if(!it.placeId) return `<li class="item note-item">${tm(it)}<div class="it"><b>${it.icon && it.icon !== '📝' ? esc(it.icon) + ' ' : ''}${esc(it.text)}</b><small>Note</small></div></li>`;
     const p = P[it.placeId];
-    return `<li class="sitem"><details><summary class="item"><span class="tm">${esc(it.time || '')}</span><span class="mini">${pic(p)}</span>
+    return `<li class="sitem"><details><summary class="item">${tm(it)}<span class="mini">${pic(p)}</span>
       <span class="it"><b>${esc(p.title || 'A place')}</b><small>${esc([KIND_ICON[kindOf(p)] + ' ' + kindOf(p), p.city || p.area, p.duration].filter(Boolean).join(' · '))}</small></span><span class="chev" aria-hidden="true">▾</span></summary>
       ${details(p)}</details></li>`;
   };

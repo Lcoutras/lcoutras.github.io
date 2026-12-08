@@ -492,7 +492,9 @@ begin
     continue when coalesce(v->>'placeId', '') <> '' and not places ? (v->>'placeId');
     continue when coalesce(v->>'placeId', '') = '' and coalesce(v->>'text', '') = '';
     items := items || jsonb_build_object(k, jsonb_strip_nulls(jsonb_build_object('day', v->'day', 'order', v->'order',
-      'placeId', v->'placeId', 'time', v->'time', 'text', v->'text')));
+      'placeId', v->'placeId', 'time', v->'time', 'text', v->'text',
+      -- end time and note icon are part of the plan; booking details (booked, conf, link) never leave the book
+      'end', case when v->>'end' ~ '^\d{2}:\d{2}$' then v->'end' end, 'icon', case when length(v->>'icon') <= 8 then v->'icon' end)));
   end loop;
   for k, v in select * from jsonb_each(tst) loop
     if places ? (v#>>'{}') then stays := stays || jsonb_build_object(k, v); end if;
