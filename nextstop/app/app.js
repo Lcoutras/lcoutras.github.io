@@ -1208,7 +1208,7 @@ function renderTripMap(id){
 /* A timed item keeps its time on the new day and lands in time order there. A booking is for a date, so say so. */
 async function moveItem(t, iid, day){
   const it = (t.items || {})[iid]; if(!it) return;
-  const list = itemsOf(t, day).filter(x => x.iid !== iid); list.splice(slotFor(list, it.time || ''), 0, { iid });
+  const list = itemsOf(t, day).filter(x => x.iid !== iid); list.splice(slotFor(t, day, iid, it.time || ''), 0, { iid });
   const patch = {}; list.forEach((x, i) => { patch[x.iid] = { day, order: i }; });
   try{ await bdoc('trips/' + t.id).update({ items: patch }); if(it.booked && day) toast('Moved. It’s booked: check the booking is for ' + dayLabel(t, day) + '.'); }catch{ toast('Couldn’t move it'); }
 }
@@ -1422,7 +1422,7 @@ const itemTitle = r => r.p ? r.p.title : (r.it.text || 'Note');
    free time before it, and a warning when it overlaps the stop before or leaves too little time to get there */
 function dayPlan(t, day){
   const stops = itemsOf(t, day), morning = startOf(t, day), tonight = stayOf(t, day);
-  const rows = []; let cursor = null, prevPlace = hasXY(morning) ? morning : null, prev = null, lastSet = null, outOfOrder = false;
+  const rows = []; let cursor = null, cursorBy = null, prevPlace = hasXY(morning) ? morning : null, prev = null, lastSet = null, outOfOrder = false;
   stops.forEach((it, n) => {
     const p = it.placeId ? byId(it.placeId) : null;
     const tr = p && prevPlace && hasXY(p) && prevPlace.id !== p.id ? travel(prevPlace, p) : null;
@@ -1433,15 +1433,19 @@ function dayPlan(t, day){
     if(start == null && p){ start = cursor != null ? ceil5(cursor + slack + (tr ? tr.mins : 0)) : 9 * 60; est = true; }
     const row = { it, p, n, start, end: start != null ? start + mins : null, mins, est, tr };
     if(!est && start != null && lastSet && start < lastSet.start){ row.warn = `Set for ${hhmm(start)}, but it’s listed after ${itemTitle(lastSet)} (${hhmm(lastSet.start)})`; row.order = true; outOfOrder = true; }
+    else if(start != null && !est && cursor != null && start < cursor) row.warn = cursorBy && cursorBy.est
+      ? `No time for ${itemTitle(cursorBy)} before this: it would run until about ${hhmm(cursor)}`
+      : `Starts before ${itemTitle(cursorBy || prev)} ends (${hhmm(cursor)})`;
     else if(start != null && !est && cursor != null && prev && !prev.est){
       const need = tr ? tr.mins : 0, gap = start - cursor;
-      if(start < cursor) row.warn = `Starts before ${itemTitle(prev)} ends (${hhmm(cursor)})`;
-      else if(gap < need) row.warn = `Only ${fmtM(gap)} to get here from ${itemTitle(prev)}: about ${fmtM(need)} ${tr.mode === 'walk' ? 'on foot' : 'by car'}`;
+      if(gap < need) row.warn = `Only ${fmtM(gap)} to get here from ${itemTitle(prev)}: about ${fmtM(need)} ${tr.mode === 'walk' ? 'on foot' : 'by car'}`;
       else if(gap - need >= 30) row.free = gap - need;
     }
     rows.push(row);
     if(start != null && !est) lastSet = row;
-    if(start != null){ cursor = Math.max(cursor ?? 0, row.end ?? start); prev = row; }
+    /* the day carries on from whichever stop ends last; after an out-of-order stop it carries on from that one, so one
+       misplaced stop gives one warning, not a chain of them */
+    if(start != null){ const e = row.end ?? start; if(row.order || cursor == null || e >= cursor){ cursor = e; cursorBy = row; } prev = row; }
     if(p && hasXY(p)) prevPlace = p;
   });
   const trEnd = tonight && prevPlace && hasXY(tonight) && tonight.id !== prevPlace.id ? travel(prevPlace, tonight) : null;
@@ -1475,12 +1479,18 @@ function timelineHTML(t, day, cur){
   </ol>
   <p class="muted small" style="margin:8px 0 0">“About” times follow on from the stop before. Travel times are rough guesses from the map; tap Directions for the real route.</p>`;
 }
-/* Where a timed item goes in its day: before the first later time, else after the last timed item */
-function slotFor(list, time){
+/* Where an item at `time` fits in a day (without item `iid`): before the first set time that's later, and before the first
+   untimed stop that the planner expects to still be going on then. So "Flight lands 9:40" goes ahead of a day of
+   sightseeing, "Dinner 8pm" goes after it, and "Lunch 12:00" lands between the morning and afternoon stops. */
+function slotFor(t, day, iid, time){
+  const rest = Object.fromEntries(Object.entries(t.items || {}).filter(([k]) => k !== iid)), list = itemsOf({ ...t, items: rest }, day);
   if(!time) return list.length;
-  const j = list.findIndex(x => x.time && x.time > time); if(j >= 0) return j;
-  let last = -1; list.forEach((x, i) => { if(x.time) last = i; }); return last >= 0 ? last + 1 : list.length;
+  const at = hm(time), d = dayPlan({ ...t, items: rest }, day);
+  const j = d.rows.findIndex(r => r.start != null && (r.est ? r.end > at : r.start > at));
+  return j >= 0 ? j : list.length;
 }
+/* An item's current place already suits its new time when no set time before it is later and none after it is earlier */
+function fitsHere(list, i, time){ return list.slice(0, i).every(x => !x.time || x.time <= time) && list.slice(i + 1).every(x => !x.time || x.time >= time); }
 /* Put a day's timed items in time order. Untimed stops travel with the timed item before them, so "Lunch 13:00, then the
    museum" stays together; untimed stops at the top of the day stay at the top. */
 async function sortByTime(t, day){
@@ -1492,8 +1502,9 @@ async function sortByTime(t, day){
 async function saveItem(t, iid, fields){
   const it = (t.items || {})[iid]; if(!it) return;
   const keys = dayKeys(t), day = keys.includes(it.day) ? it.day : '', patch = {};
-  if('time' in fields && fields.time !== (it.time || '')){
-    const list = itemsOf(t, day).filter(x => x.iid !== iid); list.splice(slotFor(list, fields.time), 0, { iid });
+  const all = itemsOf(t, day), here = all.findIndex(x => x.iid === iid);
+  if('time' in fields && fields.time !== (it.time || '') && fields.time && !fitsHere(all, here, fields.time)){
+    const list = all.filter(x => x.iid !== iid); list.splice(slotFor(t, day, iid, fields.time), 0, { iid });
     list.forEach((x, i) => { patch[x.iid] = { day, order: i }; }); }
   patch[iid] = { ...(patch[iid] || {}), ...fields };
   await bdoc('trips/' + t.id).update({ items: patch });
@@ -1518,7 +1529,7 @@ const ICON_WORDS = [['✈️', /\b(flights?|fly|flying|airport|plane|boarding|la
 const guessIcon = s => (ICON_WORDS.find(([, re]) => re.test(s)) || ['📝'])[0];
 async function addNote(t, day, text){
   const tt = timesIn(text), list = itemsOf(t, day), iid = newId('i');
-  list.splice(tt.time ? slotFor(list, tt.time) : list.length, 0, { iid });
+  list.splice(slotFor(t, day, iid, tt.time || ''), 0, { iid });
   const patch = {}; list.forEach((x, i) => { patch[x.iid] = { day, order: i }; });
   Object.assign(patch[iid], { placeId: '', text, icon: guessIcon(text), time: tt.time || '', ...(tt.end ? { end: tt.end } : {}) });
   await bdoc('trips/' + t.id).update({ items: patch });
