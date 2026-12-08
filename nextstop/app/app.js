@@ -197,13 +197,24 @@ function fieldsFrom(out){
 }
 const SOCIAL = /(^|\.)(facebook\.com|fb\.watch|instagram\.com|tiktok\.com)$/;
 /* Pages to take a photo from. A social post's picture only suits a place when the post was about that one place. */
-const photoPages = (p, withPost) => [withPost ? p.sourceUrl : '', p.website, ...(p.basedOn || [])].filter(u => u && (withPost || !SOCIAL.test(hostOf(u))));
+/* A page that several saved places came from (a "best of Andalusia" guide, a tourism board) has one main picture
+   for all of them, so it's never used for a place's photo: that gave Setenil and Ronda a photo of Seville. */
+function sharedPages(){ const n = new Map();
+  for(const p of state.places) for(const u of new Set([p.website, ...(p.basedOn || [])].filter(Boolean))) n.set(u, (n.get(u) || 0) + 1);
+  return new Set([...n].filter(([, c]) => c > 1).map(([u]) => u)); }
+const photoPages = (p, withPost) => { const shared = sharedPages();
+  return [withPost ? p.sourceUrl : '', p.website, ...(p.basedOn || [])].filter(u => u && !shared.has(u) && (withPost || !SOCIAL.test(hostOf(u)))); };
+/* The same photo is never used for two places: each place keeps where its photo came from (photoSrc) */
+const photoTaken = new Set();
 const placeQuery = p => [p.title, p.city || p.area, p.country].filter(Boolean).join(', ');
 async function photoFromList(id, list, mine){
   if(!list || !list.length || !state.assets) return '';
   const cur = byId(id); if(cur && cur.photoId && cur.photoId !== mine) return '';   /* someone added their own photo meanwhile */
-  const a = await state.assets.upload(list[0].blob);
-  await bdoc('places/' + id).update({ photoId: a.id, photoCredit: list[0].site || '', photoFit: list[0].fit === 'whole' ? 'whole' : 'fill' });
+  const used = new Set([...photoTaken, ...state.places.filter(p => p.id !== id && p.photoSrc).map(p => p.photoSrc)]);
+  const c = list.find(x => !x.page || !used.has(x.page)); if(!c) return '';
+  if(c.page) photoTaken.add(c.page);
+  const a = await state.assets.upload(c.blob);
+  await bdoc('places/' + id).update({ photoId: a.id, photoCredit: c.site || '', photoFit: c.fit === 'whole' ? 'whole' : 'fill', photoSrc: c.page || '' });
   return a.id;
 }
 /* Fill in a saved place: a quick draft in a few seconds, then the researched version, then a good photo.
@@ -382,8 +393,7 @@ async function saveFromImport(m, picks){
     ids.push(await savePlace({ ...f, sourceUrl: m.url || '', platform: m.platform || '', fromImport: m.id, fromSource: m.source || '', fillStatus: 'photo', fillClaim: Date.now(),
       ...(t ? { bookUrl: safeTourUrl(t.url), tourCode: t.code || '', tourPrice: t.price ?? null, tourCurrency: t.currency || '', tourRating: t.rating ?? null, tourReviews: t.reviews || 0, tourFreeCancel: !!t.freeCancel } : {}) })); }
   await bdoc('imports/' + m.id).update({ status: 'done', saved: ids, savedAt: Date.now() });
-  findPhotosFor(ids, m.imp);
-  detailsFor(ids, m.imp);
+  detailsFor(ids, m.imp).then(() => findPhotosFor(ids, m.imp));   /* the details bring each place's own website, a better photo source than the list it came from */
   return ids;
 }
 /* Why go, tips, hours, booking and the rest, for places saved from a list: 10 at a time, in the background.
@@ -1033,8 +1043,8 @@ function renderEditor(id){
     f.platform = f.sourceUrl ? platform(f.sourceUrl) : '';
     const b = $('#fSave'); b.disabled = true; b.textContent = 'Saving…';
     try{
-      if(photo && state.assets){ const a = await state.assets.upload(photo); f.photoId = a.id; f.photoCredit = ''; f.photoFit = 'fill'; }
-      else if(dropPhoto){ f.photoId = ''; f.photoCredit = ''; }
+      if(photo && state.assets){ const a = await state.assets.upload(photo); f.photoId = a.id; f.photoCredit = ''; f.photoFit = 'fill'; f.photoSrc = ''; }
+      else if(dropPhoto){ f.photoId = ''; f.photoCredit = ''; f.photoSrc = ''; }
       let pid = p && p.id;
       if(p){ if(p.fillStatus === 'failed' || fillStalled(p)) f.fillStatus = ''; await bdoc('places/' + p.id).update(f); }
       else pid = await savePlace(f);
