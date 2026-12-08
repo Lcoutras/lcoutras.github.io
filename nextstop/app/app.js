@@ -1040,10 +1040,11 @@ function itemHTML(t, it, keys){
   const p = it.placeId ? byId(it.placeId) : null, w = canWrite();
   const moveSel = w ? `<select data-move="${esc(it.iid)}" aria-label="Move to another day"><option value="">Move…</option>${['', ...keys].map(k => `<option value="${k ? esc(k) : '_'}"${(it.day || '') === k ? ' disabled' : ''}>${k ? esc(dayLabel(t, k)) : 'Not scheduled'}</option>`).join('')}</select>` : '';
   const acts = w ? `<div class="acts"><button class="x" type="button" data-up="${esc(it.iid)}" aria-label="Move up">↑</button><button class="x" type="button" data-down="${esc(it.iid)}" aria-label="Move down">↓</button>${moveSel}<button class="x del" type="button" data-rm="${esc(it.iid)}" aria-label="Remove from trip">×</button></div>` : '';
-  const tm = `<button class="tm" type="button" ${w ? `data-time="${esc(it.iid)}"` : 'disabled'} aria-label="Start time">${esc(it.time || (w ? '+ time' : '–'))}</button>`;
-  if(!it.placeId) return `<li class="item note-item" ${w ? `draggable="true" data-drag="item:${esc(it.iid)}"` : ''}>${tm}<div class="it"><b>${esc(it.text || 'Note')}</b><small>Note</small></div>${acts}</li>`;
+  const tm = `<button class="tm" type="button" ${w ? `data-time="${esc(it.iid)}"` : 'disabled'} aria-label="Time and booking">${esc(it.time || (w ? '+ time' : '–'))}${it.time && it.end ? `<small>${esc(it.end)}</small>` : ''}</button>`;
+  const booked = it.booked ? '✓ Booked' + (it.conf ? ' · ' + it.conf : '') : '';
+  if(!it.placeId) return `<li class="item note-item" ${w ? `draggable="true" data-drag="item:${esc(it.iid)}"` : ''}>${tm}<div class="it"><b>${it.icon && it.icon !== '📝' ? esc(it.icon) + ' ' : ''}${esc(it.text || 'Note')}</b><small>${esc(booked || 'Note')}</small></div>${acts}</li>`;
   return `<li class="item" ${w ? `draggable="true" data-drag="item:${esc(it.iid)}"` : ''}>${tm}<a class="mini" href="#/p/${esc(it.placeId)}">${miniHTML(p || { title: 'Deleted place' })}</a>
-    <div class="it"><a href="#/p/${esc(it.placeId)}"><b>${esc(p ? p.title : 'Deleted place')}</b></a><small>${esc(p ? [kindOf(p), p.city || p.area, p.duration].filter(Boolean).join(' · ') : 'This place was deleted')}</small></div>${acts}</li>`;
+    <div class="it"><a href="#/p/${esc(it.placeId)}"><b>${esc(p ? p.title : 'Deleted place')}</b></a><small>${esc(p ? [booked, kindOf(p), p.city || p.area, p.duration].filter(Boolean).join(' · ') : 'This place was deleted')}</small></div>${acts}</li>`;
 }
 function renderTrip(id){
   const t = tripById(id); if(!t) return notFoundTrip();
@@ -1065,7 +1066,7 @@ function renderTrip(id){
       <div class="dayhead"><h3>${label}</h3>${k ? regTag(list) : ''}${k && list.some(it => it.placeId) ? `<a class="btn small ghost" href="#/t/${esc(t.id)}/go/${esc(k)}">On the day →</a>` : ''}${k && list.some(it => it.placeId) && !toursOff() && window.NextStopWeb.tours ? `<button class="btn small ghost" type="button" data-daytours="${esc(k)}">🎟️ Tours</button>` : ''}${w ? `<button class="btn small" type="button" data-target="${k === '' ? '_' : esc(k)}">${chosen && target === k ? 'Adding here ✓' : '＋ Add places'}</button>` : ''}</div>
       ${k ? stayBar(k) : ''}
       ${list.length ? `<ul class="items">${list.map(it => itemHTML(t, it, keys)).join('')}</ul>` : `<p class="hint">${extra || (w ? 'Drag ideas here, or tap “＋ Add places”.' : 'Nothing planned.')}</p>`}
-      ${w && k !== '' ? `<form class="daynote" data-note="${esc(k)}"><input class="inp" placeholder="Add a note: flight 9:40, check in after 3pm…" maxlength="160" aria-label="Add a note to ${esc(label)}"><button class="btn small" type="submit">Add</button></form>` : ''}
+      ${w && k !== '' ? `<form class="daynote" data-note="${esc(k)}"><input class="inp" placeholder="Add a note or plan: Flight 9:40–12:10, Dinner 8pm…" maxlength="160" aria-label="Add a note to ${esc(label)}"><button class="btn small" type="submit">Add</button></form>` : ''}
     </section>`;
   const ideas = state.places.slice().sort((a, b) => (matchesDest(t, b) - matchesDest(t, a)) || (b.createdAt || 0) - (a.createdAt || 0));
   const near = ideas.filter(p => matchesDest(t, p)), rest = ideas.filter(p => !matchesDest(t, p));
@@ -1104,14 +1105,14 @@ function renderTrip(id){
     const b = e.target.closest('[data-addp]'); if(!b) return; b.disabled = true;
     try{ await addToTrip(id, b.dataset.addp, target); toast('Added to ' + (target ? dayLabel(t, target) : 'Not scheduled yet')); }catch{ toast('Couldn’t add it'); b.disabled = false; } });
   $$('[data-note]').forEach(f => f.onsubmit = async e => { e.preventDefault(); const inp = f.querySelector('input'), txt = inp.value.trim(); if(!txt) return; inp.value = '';
-    try{ await addToTrip(id, '', f.dataset.note, { text: txt.slice(0, 160) }); }catch{ toast('Couldn’t add the note'); } });
+    try{ await addNote(t, f.dataset.note, txt.slice(0, 160)); }catch{ toast('Couldn’t add the note'); } });
   view.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => bdoc('trips/' + id).update({ items: { [b.dataset.rm]: { __delete__: true } } }).catch(() => toast('Couldn’t remove it')));
   view.querySelectorAll('[data-move]').forEach(s => s.onchange = () => { if(!s.value) return; moveItem(t, s.dataset.move, s.value === '_' ? '' : s.value); });
   const nudge = async (iid, dir) => { const it = (t.items || {})[iid]; if(!it) return; const day = keys.includes(it.day) ? it.day : ''; const list = itemsOf(t, day);
     const i = list.findIndex(x => x.iid === iid), j = i + dir; if(i < 0 || j < 0 || j >= list.length) return; [list[i], list[j]] = [list[j], list[i]]; await writeOrder(id, day, list).catch(() => toast('Couldn’t move it')); };
   view.querySelectorAll('[data-up]').forEach(b => b.onclick = () => nudge(b.dataset.up, -1));
   view.querySelectorAll('[data-down]').forEach(b => b.onclick = () => nudge(b.dataset.down, 1));
-  view.querySelectorAll('[data-time]').forEach(b => b.onclick = () => setTime(t, b.dataset.time));
+  view.querySelectorAll('[data-time]').forEach(b => b.onclick = () => editItem(t, b.dataset.time));
   wireDrag(t);
   view.querySelectorAll('[data-stay]').forEach(b => b.onclick = () => stayPicker(t, b.dataset.stay));
   const sd = $('#sortDays'); if(sd) sd.onclick = () => sortIntoDays(t, sd);
@@ -1181,20 +1182,6 @@ function renderTripMap(id){
 async function moveItem(t, iid, day){
   const list = itemsOf(t, day).filter(x => x.iid !== iid);
   await bdoc('trips/' + t.id).update({ items: { [iid]: { day, order: list.length ? (list[list.length - 1].order || 0) + 1 : 0 } } }).catch(() => toast('Couldn’t move it'));
-}
-async function setTime(t, iid){
-  const it = (t.items || {})[iid]; if(!it) return;
-  let v = prompt('Start time, like 9:30 or 14:00 (leave empty for no time)', it.time || ''); if(v == null) return; v = v.trim().toLowerCase();
-  let time = '';
-  if(v){ const m = /^(\d{1,2})(?::?(\d{2}))?\s*(am|pm|a|p)?$/.exec(v.replace(/\./, ':')); if(!m){ toast('Use a time like 9:30 or 14:00'); return; }
-    let h = +m[1]; const mi = +(m[2] || 0); if(m[3] && m[3][0] === 'p' && h < 12) h += 12; if(m[3] && m[3][0] === 'a' && h === 12) h = 0;
-    if(h > 23 || mi > 59){ toast('That time doesn’t look right'); return; } time = String(h).padStart(2, '0') + ':' + String(mi).padStart(2, '0'); }
-  const keys = dayKeys(t), day = keys.includes(it.day) ? it.day : '';
-  const list = itemsOf(t, day).filter(x => x.iid !== iid);
-  let at = list.length; if(time){ const j = list.findIndex(x => x.time && x.time > time); if(j >= 0) at = j; else { let last = -1; list.forEach((x, i) => { if(x.time) last = i; }); at = last >= 0 ? last + 1 : list.length; } }
-  list.splice(at, 0, { iid, ...it, time });
-  const patch = {}; list.forEach((x, i) => { patch[x.iid] = { day, order: i }; }); patch[iid].time = time;
-  await bdoc('trips/' + t.id).update({ items: patch }).catch(() => toast('Couldn’t save the time'));
 }
 function wireDrag(t){
   let dragging = '';
@@ -1366,6 +1353,198 @@ let wake = null;
 async function keepAwake(){ try{ if(!wake && navigator.wakeLock) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } }catch{} }
 function releaseWake(){ if(wake){ wake.release().catch(() => {}); wake = null; } }
 document.addEventListener('visibilitychange', () => { if(!document.hidden && route()[2] === 'go') keepAwake(); });
+/* ---------- day planner ----------
+   Each trip item can have a start (time), an end, and booking details (booked, conf, link). Places without an end
+   last as long as their "time needed" says. Travel between stops is estimated from the map positions. */
+const hm = s => { const m = /^(\d{2}):(\d{2})$/.exec(s || ''); return m ? +m[1] * 60 + +m[2] : null; };
+const hhmm = n => { n = ((Math.round(n) % 1440) + 1440) % 1440; return String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0'); };
+const fmtM = m => { m = Math.round(m); if(m < 60) return m + ' min'; const h = Math.floor(m / 60), r = m % 60; return h + ' hr' + (r ? ' ' + r + ' min' : ''); };
+const ceil5 = m => Math.ceil(m / 5) * 5;
+/* "2 hours", "1-2 hours", "45 minutes", "1 hour 30 minutes", "half day" → minutes */
+function durMins(s){
+  s = String(s || '').toLowerCase(); if(!s) return null;
+  if(/full[- ]?day|all[- ]?day|whole day|\b\d+\s*(days?|nights?)\b/.test(s)) return 480;
+  if(/half[- ]?day/.test(s)) return 240;
+  const N = '(\\d+(?:[.,]\\d+)?)', U = '(h|hrs?|hours?|m|mins?|minutes?)\\b', num = x => parseFloat(x.replace(',', '.'));
+  const r = new RegExp(N + '\\s*(?:-|–|—|to)\\s*' + N + '\\s*' + U).exec(s);
+  if(r){ const v = (num(r[1]) + num(r[2])) / 2; return Math.min(720, Math.round(r[3][0] === 'h' ? v * 60 : v)); }
+  let tot = 0; const h = new RegExp(N + '\\s*(?:h|hrs?|hours?)\\b').exec(s), m = new RegExp(N + '\\s*(?:m|mins?|minutes?)\\b').exec(s);
+  if(h) tot += num(h[1]) * 60; if(m) tot += num(m[1]);
+  return tot > 0 ? Math.min(720, Math.round(tot)) : null;
+}
+function itemMins(it, p){ const s = hm(it.time), e = hm(it.end); if(s != null && e != null){ const d = e - s; return d > 0 ? d : d + 1440; } return p ? (durMins(p.duration) ?? 60) : 0; }
+/* A rough guess, not directions: straight-line distance stretched for real roads, walked if it's short */
+function travel(a, b){
+  if(!hasXY(a) || !hasXY(b)) return null;
+  const R = 6371, r = x => x * Math.PI / 180, dl = r(b.lat - a.lat), dn = r(b.lng - a.lng);
+  const km = 2 * R * Math.asin(Math.sqrt(Math.sin(dl / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dn / 2) ** 2)) * 1.3;
+  if(km < 0.15) return { mins: 0, km, mode: 'here' };
+  if(km <= 2) return { mins: Math.max(2, Math.round(km / 4.5 * 60)), km, mode: 'walk' };
+  const mins = km / (km < 15 ? 25 : km < 60 ? 45 : 70) * 60 + 5;
+  return { mins: mins > 10 ? ceil5(mins) : Math.round(mins), km, mode: 'drive' };
+}
+const travelText = tr => `${tr.mode === 'walk' ? '🚶' : '🚗'} ~${fmtM(tr.mins)} ${tr.mode === 'walk' ? 'walk' : 'drive'} · ${tr.km < 10 ? tr.km.toFixed(1) : Math.round(tr.km)} km`;
+const itemTitle = r => r.p ? r.p.title : (r.it.text || 'Note');
+/* The day as a schedule: each stop's start and end (set, or estimated after the one before), the travel to it,
+   free time before it, and a warning when it overlaps the stop before or leaves too little time to get there */
+function dayPlan(t, day){
+  const stops = itemsOf(t, day), morning = startOf(t, day), tonight = stayOf(t, day);
+  const rows = []; let cursor = null, prevPlace = hasXY(morning) ? morning : null, prev = null;
+  stops.forEach((it, n) => {
+    const p = it.placeId ? byId(it.placeId) : null;
+    const tr = p && prevPlace && hasXY(p) && prevPlace.id !== p.id ? travel(prevPlace, p) : null;
+    const mins = itemMins(it, p);
+    let start = hm(it.time), est = false;
+    if(start == null && p){ start = cursor != null ? ceil5(cursor + (tr ? tr.mins : 0)) : 9 * 60; est = true; }
+    const row = { it, p, n, start, end: start != null ? start + mins : null, mins, est, tr };
+    if(start != null && !est && cursor != null && prev && !prev.est){
+      const need = tr ? tr.mins : 0, gap = start - cursor;
+      if(start < cursor) row.warn = `Starts before ${itemTitle(prev)} ends (${hhmm(cursor)})`;
+      else if(gap < need) row.warn = `Only ${fmtM(gap)} to get here from ${itemTitle(prev)}: about ${fmtM(need)} ${tr.mode === 'walk' ? 'on foot' : 'by car'}`;
+      else if(gap - need >= 30) row.free = gap - need;
+    }
+    rows.push(row);
+    if(start != null){ cursor = Math.max(cursor ?? 0, row.end ?? start); prev = row; }
+    if(p && hasXY(p)) prevPlace = p;
+  });
+  const trEnd = tonight && prevPlace && hasXY(tonight) && tonight.id !== prevPlace.id ? travel(prevPlace, tonight) : null;
+  return { rows, morning, tonight, trEnd };
+}
+function bookingBits(it, p){
+  const out = [];
+  if(it.booked) out.push(`<span class="badge ok">✓ Booked${it.conf ? ' · ' + esc(it.conf) : ''}</span>`);
+  else if(p && p.bookAhead) out.push('<span class="badge warn">Book ahead</span>');
+  const link = safeUrl(it.link || '');
+  if(link) out.push(`<a class="small" href="${esc(link)}" target="_blank" rel="noopener">${it.booked ? 'Booking' : 'Tickets'} ↗</a>`);
+  else if(p && safeTourUrl(p.bookUrl) && !it.booked) out.push(`<a class="small" href="${esc(safeTourUrl(p.bookUrl))}" target="_blank" rel="noopener sponsored">Book on Viator ↗</a>`);
+  return out.join('');
+}
+function timelineHTML(t, day, cur){
+  const d = dayPlan(t, day), w = canWrite();
+  const go = tr => tr && tr.mode !== 'here' && tr.mins ? `<li class="tl-go">${esc(travelText(tr))}</li>` : '';
+  return `<ol class="timeline">
+    ${d.morning ? `<li class="tl-stay">🛏️ Starts from <a href="#/p/${esc(d.morning.id)}">${esc(d.morning.title)}</a></li>` : ''}
+    ${d.rows.map(r => `${r.free ? `<li class="tl-free">Free time · ${esc(fmtM(r.free))}</li>` : ''}${go(r.tr)}${r.warn ? `<li class="tl-warn">⚠️ ${esc(r.warn)}</li>` : ''}
+      <li class="tl-item${r.est ? ' est' : ''}${r.it.done ? ' done' : ''}${r.n === cur ? ' cur' : ''}${r.mins ? '' : ' point'}" style="--len:${Math.round(Math.min(240, r.mins * .8))}px">
+        <span class="tl-time">${r.start != null ? `${r.est ? '<i>about</i>' : ''}<b>${hhmm(r.start)}</b>${r.mins ? `<small>${hhmm(r.end)}</small>` : ''}` : '<b>–</b>'}</span>
+        <div class="tl-card"><a class="tl-main" href="#" data-goto="${r.n}">${r.p ? `<span class="mini">${miniHTML(r.p)}</span>` : `<span class="tl-ico">${esc(r.it.icon || '📝')}</span>`}
+          <span class="grow"><b>${r.it.done ? '✓ ' : ''}${esc(itemTitle(r))}</b><small>${esc([r.mins ? fmtM(r.mins) : '', r.p ? (r.p.city || r.p.area) : ''].filter(Boolean).join(' · '))}</small></span></a>
+          ${bookingBits(r.it, r.p) ? `<div class="tl-book">${bookingBits(r.it, r.p)}</div>` : ''}
+        </div>
+        ${w ? `<button class="x tl-edit" type="button" data-edit="${esc(r.it.iid)}" aria-label="Time and booking for ${esc(itemTitle(r))}">✎</button>` : ''}
+      </li>`).join('')}
+    ${go(d.trEnd)}${d.tonight ? `<li class="tl-stay">🛏️ Tonight: <a href="#/p/${esc(d.tonight.id)}">${esc(d.tonight.title)}</a></li>` : ''}
+  </ol>
+  <p class="muted small" style="margin:8px 0 0">“About” times follow on from the stop before. Travel times are rough guesses from the map; tap Directions for the real route.</p>`;
+}
+/* Where a timed item goes in its day: before the first later time, else after the last timed item */
+function slotFor(list, time){
+  if(!time) return list.length;
+  const j = list.findIndex(x => x.time && x.time > time); if(j >= 0) return j;
+  let last = -1; list.forEach((x, i) => { if(x.time) last = i; }); return last >= 0 ? last + 1 : list.length;
+}
+async function saveItem(t, iid, fields){
+  const it = (t.items || {})[iid]; if(!it) return;
+  const keys = dayKeys(t), day = keys.includes(it.day) ? it.day : '', patch = {};
+  if('time' in fields && fields.time !== (it.time || '')){
+    const list = itemsOf(t, day).filter(x => x.iid !== iid); list.splice(slotFor(list, fields.time), 0, { iid });
+    list.forEach((x, i) => { patch[x.iid] = { day, order: i }; }); }
+  patch[iid] = { ...(patch[iid] || {}), ...fields };
+  await bdoc('trips/' + t.id).update({ items: patch });
+}
+/* Notes can say their own time: "Flight 9:40", "Dinner 8pm", "Ferry 10:15-11:30" */
+const TIME_RE = /(\d{1,2})(?::|h)(\d{2})\s*(am|pm|a\.m\.|p\.m\.)?|(\d{1,2})\s*(am|pm|a\.m\.|p\.m\.)/gi;
+function timesIn(s){
+  const hits = []; let m; TIME_RE.lastIndex = 0;
+  while((m = TIME_RE.exec(s)) && hits.length < 2){
+    let h = +(m[1] || m[4]); const mi = +(m[2] || 0), ap = (m[3] || m[5] || '').toLowerCase()[0];
+    if(ap === 'p' && h < 12) h += 12; if(ap === 'a' && h === 12) h = 0;
+    if(h <= 23 && mi <= 59) hits.push({ v: hhmm(h * 60 + mi), at: m.index, len: m[0].length }); }
+  if(!hits.length) return {};
+  const out = { time: hits[0].v };
+  if(hits[1] && /^\s*(?:-|–|—|to|until|till)\s*$/i.test(s.slice(hits[0].at + hits[0].len, hits[1].at))) out.end = hits[1].v;
+  return out;
+}
+const NOTE_ICONS = ['📝', '✈️', '🚆', '⛴️', '🚗', '🏨', '🍽️', '🎟️'];
+const ICON_WORDS = [['✈️', /\b(flights?|fly|flying|airport|plane|boarding|lands?|landing)\b/i], ['🚆', /\b(trains?|rail|metro|subway|tram|station)\b/i], ['⛴️', /\b(ferry|boat|cruise)\b/i],
+  ['🏨', /\b(check[- ]?in|check[- ]?out|hotel|airbnb|hostel)\b/i], ['🍽️', /\b(dinner|lunch|breakfast|brunch|restaurant|reservation|table for)\b/i],
+  ['🚗', /\b(car|drive|driving|rental|taxi|uber|bus|transfer|pick ?up)\b/i], ['🎟️', /\b(tickets?|show|concert|tour|game|match)\b/i]];
+const guessIcon = s => (ICON_WORDS.find(([, re]) => re.test(s)) || ['📝'])[0];
+async function addNote(t, day, text){
+  const tt = timesIn(text), list = itemsOf(t, day), iid = newId('i');
+  list.splice(tt.time ? slotFor(list, tt.time) : list.length, 0, { iid });
+  const patch = {}; list.forEach((x, i) => { patch[x.iid] = { day, order: i }; });
+  Object.assign(patch[iid], { placeId: '', text, icon: guessIcon(text), time: tt.time || '', ...(tt.end ? { end: tt.end } : {}) });
+  await bdoc('trips/' + t.id).update({ items: patch });
+}
+function editItem(t, iid){
+  const it = (t.items || {})[iid]; if(!it || !canWrite()) return;
+  const p = it.placeId ? byId(it.placeId) : null, usual = p ? durMins(p.duration) : null;
+  let icon = it.icon || '📝';
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<form class="panel" role="dialog" aria-modal="true" aria-label="Time and booking" novalidate>
+    <h3>${esc(p ? p.title : it.text || 'Note')}</h3>
+    ${p ? '' : `<label class="f"><span>What</span><input class="inp" id="eiT" maxlength="160" value="${esc(it.text || '')}"></label>
+      <div class="icons" aria-label="Icon">${NOTE_ICONS.map(c => `<button type="button" class="ico" data-ico="${c}" aria-pressed="${icon === c}">${c}</button>`).join('')}</div>`}
+    <div class="formgrid"><label class="f"><span>Starts</span><input class="inp" type="time" id="eiS" value="${esc(it.time || '')}"></label>
+      <label class="f"><span>Ends</span><input class="inp" type="time" id="eiE" value="${esc(it.end || '')}"></label></div>
+    <p class="muted small" id="eiHint" style="margin:-4px 0 0"></p>
+    <label class="row small" style="gap:8px"><input type="checkbox" id="eiB" ${it.booked ? 'checked' : ''}> Booked</label>
+    <div class="formgrid"><label class="f"><span>Confirmation number</span><input class="inp" id="eiC" maxlength="60" autocomplete="off" value="${esc(it.conf || '')}"></label>
+      <label class="f"><span>Booking or ticket link</span><input class="inp" id="eiL" type="url" maxlength="500" placeholder="https://…" value="${esc(it.link || '')}"></label></div>
+    <p class="muted small" style="margin:0">Booking details are only for people in your trip book. A shared trip link never shows them.</p>
+    <div class="row"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-n>Cancel</button>${it.time ? '<button class="btn ghost" type="button" id="eiClr" style="margin-left:auto">Clear time</button>' : ''}</div></form>`;
+  document.body.append(m);
+  const $m = s => m.querySelector(s), close = () => { m.remove(); document.removeEventListener('keydown', key); };
+  const key = e => { if(e.key === 'Escape') close(); }; document.addEventListener('keydown', key);
+  m.onclick = e => { if(e.target === m || e.target.closest('[data-n]')) close();
+    const b = e.target.closest('[data-ico]'); if(b){ icon = b.dataset.ico; m.querySelectorAll('[data-ico]').forEach(x => x.setAttribute('aria-pressed', x === b)); } };
+  const hint = () => { const s = hm($m('#eiS').value), e = hm($m('#eiE').value);
+    $m('#eiHint').textContent = s != null && e != null ? 'Takes ' + fmtM(e > s ? e - s : e - s + 1440) + '.'
+      : s != null && usual ? `No end time: it’s planned to end about ${hhmm(s + usual)}, from the usual ${fmtM(usual)} here.`
+      : s == null ? 'No start time: the day planner fits it in after the stop before.' : ''; };
+  $m('#eiS').oninput = $m('#eiE').oninput = hint; hint();
+  const clr = $m('#eiClr'); if(clr) clr.onclick = async () => { close(); await saveItem(t, iid, { time: '', end: '' }).catch(() => toast('Couldn’t save')); };
+  $m('form').onsubmit = async e => { e.preventDefault();
+    const s = $m('#eiS').value, en = $m('#eiE').value, conf = $m('#eiC').value.trim().slice(0, 60), raw = $m('#eiL').value.trim(), link = raw ? safeUrl(raw) : '';
+    if(en && !s){ toast('Add a start time too'); $m('#eiS').focus(); return; }
+    if(raw && !link){ toast('That link doesn’t look right'); $m('#eiL').focus(); return; }
+    const fields = { time: s || '', end: s && en && en !== s ? en : '', booked: $m('#eiB').checked || !!conf, conf, link };
+    if(!p){ const txt = $m('#eiT').value.trim(); if(!txt){ toast('Write what it is'); $m('#eiT').focus(); return; } fields.text = txt.slice(0, 160); fields.icon = icon; }
+    close(); await saveItem(t, iid, fields).then(() => toast('Saved')).catch(() => toast('Couldn’t save'));
+  };
+  ($m('#eiT') || $m('#eiS')).focus();
+}
+/* Calendar file (.ics): timed stops become events at local time; untimed places become one all-day reminder per day */
+function icsFor(t, days){
+  const enc = new TextEncoder(), x = s => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+  const fold = l => { const out = []; let cur = '', n = 0; for(const c of Array.from(l)){ const b = enc.encode(c).length; if(n + b > (out.length ? 74 : 75)){ out.push(cur); cur = ''; n = 0; } cur += c; n += b; } out.push(cur); return out.join('\r\n '); };
+  const pad = n => String(n).padStart(2, '0'), at = (k, mins) => { const d = new Date(k + 'T00:00:00'); d.setMinutes(mins); return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`; };
+  const date = (k, add) => { const d = new Date(k + 'T00:00:00'); d.setDate(d.getDate() + (add || 0)); return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`; };
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const ev = [];
+  for(const k of days){ if(!fromIso(k)) continue;
+    const d = dayPlan(t, k), loose = [];
+    for(const r of d.rows){
+      if(!r.it.time){ if(r.p) loose.push(r.p.title); continue; }
+      const end = r.mins ? r.start + r.mins : r.start + 30, link = safeUrl(r.it.link || '') || (r.p && safeTourUrl(r.p.bookUrl)) || '';
+      const desc = [r.p && r.p.summary, r.it.booked ? 'Booked' + (r.it.conf ? ': ' + r.it.conf : '') : '', link, `${t.name || 'Trip'}, planned in Next Stop`].filter(Boolean).join('\n');
+      ev.push(['BEGIN:VEVENT', `UID:${r.it.iid}-${k}@nextstop`, `DTSTAMP:${stamp}`, `DTSTART:${at(k, r.start)}`, `DTEND:${at(k, end)}`,
+        `SUMMARY:${x((r.p ? '' : (r.it.icon && r.it.icon !== '📝' ? r.it.icon + ' ' : '')) + itemTitle(r))}`,
+        r.p ? `LOCATION:${x(r.p.address || [r.p.title, r.p.city, r.p.country].filter(Boolean).join(', '))}` : '', `DESCRIPTION:${x(desc)}`, link ? `URL:${x(link)}` : '', 'END:VEVENT'].filter(Boolean)); }
+    if(loose.length) ev.push(['BEGIN:VEVENT', `UID:day-${t.id}-${k}@nextstop`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${date(k)}`, `DTEND;VALUE=DATE:${date(k, 1)}`,
+      `SUMMARY:${x(`${dayLabel(t, k)}: ${loose.join(', ')}`)}`, `DESCRIPTION:${x(`${t.name || 'Trip'}, planned in Next Stop`)}`, 'TRANSP:TRANSPARENT', 'END:VEVENT']);
+  }
+  if(!ev.length) return '';
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Next Stop//Trip planner//EN', 'CALSCALE:GREGORIAN', `X-WR-CALNAME:${x(t.name || 'Trip')}`, ...ev.flat(), 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n';
+}
+function downloadIcs(t, days, label){
+  const txt = icsFor(t, days); if(!txt){ toast('Nothing on these days yet'); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/calendar;charset=utf-8' }));
+  a.download = (String(t.name || 'trip').replace(/[^\w -]+/g, '').trim() || 'trip') + (label ? ' ' + label : '') + '.ics';
+  document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  toast('Calendar file ready: open it to add the events');
+}
 function renderGo(id, dayArg){
   const t = tripById(id); if(!t) return notFoundTrip();
   const keys = dayKeys(t), today = todayIso();
@@ -1382,8 +1561,9 @@ function renderGo(id, dayArg){
     <article class="stop">
       ${p ? thumbHTML(p, true) : ''}
       <div class="sb">
-        <div class="row" style="justify-content:space-between"><span class="muted small">Stop ${i + 1} of ${stops.length}</span>${it.time ? `<span class="when">${esc(it.time)}</span>` : ''}</div>
-        <h2>${esc(p ? p.title : it.text || 'Note')}</h2>
+        <div class="row" style="justify-content:space-between"><span class="muted small">Stop ${i + 1} of ${stops.length}</span>${it.time ? `<span class="when">${esc(it.time)}${it.end ? '–' + esc(it.end) : ''}</span>` : ''}</div>
+        <h2>${p ? '' : esc((it.icon || '📝') + ' ')}${esc(p ? p.title : it.text || 'Note')}</h2>
+        ${bookingBits(it, p) || w ? `<div class="row tl-book">${bookingBits(it, p)}${w ? `<button class="btn small ghost" type="button" data-edit="${esc(it.iid)}">✎ Time &amp; booking</button>` : ''}</div>` : ''}
         ${p ? `<div class="where">${esc(whereOf(p))}</div>${p.summary ? `<p style="margin:0">${esc(p.summary)}</p>` : ''}
           <div class="facts" style="margin:0">${[['Time needed', p.duration], ['Hours', p.hours], ['Cost', [p.cost, p.costNote].filter(Boolean).join(' · ')]].filter(x => x[1]).map(([k, v]) => `<span class="fact"><b>${k}</b>${esc(v)}</span>`).join('')}${p.bookAhead ? `<span class="fact warn"><b>Booking</b>${esc(p.bookingNote || 'Book ahead')}</span>` : ''}</div>
           ${(p.tips || []).length ? `<ul style="margin:0;padding-left:1.1em">${p.tips.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
@@ -1392,14 +1572,17 @@ function renderGo(id, dayArg){
         <div class="stopnav"><button class="btn" type="button" id="prev" ${i === 0 ? 'disabled' : ''}>← Previous</button><button class="btn sea" type="button" id="next" ${i >= stops.length - 1 ? 'disabled' : ''}>Next stop →</button></div>
       </div>
     </article>
-    <section><div class="sechead"><h2 style="font-size:1.2rem">The whole day</h2>${routePlaces.length > 1 ? `<a class="btn small" href="${esc(routeUrl(routePlaces))}" target="_blank" rel="noopener">Route in Maps ↗</a>` : ''}</div>
-      ${tonight || morning ? `<p class="muted small" style="margin:-4px 0 10px">${morning ? `Starts from 🛏️ ${esc(morning.title)}` : ''}${morning && tonight ? ' · ' : ''}${tonight ? `Tonight: 🛏️ <a href="#/p/${esc(tonight.id)}">${esc(tonight.title)}</a>` : ''}</p>` : ''}
-      <ol class="stoplist">${stops.map((s, n) => { const sp = s.placeId ? byId(s.placeId) : null; return `<li class="${s.done ? 'done' : ''}"><a href="#" data-goto="${n}" ${n === i ? 'aria-current="true"' : ''}><span class="n">${s.done ? '✓' : n + 1}</span><span class="grow"><b>${esc(sp ? sp.title : s.text || 'Note')}</b>${s.time ? ` <span class="muted small">${esc(s.time)}</span>` : ''}</span></a></li>`; }).join('')}</ol></section>`}
+    <section><div class="sechead"><h2 style="font-size:1.2rem">The whole day</h2><div class="row">${routePlaces.length > 1 ? `<a class="btn small" href="${esc(routeUrl(routePlaces))}" target="_blank" rel="noopener">Route in Maps ↗</a>` : ''}${fromIso(day) ? `<button class="btn small" type="button" id="calDay">📅 Add day to calendar</button>` : ''}</div></div>
+      ${timelineHTML(t, day, i)}</section>`}
+    ${keys.some(fromIso) ? `<p class="center"><button class="btn small ghost" type="button" id="calTrip">📅 Add the whole trip to my calendar</button></p>` : ''}
   </div>`;
   keepAwake();
   const go = n => { state.stop[key] = n; render(); window.scrollTo(0, 0); };
   const pv = $('#prev'), nx = $('#next'); if(pv) pv.onclick = () => go(i - 1); if(nx) nx.onclick = () => go(i + 1);
   view.querySelectorAll('[data-goto]').forEach(a => a.onclick = e => { e.preventDefault(); go(+a.dataset.goto); });
+  view.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => editItem(t, b.dataset.edit));
+  const cd = $('#calDay'); if(cd) cd.onclick = () => downloadIcs(t, [day], dayLabel(t, day));
+  const ct = $('#calTrip'); if(ct) ct.onclick = () => downloadIcs(t, keys, '');
   const dc = $('#doneCk'); if(dc) dc.onchange = async () => { await bdoc('trips/' + id).update({ items: { [it.iid]: { done: dc.checked } } }).catch(() => toast('Couldn’t save')); if(dc.checked && i < stops.length - 1) go(i + 1); };
 }
 
