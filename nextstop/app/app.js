@@ -88,9 +88,9 @@ function tripNeeds(t){
 }
 const dayLabel = (t, k) => { const i = dayKeys(t).indexOf(k); if(i < 0) return noDays(t) ? 'Things to do' : 'Not scheduled'; return 'Day ' + (i + 1) + (fromIso(k) ? ' · ' + fmt(k) : ''); };
 function tripDates(t){
-  if(t.start && t.end) return fmt(t.start, { month: 'short', day: 'numeric' }) + ' – ' + fmt(t.end, { month: 'short', day: 'numeric', year: 'numeric' }) + ' · ' + (daysBetween(t.start, t.end) + 1) + ' days';
+  if(t.start && t.end) return fmt(t.start, { month: 'short', day: 'numeric' }) + ' – ' + fmt(t.end, { month: 'short', day: 'numeric', year: 'numeric' }) + ' · ' + (t.end === t.start ? '1 day' : (daysBetween(t.start, t.end) + 1) + ' days');
   if(t.start) return 'From ' + fmt(t.start, { month: 'short', day: 'numeric', year: 'numeric' });
-  return noDays(t) ? 'No dates or days yet' : dayKeys(t).length + ' days · dates not set';
+  return noDays(t) ? 'No dates or days yet' : dayKeys(t).length + (dayKeys(t).length === 1 ? ' day' : ' days') + ' · dates not set';
 }
 /* A maybe trip is one you're still deciding on. You plan it like any trip (days, Sort into days, Plan day, notes),
    but it stays out of Coming up, has no countdown and no calendar file until you make it official. */
@@ -1143,6 +1143,7 @@ function tripHead(t, sub){
   return `<div class="backbar">${isMaybe(t) ? '<a class="btn small" href="#/plan">← Planning</a>' : '<a class="btn small" href="#/trips">← Trips</a>'}</div>
   <div class="triphead"><div>${isMaybe(t) ? '<span class="maybetag">Planning · not a trip yet</span>' : ''}<h1>${esc(t.name || 'Trip')}</h1><div class="muted">${esc([t.destination, tripDates(t)].filter(Boolean).join(' · '))}${cd ? ` · <span class="countdown">${esc(cd)}</span>` : ''}</div></div>
     <div class="row">${isMaybe(t) && canWrite() ? `<button class="btn small primary" type="button" data-official="${esc(t.id)}">✈️ Make it a trip</button>` : ''}${canWrite() ? `<button class="btn small" type="button" data-sharetrip="${esc(t.id)}">🔗 Share</button>` : ''}${isMaybe(t) ? `<a class="btn small" href="#/compare/${esc([t.id, ...state.trips.filter(x => isMaybe(x) && x.id !== t.id).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 1).map(x => x.id)].join(','))}">⇄ Compare</a>` : ''}${!isMaybe(t) && dayKeys(t).some(fromIso) && Object.values(t.items || {}).some(Boolean) ? `<button class="btn small" type="button" data-caltrip="${esc(t.id)}" title="Download a calendar file with the trip's times and bookings">📅 Calendar</button>` : ''}${!isMaybe(t) && canWrite() && state.sample ? `<button class="btn small" type="button" data-importbk="${esc(t.id)}" title="Add flights, hotels, tours and tables from your confirmation emails">📥 Import bookings</button>` : ''}${canWrite() ? `<a class="btn small" href="#/t/${esc(t.id)}/edit">${isMaybe(t) ? 'Edit' : 'Edit trip'}</a>` : ''}</div></div>
+  ${sub !== 'go' && !isMaybe(t) ? liveStrip(t) : ''}
   <nav class="subtabs" aria-label="Trip sections"><a href="#/t/${esc(t.id)}" ${sub === 'plan' ? 'aria-current="page"' : ''}>${isMaybe(t) && noDays(t) ? 'Ideas' : 'Plan'}</a>${isMaybe(t) && !npack.length ? '' : `<a href="#/t/${esc(t.id)}/pack" ${sub === 'pack' ? 'aria-current="page"' : ''}>Packing${npack.length ? ' · ' + done + '/' + npack.length : ''}</a>`}${isMaybe(t) && !nCost ? '' : `<a href="#/t/${esc(t.id)}/costs" ${sub === 'costs' ? 'aria-current="page"' : ''}>Costs${nCost ? ' · ' + esc(money(spentOn, t.currency || guessCurrency(t))) : ''}</a>`}<a href="#/t/${esc(t.id)}/map" ${sub === 'map' ? 'aria-current="page"' : ''}>Map</a>${noDays(t) ? '' : `<a href="#/t/${esc(t.id)}/go" ${sub === 'go' ? 'aria-current="page"' : ''}>On the day</a>`}${isMaybe(t) ? '' : `<a href="#/t/${esc(t.id)}/journal" ${sub === 'journal' ? 'aria-current="page"' : ''}>Journal${nJournal ? ' · ' + nJournal : ''}</a>`}</nav>`;
 }
 const notFoundTrip = () => { view.innerHTML = '<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div><p class="status">This trip isn’t here anymore.</p>'; };
@@ -2437,19 +2438,93 @@ function downloadIcs(t, days, label){
   document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
   toast('Calendar file ready: open it to add the events');
 }
+/* ---------- the live day ----------
+   On a trip's day, On the day follows the clock: what you're at now, what's next, when to leave for it, and a warning
+   when you're running late for something with a set time. Ticking Done moves it on. Times come from the day planner,
+   so a stop without a set time is "about"; travel is the same rough guess as the timeline, from the stop you're at,
+   or from where you are when you've turned that on. */
+const nowMins = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; };
+const LIVE_LOC = 'ns:liveLoc';
+const liveLocOn = () => { try{ return localStorage.getItem(LIVE_LOC) === '1'; }catch{ return false; } };
+function wantHere(){
+  if(!liveLocOn() || !navigator.geolocation || wantHere.busy) return;
+  if(state.here && Date.now() - state.here.at < 120000) return;
+  wantHere.busy = true;
+  navigator.geolocation.getCurrentPosition(pos => { wantHere.busy = false; state.here = { lat: pos.coords.latitude, lng: pos.coords.longitude, at: Date.now() }; state.hereErr = ''; schedule(); },
+    err => { wantHere.busy = false; state.here = null; state.hereErr = err && err.code === 1 ? 'denied' : 'unavailable'; if(err && err.code === 1){ try{ localStorage.removeItem(LIVE_LOC); }catch{} } schedule(); },
+    { enableHighAccuracy: false, maximumAge: 60000, timeout: 15000 });
+}
+function liveDay(t, day){
+  if(isMaybe(t) || !day || day !== todayIso()) return null;
+  const d = dayPlan(t, day), now = nowMins(), rows = d.rows.filter(r => r.start != null), open = rows.filter(r => !r.it.done);
+  const cur = open.find(r => r.mins && r.start <= now && now < r.end) || null;
+  const later = open.filter(r => r.n > (cur ? cur.n : -1) && r.start > now);
+  const next = later[0] || null, fixed = later.find(r => !r.est) || null;
+  const out = { cur, next, fixed: fixed && fixed !== next ? fixed : null, tonight: d.tonight, first: !!next && !cur && !rows.some(r => r.start <= now), focus: (cur || next || {}).n ?? null };
+  if(next && next.p){
+    const before = [...d.rows].reverse().find(r => r.n < next.n && r.p && hasXY(r.p));
+    let from = cur && hasXY(cur.p) ? cur.p : before ? before.p : hasXY(d.morning) ? d.morning : null;
+    if(liveLocOn() && state.here && !cur){ const tr = travel(state.here, next.p); if(tr && tr.km < 150){ from = { ...state.here, title: 'where you are' }; out.fromHere = true; } else if(tr) out.far = true; }
+    const tr = from && from.id !== next.p.id ? travel(from, next.p) : null;
+    out.tr = tr && tr.mode !== 'here' ? tr : null;
+  }
+  if(next){ out.leaveBy = next.start - (out.tr ? out.tr.mins : 0); out.leaveIn = Math.round(out.leaveBy - now); }
+  return out;
+}
+function liveHTML(t, day, L){
+  const at = r => `${r.est ? 'about ' : ''}${hhmm(r.start)}`, name = r => esc(itemTitle(r)), w = canWrite();
+  const now = new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  let pill = '', lead = '', body = '', acts = '';
+  if(L.cur) lead = `<p class="lv-now"><span class="lv-dot" aria-hidden="true"></span>Now at <b>${name(L.cur)}</b>, until ${at({ ...L.cur, start: L.cur.end })}</p>`;
+  if(L.next){
+    const n = L.next, late = n.est ? 0 : -L.leaveIn, tr = L.tr;
+    if(!n.est){ pill = late > 0 ? `<span class="lv-pill late">Running ${esc(fmtM(late))} late</span>` : L.leaveIn <= 20 ? `<span class="lv-pill soon">${L.leaveIn <= 0 ? 'Leave now' : 'Leave in ' + esc(fmtM(L.leaveIn))}</span>` : '<span class="lv-pill ok">On time</span>'; }
+    body = `<p class="lv-next"><small>${L.first ? 'First' : L.cur ? 'After this' : 'Next'}</small><b>${name(n)}</b> at ${at(n)}${n.it.booked ? ' · ✓ Booked' : ''}</p>
+      ${tr ? `<p class="lv-go">${esc(travelText({ ...tr, from: L.fromHere ? 'where you are' : '' }))} · <b>leave ${late > 0 ? 'now' : 'by ' + hhmm(L.leaveBy)}</b></p>` : ''}
+      ${late > 0 ? `<p class="lv-warn">To make ${hhmm(n.start)} you’d have needed to leave at ${hhmm(L.leaveBy)}.${n.it.booked ? ' It’s booked: if you can’t make it, check the booking for what to do.' : ''}</p>` : ''}
+      ${L.fixed ? `<p class="muted small" style="margin:0">Then <b>${name(L.fixed)}</b> at ${hhmm(L.fixed.start)}${L.fixed.it.booked ? ' (booked)' : ''}.</p>` : ''}`;
+    acts = `${n.p ? `<a class="btn ${late > 0 || (!n.est && L.leaveIn <= 20) ? 'primary' : 'sea'} small" href="${esc(dirUrl(n.p))}" target="_blank" rel="noopener">Directions ↗</a>` : ''}${L.cur && w ? `<button class="btn small" type="button" data-livedone="${esc(L.cur.it.iid)}">✓ Done here</button>` : ''}`;
+  } else if(L.cur){
+    body = `<p class="lv-next"><small>After this</small>Nothing else with a time today.</p>`;
+    acts = w ? `<button class="btn small" type="button" data-livedone="${esc(L.cur.it.iid)}">✓ Done here</button>` : '';
+  } else {
+    body = `<p class="lv-next"><small>That’s the plan for today</small>${L.tonight ? `Tonight: <b>${esc(L.tonight.title)}</b>` : 'Nothing else is planned.'}</p>`;
+    acts = L.tonight ? `<a class="btn sea small" href="${esc(dirUrl(L.tonight))}" target="_blank" rel="noopener">Directions to ${esc(L.tonight.title)} ↗</a>` : '';
+    if(w && !isMaybe(t)) acts += `<button class="btn small" type="button" data-jnew="${esc(day)}">📔 Add to journal</button>`;
+  }
+  const loc = !navigator.geolocation ? '' : liveLocOn()
+    ? `<button class="linkbtn small" type="button" id="liveLoc">${L.fromHere ? '📍 Using where you are' : L.far ? '📍 You’re far from today’s places, so times are from the last stop' : state.hereErr ? '📍 Couldn’t find where you are' : '📍 Finding where you are…'} · Turn off</button>`
+    : state.hereErr === 'denied' ? '<span class="muted small">📍 Location is blocked for this site in your browser settings.</span>'
+    : (L.next && L.next.p && !L.cur ? '<button class="linkbtn small" type="button" id="liveLoc">📍 Time it from where I am</button>' : '');
+  return `<section class="live${L.next && !L.next.est && L.leaveIn < 0 ? ' is-late' : ''}" aria-live="polite"><div class="lv-head"><span class="lv-clock">Today · ${esc(now)}</span>${pill}</div>${lead}${body}
+    ${acts ? `<div class="row">${acts}</div>` : ''}${loc ? `<div class="lv-loc">${loc}</div>` : ''}</section>`;
+}
+/* the one-line version on the trip's other tabs while the trip is on */
+function liveStrip(t){
+  const day = todayIso(); if(!dayKeys(t).includes(day)) return '';
+  const L = liveDay(t, day); if(!L) return '';
+  const txt = L.next ? `${L.cur ? 'After ' + esc(itemTitle(L.cur)) + ': ' : 'Next: '}<b>${esc(itemTitle(L.next))}</b> at ${L.next.est ? 'about ' : ''}${hhmm(L.next.start)}${L.tr ? ` · leave ${L.leaveIn <= 0 && !L.next.est ? 'now' : 'by ' + hhmm(L.leaveBy)}` : ''}`
+    : L.cur ? `Now: <b>${esc(itemTitle(L.cur))}</b>` : itemsOf(t, day).length ? 'That’s today’s plan done' : '';
+  if(!txt) return '';
+  return `<a class="livestrip${L.next && !L.next.est && L.leaveIn < 0 ? ' is-late' : ''}" href="#/t/${esc(t.id)}/go/${esc(day)}"><span class="lv-dot" aria-hidden="true"></span><span>${txt}</span><span class="lv-more">On the day →</span></a>`;
+}
+
 function renderGo(id, dayArg){
   const t = tripById(id); if(!t) return notFoundTrip();
   if(noDays(t)){ view.innerHTML = tripHead(t, 'go') + `<div class="empty"><h2>No days yet</h2><p>On the day follows a trip day by day. <a href="#/t/${esc(id)}">Split the trip into days</a> on the Plan tab first.</p></div>`; return; }
   const keys = dayKeys(t), today = todayIso();
   const day = keys.includes(dayArg) ? dayArg : keys.includes(today) ? today : (keys.find(k => itemsOf(t, k).length) || keys[0]);
-  const stops = itemsOf(t, day); const key = id + '|' + day;
-  let i = Math.min(state.stop[key] || 0, Math.max(0, stops.length - 1)); state.stop[key] = i;
+  const stops = itemsOf(t, day); const key = id + '|' + day, L = liveDay(t, day);
+  if(L) wantHere();
+  /* on the day itself the stop shown follows the clock, until you pick one */
+  const i = Math.min(state.stop[key] ?? (L && L.focus != null ? L.focus : 0), Math.max(0, stops.length - 1));
   const it = stops[i], p = it && it.placeId ? byId(it.placeId) : null, w = canWrite();
   const placesOfDay = stops.map(s => s.placeId && byId(s.placeId)).filter(Boolean);
   const morning = startOf(t, day), tonight = stayOf(t, day);
   const routePlaces = [...(morning ? [morning] : []), ...placesOfDay, ...(tonight && (!morning || tonight.id !== morning.id || placesOfDay.length) ? [tonight] : [])];
   view.innerHTML = tripHead(t, 'go') + `<div class="goday">
     <nav class="daypick" aria-label="Days">${keys.map((k, n) => `<a href="#/t/${esc(id)}/go/${esc(k)}" ${k === day ? 'aria-current="page"' : ''}>Day ${n + 1}${fromIso(k) ? `<small>${esc(fmt(k, { weekday: 'short', day: 'numeric' }))}</small>` : ''}</a>`).join('')}</nav>
+    ${L && stops.length ? liveHTML(t, day, L) : ''}
     ${!stops.length ? `<div class="empty"><h2>Nothing planned for ${esc(dayLabel(t, day))}</h2><p>${w ? `Add places on the <a href="#/t/${esc(id)}">Plan</a> tab.` : 'Nothing here yet.'}</p>${w && !isMaybe(t) ? `<button class="btn" type="button" data-jnew="${esc(day)}">📔 Add to journal</button>` : ''}</div>` : `
     <article class="stop">
       ${p ? thumbHTML(p, true) : ''}
@@ -2476,6 +2551,9 @@ function renderGo(id, dayArg){
   view.querySelectorAll('[data-sorttime]').forEach(b => b.onclick = () => sortByTime(t, b.dataset.sorttime));
   view.querySelectorAll('[data-planday]').forEach(b => b.onclick = () => planDay(t, b.dataset.planday, b));
   const cd = $('#calDay'); if(cd) cd.onclick = () => downloadIcs(t, [day], dayLabel(t, day));
+  view.querySelectorAll('[data-livedone]').forEach(b => b.onclick = () => { b.disabled = true; delete state.stop[key];
+    bdoc('trips/' + id).update({ items: { [b.dataset.livedone]: { done: true } } }).catch(() => toast('Couldn’t save')); });
+  const ll = $('#liveLoc'); if(ll) ll.onclick = () => { try{ if(liveLocOn()){ localStorage.removeItem(LIVE_LOC); state.here = null; } else { localStorage.setItem(LIVE_LOC, '1'); state.hereErr = ''; } }catch{} if(liveLocOn()) wantHere(); render(); };
   const dc = $('#doneCk'); if(dc) dc.onchange = async () => { await bdoc('trips/' + id).update({ items: { [it.iid]: { done: dc.checked } } }).catch(() => toast('Couldn’t save')); if(dc.checked && i < stops.length - 1) go(i + 1); };
 }
 
@@ -2499,6 +2577,9 @@ async function start(){
   window.addEventListener('ns-online', async () => { state.offline = false; const s = state.offSample || await window.NextStopWeb.recheckClaude().catch(() => null); state.offSample = null; state.sample = s || null; state.claude = s ? 'on' : 'off'; schedule(); });
   $('#acctBtn').onclick = $('#bnAcct').onclick = () => window.NextStopWeb.openAccount();
   $('#shareBtn').onclick = () => window.NextStopWeb.openShare();
+  /* the live day moves on with the clock: redraw a trip that's happening today once a minute */
+  setInterval(() => { const r = route(), t = r[0] === 't' && tripById(r[1]);
+    if(t && !isMaybe(t) && ['go', 'journal', 'pack', 'costs', undefined].includes(r[2]) && dayKeys(t).includes(todayIso()) && !document.hidden && !document.querySelector('.modal')) schedule(); }, 60000);
   view.addEventListener('click', e => { const b = e.target.closest('[data-sharetrip]'); if(b){ const t = tripById(b.dataset.sharetrip); if(t) shareTrip(t); } });
   view.addEventListener('click', async e => { const b = e.target.closest('[data-official]'); if(!b) return; const t = tripById(b.dataset.official); if(!t) return;
     if(!t.start){ location.hash = '#/t/' + t.id + '/edit?official=1'; return; }

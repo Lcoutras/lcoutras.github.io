@@ -33,9 +33,9 @@ function dayKeys(t){
   const n = Math.max(1, Math.min(30, Number(t.nDays) || 3)); return Array.from({ length: n }, (_, i) => 'd' + (i + 1));
 }
 function tripDates(t){
-  if(t.start && t.end) return fmt(t.start, { month: 'short', day: 'numeric' }) + ' – ' + fmt(t.end, { month: 'short', day: 'numeric', year: 'numeric' }) + ' · ' + (daysBetween(t.start, t.end) + 1) + ' days';
+  if(t.start && t.end) return fmt(t.start, { month: 'short', day: 'numeric' }) + ' – ' + fmt(t.end, { month: 'short', day: 'numeric', year: 'numeric' }) + ' · ' + (t.end === t.start ? '1 day' : (daysBetween(t.start, t.end) + 1) + ' days');
   if(t.start) return 'From ' + fmt(t.start, { month: 'short', day: 'numeric', year: 'numeric' });
-  return dayKeys(t).length ? dayKeys(t).length + ' days' : 'No dates or days yet';
+  return dayKeys(t).length ? dayKeys(t).length + (dayKeys(t).length === 1 ? ' day' : ' days') : 'No dates or days yet';
 }
 
 async function rpc(fn, args){
