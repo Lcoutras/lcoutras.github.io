@@ -10,6 +10,14 @@
     set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch{} },
     del(k){ try{ localStorage.removeItem(k); }catch{} }
   };
+  /* a small IndexedDB key-value store (photos, and the copy of your book kept for when you're offline) */
+  function makeStore(name, st){ let dbp = null;
+    const open = () => dbp || (dbp = new Promise(res => { try{ const r = indexedDB.open(name, 1); r.onupgradeneeded = () => r.result.createObjectStore(st); r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); res(r.result); }; r.onerror = () => res(null); r.onblocked = () => res(null); }catch{ res(null); } }));
+    return {
+      async get(id){ const d = await open(); if(!d) return null; return new Promise(res => { try{ const q = d.transaction(st).objectStore(st).get(id); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }catch{ res(null); } }); },
+      async set(id, v){ const d = await open(); if(!d) return; try{ d.transaction(st, 'readwrite').objectStore(st).put(v, id); }catch{} },
+      async wipe(){ try{ const d = await open(); if(d){ await new Promise(res => { try{ const tx = d.transaction(st, 'readwrite'); tx.objectStore(st).clear(); tx.oncomplete = tx.onerror = tx.onabort = () => res(); }catch{ res(); } }); } }catch{} }
+    }; }
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const realFetch = window.fetch.bind(window);
 
@@ -25,6 +33,9 @@
   { const SK = ['title', 'text', 'url'], sh = SK.map(k => String(url.searchParams.get(k) || '').trim()).filter(Boolean);
     if(sh.length){ LS.set('ns:shared', { text: [...new Set(sh)].join('\n').slice(0, 6000), at: Date.now() }); SK.forEach(k => url.searchParams.delete(k)); history.replaceState(null, '', url.pathname + url.search + url.hash); } }
 
+  /* the app's own files are kept on the device, so it opens with no connection (sw.js) */
+  if('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+
   /* ---------- the session ---------- */
   let session = LS.get('ns:session', null);
   let oauthError = '';
@@ -37,6 +48,7 @@
     } else oauthError = (q.get('error_description') || 'Sign-in didn’t finish.').replace(/\+/g, ' ');
     history.replaceState(null, '', location.pathname + location.search);   /* never leave tokens in the address bar */
   })();
+  const tokenUser = () => { let id = ''; try{ id = JSON.parse(atob(session.access_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub || ''; }catch{} return id || (session && session.user && session.user.id) || ''; };
   const saveSession = s => { session = s; if(s) LS.set('ns:session', s); else LS.del('ns:session'); };
   const gotrue = async (path, body, method = 'POST', token) => {
     const headers = { 'Content-Type': 'application/json', apikey: CFG.supabaseKey };
@@ -55,7 +67,7 @@
     if(!session.refresh_token) return force ? '' : session.access_token;
     refreshing = refreshing || gotrue('token?grant_type=refresh_token', { refresh_token: session.refresh_token })
       .then(o => { saveSession({ ...toSession(o), user: o.user || session.user }); return session.access_token; })
-      .catch(e => { if(e.status === 400 || e.status === 401 || e.status === 403){ saveSession(null); } return ''; })
+      .catch(e => { if(e.status === 400 || e.status === 401 || e.status === 403){ saveSession(null); return ''; } return null; })   /* null: no connection, so try again later */
       .finally(() => { refreshing = null; });
     return refreshing;
   }
@@ -64,13 +76,14 @@
   let signedOutHandler = () => {};
   async function rpc(fn, args, retried){
     const token = await freshToken(false);
+    if(token === null) throw { code: 'unavailable', message: 'No connection' };
     if(!token){ signedOutHandler(); throw { code: 'not_granted', message: 'Please sign in again.' }; }
     let res;
     try{ res = await realFetch(API + fn, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: CFG.supabaseKey, Authorization: 'Bearer ' + token }, body: JSON.stringify(args || {}) }); }
     catch{ throw { code: 'unavailable', message: 'No connection' }; }
     if(!res.ok){
       let body = {}; try{ body = await res.json(); }catch{}
-      if((res.status === 401 || /not_signed_in|JWT/i.test(body.message || '')) && !retried){ const t = await freshToken(true); if(t) return rpc(fn, args, true); saveSession(null); signedOutHandler(); throw { code: 'not_granted', message: 'Please sign in again.' }; }
+      if((res.status === 401 || /not_signed_in|JWT/i.test(body.message || '')) && !retried){ const t = await freshToken(true); if(t) return rpc(fn, args, true); if(t === null) throw { code: 'unavailable', message: 'No connection' }; saveSession(null); signedOutHandler(); throw { code: 'not_granted', message: 'Please sign in again.' }; }
       throw { code: res.status >= 500 ? 'unavailable' : 'invalid_argument', message: body.message || ('HTTP ' + res.status) };
     }
     const t = await res.text(); return t ? JSON.parse(t) : null;
@@ -102,21 +115,74 @@
     return { docs, size: docs.length, metadata: { fromCache: !!fromCache }, docChanges: () => [] };
   }
   function notify(paths){
+    saveSoon();
     const parents = new Set([...paths].map(parentOf));
     for(const s of subs){
       if(s.kind === 'doc' && paths.has(s.path)) s.fn(snapDoc(s.path));
       if(s.kind === 'col' && parents.has(s.path)) s.fn(snapCol(s.path, s.order, s.lim, s.filters));
     }
   }
+  /* ---------- offline ----------
+     A copy of the open book is kept on this device (IndexedDB), so with no connection the app opens and shows your
+     ideas and trips as they were last seen. Changes made offline wait in an outbox, in order, and are sent as soon as
+     the connection is back; until then they show straight away on this device. */
+  const dataStore = makeStore('nextstop-data', 'd');
+  let cachedP = null, saveTimer = null, offline = false, outbox = [], dropped = 0;
+  const cached = () => cachedP || (cachedP = (me.id ? dataStore.get(me.id) : Promise.resolve(null)).then(v => v && v.book === activeBook ? { ...v, map: new Map(v.docs || []) } : null).catch(() => null));
+  const saveNow = () => { clearTimeout(saveTimer); saveTimer = null; if(me.id && activeBook && loadedParents.size) dataStore.set(me.id, { book: activeBook, at: Date.now(), since, docs: [...mirror], parents: [...loadedParents] }); };
+  function saveSoon(){ if(!me.id || !activeBook) return; clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 1500); }
+  addEventListener('pagehide', () => { if(saveTimer) saveNow(); });
+  document.addEventListener('visibilitychange', () => { if(document.hidden && saveTimer) saveNow(); });
+  /* changes still waiting to be sent, laid over the saved copy (doing one twice changes nothing) */
+  function replayOutbox(inCol){ for(const { fn, args } of outbox){ const p = logical(args.p); if(!inCol(p)) continue;
+    if(fn === 'ns_set') mirror.set(p, clone(args.d)); else if(fn === 'ns_update' && mirror.has(p)) mirror.set(p, merge(mirror.get(p), clone(args.d))); else if(fn === 'ns_delete') mirror.delete(p); } }
+  const obKey = () => 'ns:outbox:' + me.id;
+  async function fromCache(col){ const c = await cached(); if(!c || !(c.parents || []).includes(col)) return false;
+    for(const [p, d] of c.map) if(parentOf(p) === col && !mirror.has(p)) mirror.set(p, d);
+    replayOutbox(p => parentOf(p) === col);
+    if(!since && c.since) since = c.since; return true; }
+  async function getDoc(path){
+    try{ return await rpc('ns_get', { p: phys(path) }); }
+    catch(e){ if(!e || e.code !== 'unavailable') throw e; const c = await cached(); if(!c || !c.map.has(path)) throw e; goOffline(); mirror.set(path, c.map.get(path)); replayOutbox(p => p === path); return mirror.get(path); } }
+  /* a write: straight to the server, or into the outbox when there's no connection (or earlier changes are still waiting) */
+  async function send(fn, args){
+    if(!outbox.length){ try{ return await rpc(fn, args); }catch(e){ if(!e || e.code !== 'unavailable') throw e; } }
+    outbox.push({ fn, args }); LS.set(obKey(), outbox); goOffline(); drawNet();
+  }
+  let flushing = null;
+  const flush = () => flushing || (flushing = (async () => {
+    while(outbox.length){ const x = outbox[0];
+      try{ await rpc(x.fn, x.args); }catch(e){ if(!e || e.code === 'unavailable' || e.code === 'not_granted') return false; dropped++; }   /* refused for good (no longer allowed, or gone): skip it */
+      outbox.shift(); LS.set(obKey(), outbox); drawNet(); }
+    return true; })().finally(() => { flushing = null; }));
+  function goOffline(){ if(offline) return; offline = true; drawNet(); window.dispatchEvent(new Event('ns-offline')); }
+  async function backOnline(){
+    if(!(await flush())) return false;
+    if(offline){ try{ await rpc('ns_now', {}); }catch{ return false; }
+      offline = false; drawNet(); toast(dropped ? 'Back online. ' + dropped + ' change' + (dropped === 1 ? '' : 's') + ' made offline couldn’t be saved.' : 'Back online. Everything’s saved.'); dropped = 0;
+      window.dispatchEvent(new Event('ns-online')); }
+    return true; }
+  let netEl = null;
+  function drawNet(){
+    const n = outbox.length, show = offline || n;
+    if(!show){ if(netEl){ netEl.remove(); netEl = null; } return; }
+    if(!netEl){ netEl = document.createElement('div'); netEl.className = 'svnet'; netEl.setAttribute('role', 'status'); document.body.append(netEl); }
+    netEl.innerHTML = '<b>' + (offline ? 'Offline' : 'Saving…') + '</b> · ' + (n ? n + ' change' + (n === 1 ? '' : 's') + ' to sync when you’re back online' : 'showing what’s saved on this device');
+  }
+  window.addEventListener('online', () => { backOnline(); });
+  window.addEventListener('offline', () => { goOffline(); });
   async function loadCollection(col){
     if(loadedParents.has(col)) return;
-    const rows = await rpc('ns_list', { par: phys(col) }) || [];
+    let rows;
+    try{ rows = await rpc('ns_list', { par: phys(col) }) || []; }
+    catch(e){ if(e && e.code === 'unavailable' && await fromCache(col)){ loadedParents.add(col); goOffline(); return; } throw e; }
     for(const r of rows) mirror.set(logical(r.path), r.data);
-    loadedParents.add(col);
+    loadedParents.add(col); saveSoon();
   }
   async function poll(){
     if(!session || (document.hidden && Date.now() - lastPoll < 60000)) return;
     lastPoll = Date.now();
+    if((offline || outbox.length) && !(await backOnline())) return;   /* send what's waiting before taking anyone else's changes */
     try{
       const rows = await rpc('ns_changes', { since: since || '1970-01-01T00:00:00Z' }) || [];
       if(!rows.length) return;
@@ -130,7 +196,7 @@
         changed.add(path);
       }
       if(changed.size) notify(changed);
-    }catch{}
+    }catch(e){ if(e && e.code === 'unavailable') goOffline(); }
   }
   function startPolling(){ if(polling) return; polling = setInterval(poll, 4000);
     if(!since) rpc('ns_now', {}).then(t => { if(!since && t) since = t; }).catch(() => {});
@@ -146,14 +212,14 @@
   function docRef(path){
     return {
       path, id: path.split('/').pop(),
-      async get(){ if(!mirror.has(path) && !loadedParents.has(parentOf(path))){ const d = await rpc('ns_get', { p: phys(path) }); if(d != null) mirror.set(path, d); } return snapDoc(path); },
-      async set(data){ const d = clone(data); mirror.set(path, d); notify(new Set([path])); await rpc('ns_set', { p: phys(path), d }); },
-      async update(data){ if(!mirror.has(path)){ const d = await rpc('ns_get', { p: phys(path) }); if(d == null) throw { code: 'invalid_argument', message: 'Document does not exist' }; mirror.set(path, d); }
-        mirror.set(path, merge(mirror.get(path), clone(data))); notify(new Set([path])); await rpc('ns_update', { p: phys(path), d: clone(data) }); },
-      async delete(){ mirror.delete(path); notify(new Set([path])); await rpc('ns_delete', { p: phys(path) }); },
+      async get(){ if(!mirror.has(path) && !loadedParents.has(parentOf(path))){ const d = await getDoc(path); if(d != null) mirror.set(path, d); } return snapDoc(path); },
+      async set(data){ const d = clone(data); mirror.set(path, d); notify(new Set([path])); await send('ns_set', { p: phys(path), d }); },
+      async update(data){ if(!mirror.has(path)){ const d = await getDoc(path); if(d == null) throw { code: 'invalid_argument', message: 'Document does not exist' }; mirror.set(path, d); }
+        mirror.set(path, merge(mirror.get(path), clone(data))); notify(new Set([path])); await send('ns_update', { p: phys(path), d: clone(data) }); },
+      async delete(){ mirror.delete(path); notify(new Set([path])); await send('ns_delete', { p: phys(path) }); },
       async acquire(){ return { acquired: true, expiresAt: Date.now() + 10000 }; },
       onSnapshot(fn, err){ const s = { kind: 'doc', path, fn, err }; subs.add(s); startPolling();
-        (async () => { try{ if(!mirror.has(path)){ const d = await rpc('ns_get', { p: phys(path) }); if(d != null) mirror.set(path, d); } fn(snapDoc(path)); }
+        (async () => { try{ if(!mirror.has(path)){ const d = await getDoc(path); if(d != null) mirror.set(path, d); } fn(snapDoc(path)); }
           catch(e){ if(err) err(e); } })();
         return () => subs.delete(s); },
       collection(sub){ return colRef(path + '/' + sub); }
@@ -214,13 +280,7 @@
   /* Photos arrive one request each. They are loaded a few at a time (the ones on screen first), failures are
      retried, and every photo is remembered on this device so the next visit shows them at once. */
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const idb = (() => { let dbp = null;
-    const open = () => dbp || (dbp = new Promise(res => { try{ const r = indexedDB.open('nextstop-photos', 1); r.onupgradeneeded = () => r.result.createObjectStore('p'); r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); res(r.result); }; r.onerror = () => res(null); r.onblocked = () => res(null); }catch{ res(null); } }));
-    return {
-      async get(id){ const d = await open(); if(!d) return null; return new Promise(res => { try{ const q = d.transaction('p').objectStore('p').get(id); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }catch{ res(null); } }); },
-      async set(id, v){ const d = await open(); if(!d) return; try{ d.transaction('p', 'readwrite').objectStore('p').put(v, id); }catch{} },
-      async wipe(){ try{ const d = await open(); if(d){ await new Promise(res => { try{ const tx = d.transaction('p', 'readwrite'); tx.objectStore('p').clear(); tx.oncomplete = tx.onerror = tx.onabort = () => res(); }catch{ res(); } }); } }catch{} }
-    }; })();
+  const idb = makeStore('nextstop-photos', 'p');
   let cacheGen = 0;   /* bumped when the saved photos are wiped, so a download still in flight is not saved afterwards */
   function clearPhotoCache(){ cacheGen++; photoCache.clear(); return idb.wipe(); }
   let activeLoads = 0; const waiting = [];
@@ -266,6 +326,7 @@
   /* ---------- Claude: reading posts, filling in places, photos (your daily allowance applies) ---------- */
   async function callClaude(body){
     const token = await freshToken(false);
+    if(token === null) throw { code: 'unavailable', message: 'No connection' };
     let res;
     try{ res = await realFetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: CFG.supabaseKey, Authorization: 'Bearer ' + token }, body: JSON.stringify(body) }); }
     catch{ throw { code: 'unavailable', message: 'No connection' }; }
@@ -335,6 +396,8 @@
   .svrow select{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;padding:7px 8px;font:inherit}
   .svchip{display:inline-block;font-size:.72rem;border:1px solid var(--line);border-radius:999px;padding:2px 8px;color:var(--muted)}
   .svlink2{word-break:break-all;font-size:.85rem;background:var(--sunk);border-radius:10px;padding:10px}
+  .svnet{position:fixed;left:12px;right:12px;margin:0 auto;width:fit-content;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:57;background:var(--ink);color:var(--bg);border-radius:999px;padding:8px 16px;font-size:.85rem;box-shadow:var(--shadow);text-align:center}
+  @media (max-width:760px){.svnet{bottom:calc(78px + env(safe-area-inset-bottom,0px));border-radius:14px}}
   .svbadge{font-size:.72rem;color:var(--muted);margin:6px 4px 0}
   `;
   document.head.append(css);
@@ -350,11 +413,17 @@
   async function afterSignIn(){
     const meta = (session && session.user && session.user.user_metadata) || {}, mail = (session && session.user && session.user.email) || '';
     const nice = (mail.split('@')[0] || '').replace(/[._-]+/g, ' ').replace(/\d+$/, '').trim().replace(/^./, c => c.toUpperCase()).split(' ')[0];
+    let wasOffline = false;
     try{ const j = await rpc('ns_bootstrap', { display_name: pendingName || meta.name || meta.full_name || nice || '' });
-      applyMe(j); me.email = (session && session.user && session.user.email) || me.email; }
-    catch(e){ showSignIn('Signed in, but your trip book couldn’t be opened (' + (e.message || e.code) + '). Try again.'); return false; }
+      applyMe(j); me.email = (session && session.user && session.user.email) || me.email; LS.set('ns:boot', { uid: j && j.id, j, email: me.email }); }
+    catch(e){ const b = LS.get('ns:boot', null);   /* no connection: open the copy of the book kept on this device */
+      if(e && e.code === 'unavailable' && b && b.uid && b.uid === tokenUser()){ applyMe(b.j); me.email = b.email || ''; wasOffline = true; }
+      else { showSignIn(e && e.code === 'unavailable' ? 'You’re offline, and this device has no saved copy of your trips yet. Connect to the internet and try again.' : 'Signed in, but your trip book couldn’t be opened (' + (e.message || e.code) + '). Try again.'); return false; } }
     pendingName = '';
-    if(LS.get('ns:cacheUser', '') !== me.id){ await clearPhotoCache(); LS.set('ns:cacheUser', me.id); }   /* never show one person's cached photos to another */
+    outbox = LS.get(obKey(), []); if(!Array.isArray(outbox)) outbox = [];
+    if(wasOffline){ goOffline(); removeScreen(); mountAccountUI(); readyResolve(); return true; }
+    if(outbox.length) await backOnline();   /* changes made offline last time go first */
+    if(LS.get('ns:cacheUser', '') !== me.id){ await clearPhotoCache(); await dataStore.wipe(); LS.set('ns:cacheUser', me.id); }   /* never show one person's cached photos to another */
     const code = LS.get('ns:join', '');
     removeScreen();   /* the sign-in screen must be gone before the join question appears */
     if(code){ const ok = await offerJoin(code); LS.del('ns:join'); if(ok) { try{ applyMe(await rpc('ns_me', {})); }catch{} } }
@@ -502,7 +571,7 @@
     m.querySelector('#acShare').onclick = () => { m.remove(); openShare(); };
     m.querySelector('#acPhone').onclick = () => { m.remove(); location.hash = '#/share'; };
     m.querySelector('#acOut').onclick = async () => { try{ await realFetch(AUTH + 'logout', { method: 'POST', headers: { apikey: CFG.supabaseKey, Authorization: 'Bearer ' + (session ? session.access_token : '') } }); }catch{}
-      saveSession(null); clearPhotoCache(); try{ Object.keys(localStorage).filter(k => k.startsWith('nextstop:') || k.startsWith('ns:since')).forEach(k => localStorage.removeItem(k)); }catch{} setTimeout(() => { location.hash = ''; location.reload(); }, 150); };
+      saveSession(null); clearPhotoCache(); dataStore.wipe(); try{ Object.keys(localStorage).filter(k => k.startsWith('nextstop:') || k.startsWith('ns:since') || k.startsWith('ns:outbox') || k === 'ns:boot').forEach(k => localStorage.removeItem(k)); }catch{} setTimeout(() => { location.hash = ''; location.reload(); }, 150); };
   }
   async function openShare(){
     const role = roleOf(activeBook), canManage = role === 'owner' || role === 'admin', bk = books.find(b => b.id === activeBook) || {};
@@ -544,7 +613,7 @@
   window.claude = Object.freeze({ use: async name => { await ready; if(name === 'sample') return claudeOn(); return caps[name] || null; } });
   window.NextStopWeb = { openShare, openAccount, imports: () => ({ left: importsLeft, limit: weeklyLimit, unlimited }),
     books: () => ({ list: books.map(b => ({ id: b.id, name: b.name, role: b.role })), active: activeBook }),
-    openBook: async id => { try{ await rpc('ns_set_home', { book: id }); }catch{} location.hash = ''; location.reload(); }, recheckClaude: () => { claudeReady = null; return claudeOn(); }, signedInAs: () => me };
+    openBook: async id => { try{ await rpc('ns_set_home', { book: id }); }catch{} location.hash = ''; location.reload(); }, recheckClaude: () => { claudeReady = null; return claudeOn(); }, signedInAs: () => me, isOffline: () => offline };
   /* tours and tickets (Viator), through the server; { on: false } until the Viator key is added */
   window.NextStopWeb.tours = { search: q => callClaude({ tours: { q: String(q || '').slice(0, 120) } }), fromLink: u => callClaude({ tours: { url: String(u || '').slice(0, 500) } }) };
   /* one trip's read-only link: see it, make it, turn it off */

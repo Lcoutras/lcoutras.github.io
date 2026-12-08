@@ -848,7 +848,7 @@ async function loadNames(ids){
    nothing shows. Results are kept for a day so opening a place again costs nothing. */
 const TOUR_KINDS = ['Sight', 'Arts & museums', 'Outdoors', 'Beach', 'Activity', 'Day trip', 'Nightlife'];
 const tourCache = new Map();
-const toursOff = () => { try{ const t = +localStorage.getItem('ns:toursOff') || 0; return Date.now() - t < 36e5; }catch{ return false; } };
+const toursOff = () => { if(state.offline) return true; try{ const t = +localStorage.getItem('ns:toursOff') || 0; return Date.now() - t < 36e5; }catch{ return false; } };
 const lsTours = { get(k){ try{ const all = JSON.parse(localStorage.getItem('ns:tours') || '{}'), v = all[k]; return v && Date.now() - v.at < 864e5 ? v : null; }catch{ return null; } },
   set(k, v){ try{ const all = JSON.parse(localStorage.getItem('ns:tours') || '{}'); all[k] = v; const keys = Object.keys(all).sort((a, b) => all[b].at - all[a].at); for(const x of keys.slice(40)) delete all[x]; localStorage.setItem('ns:tours', JSON.stringify(all)); }catch{} } };
 function toursFor(q){
@@ -2108,6 +2108,11 @@ async function start(){
   state.db.collection('books/' + state.book + '/imports').onSnapshot(s => { state.imports = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(m => m && m.createdAt); schedule(); }, () => {});
   state.db.collection('books/' + state.book + '/trips').onSnapshot(s => { state.trips = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => t && t.createdAt); state.loadedT = true; schedule(); }, err);
   state.sampleReady = window.claude.use('sample').then(s => { state.sample = s || null; state.claude = s ? 'on' : 'off'; schedule(); }).catch(() => { state.claude = 'off'; });
+  /* Offline: everything saved on this device still opens and can be changed (it syncs when the connection is back),
+     but Claude needs the internet, so its buttons go away until then */
+  state.offline = !!(window.NextStopWeb.isOffline && window.NextStopWeb.isOffline());
+  window.addEventListener('ns-offline', () => { state.offline = true; if(state.sample){ state.offSample = state.sample; state.sample = null; } schedule(); });
+  window.addEventListener('ns-online', async () => { state.offline = false; const s = state.offSample || await window.NextStopWeb.recheckClaude().catch(() => null); state.offSample = null; state.sample = s || null; state.claude = s ? 'on' : 'off'; schedule(); });
   $('#acctBtn').onclick = $('#bnAcct').onclick = () => window.NextStopWeb.openAccount();
   $('#shareBtn').onclick = () => window.NextStopWeb.openShare();
   view.addEventListener('click', e => { const b = e.target.closest('[data-sharetrip]'); if(b){ const t = tripById(b.dataset.sharetrip); if(t) shareTrip(t); } });
