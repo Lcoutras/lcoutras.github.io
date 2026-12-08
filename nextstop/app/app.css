@@ -510,3 +510,37 @@ label.row:has(> input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}la
 .routehint{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:8px 0 0;padding:8px 12px;border-radius:12px;background:var(--sea-soft);font-size:.9rem}
 .toast.act{pointer-events:auto}
 .toast button{margin-left:8px;border:0;background:transparent;color:var(--sun);font:inherit;font-weight:700;text-decoration:underline;cursor:pointer;padding:0}
+/* trip journal */
+.jwrap{display:grid;gap:18px;max-width:760px}
+.jempty .btn{margin-top:6px}
+.jtop{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.jday{display:grid;gap:12px}
+.jday .sechead{margin:6px 0 0}
+.jday h2{font-size:1.25rem;margin:0}
+.jplan{margin:-6px 0 0}
+.jentry{background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden;display:grid}
+.jtext{padding:14px 16px 4px}
+.jtext p{margin:0 0 10px;line-height:1.55}
+.jtext:last-child{padding-bottom:6px}
+.jmeta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:4px 16px 12px;color:var(--muted);font-size:14px}
+.jmeta .x{margin-left:auto}
+.jplace{font-weight:600;text-decoration:none}
+.jphotos{display:grid;gap:3px;grid-template-columns:1fr 1fr}
+.jphotos.n1{grid-template-columns:1fr}
+.jphotos.n3 .jph:first-child{grid-column:1/-1}
+.jph{padding:0;border:0;background:var(--line);cursor:zoom-in;display:block;aspect-ratio:4/3;overflow:hidden}
+.jphotos.n1 .jph{aspect-ratio:auto;max-height:440px}
+.jph img{width:100%;height:100%;object-fit:cover;display:block}
+.jshare{font-size:15px}
+.jedit textarea{resize:vertical;min-height:110px;font:inherit}
+.jedit .fl{display:grid;gap:6px;font-weight:600}
+.jpick{display:flex;flex-wrap:wrap;gap:8px}
+.jpick:empty{display:none}
+.jthumb{position:relative;width:76px;height:76px;border-radius:10px;overflow:hidden;background:var(--line)}
+.jthumb img{width:100%;height:100%;object-fit:cover}
+.jthumb .x{position:absolute;top:2px;right:2px;background:rgba(0,0,0,.6);color:#fff;border-radius:999px;width:24px;height:24px;padding:0;line-height:24px}
+.jadd{justify-self:start;cursor:pointer}
+.jview{background:rgba(5,10,15,.9)}
+.jvbox{display:grid;gap:10px;justify-items:center;max-width:min(1100px,100%)}
+.jvbox img{max-width:100%;max-height:80vh;border-radius:8px;object-fit:contain}
+.jvnav{color:#fff;align-items:center;justify-content:center}

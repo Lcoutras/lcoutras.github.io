@@ -91,21 +91,42 @@ function render(data){
     return `<section class="day"><div class="dayhead"><h3>Day ${i + 1}${fromIso(k) ? ` <small>${esc(fmt(k))}</small>` : ''}</h3></div>${stayBar(k, i)}${list.length ? `<ul class="items">${list.map(itemHTML).join('')}</ul>` : ''}</section>`; };
   const loose = byDay('');
   const nPlaces = new Set(items.map(it => it.placeId).filter(Boolean)).size;
+  /* the journal, when the people who shared the trip chose to show it: day by day, photos first */
+  const jl = Object.values(t.journal || {}).filter(e => e && (e.text || (e.photos || []).length)).sort((a, b) => (a.at || 0) - (b.at || 0));
+  const jDay = e => keys.includes(e.day) ? e.day : (keys[0] || '');
+  const jPhotos = ids => { const l = (ids || []).slice(0, 8); return l.length ? `<div class="jphotos n${Math.min(l.length, 4)}">${l.map(id => `<button class="jph" type="button" data-big="${esc(id)}" aria-label="See the photo larger"><img data-photo="${esc(id)}" alt="" hidden></button>`).join('')}</div>` : ''; };
+  const jEntry = e => { const p = e.placeId && P[e.placeId];
+    return `<article class="jentry">${jPhotos(e.photos)}${e.text ? `<div class="jtext">${esc(e.text).split(/\n{2,}/).map(x => `<p>${x.replace(/\n/g, '<br>')}</p>`).join('')}</div>` : ''}${p ? `<div class="jmeta"><span class="jplace">📍 ${esc(p.title)}</span></div>` : ''}</article>`; };
+  const journalHTML = jl.length ? `<div class="jwrap" id="journalView" hidden>${(keys.length ? keys : ['']).map((k, i) => { const l = jl.filter(e => keys.length ? jDay(e) === k : true);
+      return l.length ? `<section class="jday"><div class="sechead"><h2>${k ? `Day ${i + 1}${fromIso(k) ? ` <small class="muted">${esc(fmt(k))}</small>` : ''}` : 'The trip'}</h2></div>${l.map(jEntry).join('')}</section>` : ''; }).join('')}</div>` : '';
   view.innerHTML = `
     <div class="triphead"><div><p class="muted small sharedtag">${t.maybe ? 'A trip idea shared with you · not decided yet' : 'A trip shared with you'}</p><h1>${esc(t.name || 'A trip')}</h1>
       <div class="muted">${esc([t.destination, tripDates(t), nPlaces ? nPlaces + ' place' + (nPlaces === 1 ? '' : 's') : ''].filter(Boolean).join(' · '))}</div></div>
       <div class="row"><button class="btn primary" type="button" id="copyTrip">＋ Copy to my trips</button></div></div>
+    ${jl.length ? `<nav class="subtabs" aria-label="Trip sections"><a href="#plan" aria-current="page" data-tab="plan">Plan</a><a href="#journal" data-tab="journal">📔 Journal · ${jl.length}</a></nav>` : ''}
+    ${journalHTML}<div id="planView">
     ${t.notes ? `<p class="note">${esc(t.notes)}</p>` : ''}
     <div class="maplegend" id="legend" role="list"></div>
     <div class="mapbox sharedmap" id="map"></div>
     <div class="days">${keys.map(dayBox).join('')}
-      ${loose.length ? `<section class="day ${keys.length ? 'unsched' : 'wish'}"><div class="dayhead"><h3>${keys.length ? 'Also on the list' : 'Things to do'}</h3></div><ul class="items">${loose.map(itemHTML).join('')}</ul></section>` : ''}</div>
+      ${loose.length ? `<section class="day ${keys.length ? 'unsched' : 'wish'}"><div class="dayhead"><h3>${keys.length ? 'Also on the list' : 'Things to do'}</h3></div><ul class="items">${loose.map(itemHTML).join('')}</ul></section>` : ''}</div></div>
     <div class="box sharedfoot"><h3>Plan your own with Next Stop</h3><p>Save places from TikTok, Instagram, Google Maps or a friend’s message, then turn them into a trip like this one.</p>
       <div class="row"><button class="btn primary" type="button" id="copyTrip2">＋ Copy this trip to my trips</button><a class="btn" href="../">What is Next Stop?</a></div></div>`;
-  photoQ.push(...view.querySelectorAll('img[data-photo]')); loadPhotos();
+  photoQ.push(...view.querySelectorAll('#planView img[data-photo]')); loadPhotos();
+  let jLoaded = false;
+  const tab = which => { const j = which === 'journal' && jl.length; $('#planView').hidden = !!j; const jv = $('#journalView'); if(jv) jv.hidden = !j;
+    view.querySelectorAll('[data-tab]').forEach(a => a.dataset.tab === (j ? 'journal' : 'plan') ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+    if(j && !jLoaded){ jLoaded = true; photoQ.unshift(...jv.querySelectorAll('img[data-photo]')); loadPhotos(); }
+    if(!j && window.tripMap) setTimeout(() => window.tripMap.invalidateSize(), 30); };
+  view.querySelectorAll('[data-tab]').forEach(a => a.onclick = e => { e.preventDefault(); history.replaceState(null, '', '#' + a.dataset.tab); tab(a.dataset.tab); });
+  view.addEventListener('click', e => { const b = e.target.closest('[data-big]'); if(!b) return; const img = b.querySelector('img'); if(!img || !img.src) return;
+    const m = document.createElement('div'); m.className = 'modal jview'; m.innerHTML = `<div class="jvbox" role="dialog" aria-modal="true" aria-label="Photo"><img src="${img.src}" alt=""><div class="row jvnav"><button class="btn small" type="button">Close</button></div></div>`;
+    const close = () => { m.remove(); document.removeEventListener('keydown', k); }; const k = ev => { if(ev.key === 'Escape') close(); };
+    document.addEventListener('keydown', k); m.onclick = ev => { if(ev.target === m || ev.target.closest('button')) close(); }; document.body.append(m); });
   const copy = () => { location.href = './?copy=' + encodeURIComponent(code); };
   $('#copyTrip').onclick = copy; $('#copyTrip2').onclick = copy;
   drawMap(t, P, keys, byDay);
+  if(location.hash === '#journal') tab('journal');
 }
 
 function drawMap(t, P, keys, byDay){
@@ -116,7 +137,7 @@ function drawMap(t, P, keys, byDay){
   const all = [...days.flatMap(d => d.places), ...hotels].filter(hasXY);
   if(!L || !all.length){ host.remove(); $('#legend').remove(); return; }
   $('#legend').innerHTML = days.map(d => `<span role="listitem"><i style="--h:${d.hue ?? 0}"${d.hue == null ? ' class="grey"' : ''}></i>${esc(d.label)}</span>`).join('') + (hotels.length ? '<span role="listitem">🛏️ Where they stay</span>' : '');
-  const map = L.map(host, { zoomControl: true, worldCopyJump: true, scrollWheelZoom: false });
+  const map = window.tripMap = L.map(host, { zoomControl: true, worldCopyJump: true, scrollWheelZoom: false });
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' }).addTo(map);
   const pin = (h, text, big) => L.divIcon({ className: '', html: `<span class="pin${big ? ' big' : ''}" style="--h:${h}"><b>${text}</b></span>`, iconSize: [30, 30], iconAnchor: [15, 30], popupAnchor: [0, -28] });
   const pop = p => `<b>${esc(p.title || '')}</b><br><small>${esc([kindOf(p), p.city || p.area].filter(Boolean).join(' · '))}</small><br><a href="${esc(mapsUrl(p))}" target="_blank" rel="noopener">Google Maps</a>`;

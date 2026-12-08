@@ -474,7 +474,7 @@ $$;
 -- What a link shows, plus the book it came from (kept private: ns_shared_trip drops it)
 create or replace function public.ns_share_snapshot(c text) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
-declare sh public.ns_trip_shares; t jsonb; tit jsonb; tst jsonb; ids text[]; places jsonb; items jsonb := '{}'; stays jsonb := '{}'; k text; v jsonb;
+declare sh public.ns_trip_shares; t jsonb; tit jsonb; tst jsonb; ids text[]; places jsonb; items jsonb := '{}'; stays jsonb := '{}'; journal jsonb := '{}'; k text; v jsonb;
 begin
   if c is null or c !~ '^[a-z0-9]{16,40}$' then return null; end if;
   select * into sh from ns_trip_shares where code = c and revoked_at is null;
@@ -499,9 +499,20 @@ begin
   for k, v in select * from jsonb_each(tst) loop
     if places ? (v#>>'{}') then stays := stays || jsonb_build_object(k, v); end if;
   end loop;
+  -- the journal only when someone in the book turned it on; never who wrote what
+  if t->>'journalShared' = 'true' and jsonb_typeof(t->'journal') = 'object' then
+    for k, v in select * from jsonb_each(t->'journal') loop
+      continue when jsonb_typeof(v) <> 'object';
+      journal := journal || jsonb_build_object(k, jsonb_strip_nulls(jsonb_build_object('day', v->'day', 'at', v->'at',
+        'text', case when jsonb_typeof(v->'text') = 'string' then to_jsonb(left(v->>'text', 4000)) end,
+        'photos', case when jsonb_typeof(v->'photos') = 'array' then (select jsonb_agg(x) from (select x from jsonb_array_elements(v->'photos') x where jsonb_typeof(x) = 'string' limit 8) q) end,
+        'placeId', case when places ? (v->>'placeId') then v->'placeId' end)));
+    end loop;
+  end if;
   return jsonb_build_object('book', sh.book_id, 'places', places,
     'trip', jsonb_strip_nulls(jsonb_build_object('name', t->'name', 'destination', t->'destination', 'start', t->'start', 'end', t->'end',
       'nDays', t->'nDays', 'notes', t->'notes', 'items', items, 'stays', stays,
+      'journal', case when journal <> '{}'::jsonb then journal end,
       'maybe', case when t->>'maybe' = 'true' then true end)));
 end $$;
 
@@ -511,13 +522,15 @@ language sql stable security definer set search_path = public as $$
   select s - 'book' from (select ns_share_snapshot(c) s) x where s is not null
 $$;
 
--- A photo, only if it belongs to a place in that shared trip
+-- A photo, only if it belongs to a place in that shared trip, or to its journal when the journal is shown
 create or replace function public.ns_shared_photo(c text, pid text) returns text
 language plpgsql stable security definer set search_path = public as $$
 declare s jsonb := ns_share_snapshot(c);
 begin
   if s is null or pid is null then return null; end if;
-  if not exists (select 1 from jsonb_each(s->'places') e(k, v) where v->>'photoId' = pid) then return null; end if;
+  if not exists (select 1 from jsonb_each(s->'places') e(k, v) where v->>'photoId' = pid)
+     and not exists (select 1 from jsonb_each(coalesce(s->'trip'->'journal', '{}')) e(k, v), jsonb_array_elements_text(coalesce(v->'photos', '[]')) ph(x) where ph.x = pid)
+    then return null; end if;
   return (select ph.data from ns_photos ph where ph.id = pid and ph.book_id = s->>'book');
 end $$;
 
@@ -594,7 +607,7 @@ begin
   for k, v in select * from jsonb_each(s->'trip'->'stays') loop
     stays := stays || jsonb_build_object(k, idmap->(v#>>'{}'));
   end loop;
-  doc := (s->'trip') || jsonb_build_object('items', items, 'stays', stays, 'packing', '{}'::jsonb, 'addedBy', u::text, 'createdAt', ms,
+  doc := ((s->'trip') - 'journal') || jsonb_build_object('items', items, 'stays', stays, 'packing', '{}'::jsonb, 'addedBy', u::text, 'createdAt', ms,
     'name', left(coalesce(s->'trip'->>'name', 'Trip') || case when same then ' (copy)' else '' end, 120));
   if length(doc::text) > 262144 then raise exception 'too_big'; end if;
   insert into ns_docs (path, scope, parent, data, deleted, updated_at)
