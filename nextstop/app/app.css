@@ -470,3 +470,14 @@ label.row:has(> input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}la
 
 .planadd{display:grid;gap:10px;margin-top:6px}
 .planadd .chips{margin:0}
+/* Import bookings */
+.bklist{display:grid;gap:6px}
+.bkrow{display:grid;grid-template-columns:auto auto 1fr;gap:10px;align-items:start;padding:10px;border:1px solid var(--line);border-radius:12px;cursor:pointer;background:var(--surface)}
+.bkrow:has(input:not(:checked)){opacity:.6}
+.bkrow input{margin-top:4px}
+.bkico{font-size:1.2rem;line-height:1.4}
+.bkwhat{display:grid;gap:2px;min-width:0}.bkwhat b{overflow-wrap:anywhere}.bkwhat small{color:var(--muted)}
+.bkday{font-weight:600;color:var(--ink)}.bkday.off{font-weight:400;color:var(--muted)}
+.bkdup{display:inline-block;background:var(--sun);color:#3b2800;border-radius:6px;padding:0 6px;font-weight:600}
+.bkfit{align-items:flex-start;gap:8px;background:var(--sunk);border-radius:12px;padding:10px}
+.bkfit input{margin-top:3px}

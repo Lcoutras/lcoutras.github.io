@@ -1137,7 +1137,7 @@ function tripHead(t, sub){
   const cd = countdown(t), npack = Object.values(t.packing || {}).filter(Boolean), done = npack.filter(x => x.checked).length;
   return `<div class="backbar">${isMaybe(t) ? '<a class="btn small" href="#/plan">← Planning</a>' : '<a class="btn small" href="#/trips">← Trips</a>'}</div>
   <div class="triphead"><div>${isMaybe(t) ? '<span class="maybetag">Planning · not a trip yet</span>' : ''}<h1>${esc(t.name || 'Trip')}</h1><div class="muted">${esc([t.destination, tripDates(t)].filter(Boolean).join(' · '))}${cd ? ` · <span class="countdown">${esc(cd)}</span>` : ''}</div></div>
-    <div class="row">${isMaybe(t) && canWrite() ? `<button class="btn small primary" type="button" data-official="${esc(t.id)}">✈️ Make it a trip</button>` : ''}${canWrite() ? `<button class="btn small" type="button" data-sharetrip="${esc(t.id)}">🔗 Share</button>` : ''}${isMaybe(t) ? `<a class="btn small" href="#/compare/${esc([t.id, ...state.trips.filter(x => isMaybe(x) && x.id !== t.id).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 1).map(x => x.id)].join(','))}">⇄ Compare</a>` : ''}${!isMaybe(t) && dayKeys(t).some(fromIso) && Object.values(t.items || {}).some(Boolean) ? `<button class="btn small" type="button" data-caltrip="${esc(t.id)}" title="Download a calendar file with the trip's times and bookings">📅 Calendar</button>` : ''}${canWrite() ? `<a class="btn small" href="#/t/${esc(t.id)}/edit">${isMaybe(t) ? 'Edit' : 'Edit trip'}</a>` : ''}</div></div>
+    <div class="row">${isMaybe(t) && canWrite() ? `<button class="btn small primary" type="button" data-official="${esc(t.id)}">✈️ Make it a trip</button>` : ''}${canWrite() ? `<button class="btn small" type="button" data-sharetrip="${esc(t.id)}">🔗 Share</button>` : ''}${isMaybe(t) ? `<a class="btn small" href="#/compare/${esc([t.id, ...state.trips.filter(x => isMaybe(x) && x.id !== t.id).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 1).map(x => x.id)].join(','))}">⇄ Compare</a>` : ''}${!isMaybe(t) && dayKeys(t).some(fromIso) && Object.values(t.items || {}).some(Boolean) ? `<button class="btn small" type="button" data-caltrip="${esc(t.id)}" title="Download a calendar file with the trip's times and bookings">📅 Calendar</button>` : ''}${!isMaybe(t) && canWrite() && state.sample ? `<button class="btn small" type="button" data-importbk="${esc(t.id)}" title="Add flights, hotels, tours and tables from your confirmation emails">📥 Import bookings</button>` : ''}${canWrite() ? `<a class="btn small" href="#/t/${esc(t.id)}/edit">${isMaybe(t) ? 'Edit' : 'Edit trip'}</a>` : ''}</div></div>
   <nav class="subtabs" aria-label="Trip sections"><a href="#/t/${esc(t.id)}" ${sub === 'plan' ? 'aria-current="page"' : ''}>${isMaybe(t) && noDays(t) ? 'Ideas' : 'Plan'}</a>${isMaybe(t) && !npack.length ? '' : `<a href="#/t/${esc(t.id)}/pack" ${sub === 'pack' ? 'aria-current="page"' : ''}>Packing${npack.length ? ' · ' + done + '/' + npack.length : ''}</a>`}<a href="#/t/${esc(t.id)}/map" ${sub === 'map' ? 'aria-current="page"' : ''}>Map</a>${noDays(t) ? '' : `<a href="#/t/${esc(t.id)}/go" ${sub === 'go' ? 'aria-current="page"' : ''}>On the day</a>`}</nav>`;
 }
 const notFoundTrip = () => { view.innerHTML = '<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div><p class="status">This trip isn’t here anymore.</p>'; };
@@ -1418,6 +1418,178 @@ function confirmPanel(title, html, yes, wire, read){
     m.onclick = e => { if(e.target === m || e.target.closest('[data-n]')) done(false); else if(e.target.closest('[data-y]')) done(true); };
     m.querySelector('[data-y]').focus({ preventScroll: true });   /* open at the top, so the explanation is read first */
   });
+}
+/* ---------- Import bookings ----------
+   Paste confirmation emails, or choose calendar files (.ics). Claude reads each booking, and you see the list before
+   anything is added: what, which day, the time and confirmation number, and anything already in the trip. Flights,
+   trains, ferries and cars become notes on their day; tours, tables and tickets become stops at their place (saved as
+   an idea if it's new); a hotel becomes the night's stay. Each one is marked as booked, with its confirmation number
+   and link. Only those details are kept: the pasted text isn't saved, and payment details are never read out. */
+const BK_ICON = { flight: '✈️', train: '🚆', ferry: '⛴️', bus: '🚗', car: '🚗', transfer: '🚗', hotel: '🏨', restaurant: '🍽️', tour: '🎟️', activity: '🎟️', event: '🎟️', other: '📝' };
+const BK_MOVING = new Set(['flight', 'train', 'ferry', 'bus', 'car', 'transfer']);
+/* A calendar file's events, as plain text for Claude */
+function icsText(src){
+  const lines = String(src || '').replace(/\r\n/g, '\n').replace(/\n[ \t]/g, '').split('\n'), out = [];
+  const un = v => v.replace(/\\n/gi, '\n').replace(/\\([,;\\])/g, '$1');
+  const when = (params, v) => { const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(?:\d{2})?)?(Z)?/.exec(v); if(!m) return v;
+    const tz = (/TZID=([^;:]+)/i.exec(params) || [])[1]; return `${m[1]}-${m[2]}-${m[3]}${m[4] ? ` ${m[4]}:${m[5]}${m[6] ? ' UTC' : tz ? ' (' + tz + ')' : ''}` : ''}`; };
+  let ev = null;
+  for(const l of lines){
+    if(/^BEGIN:VEVENT/i.test(l)){ ev = {}; continue; }
+    if(/^END:VEVENT/i.test(l)){ if(ev) out.push(['Event: ' + (ev.SUMMARY || ''), ev.DTSTART && 'Starts: ' + ev.DTSTART, ev.DTEND && 'Ends: ' + ev.DTEND, ev.LOCATION && 'Where: ' + ev.LOCATION,
+      ev.URL && 'Link: ' + ev.URL, ev.DESCRIPTION && 'Details: ' + ev.DESCRIPTION.slice(0, 800)].filter(Boolean).join('\n')); ev = null; continue; }
+    if(!ev) continue;
+    const m = /^([A-Z-]+)((?:;[^:]*)?):(.*)$/i.exec(l); if(!m) continue;
+    const k = m[1].toUpperCase();
+    if(k === 'DTSTART' || k === 'DTEND') ev[k] = when(m[2], m[3]);
+    else if(['SUMMARY', 'LOCATION', 'DESCRIPTION', 'URL'].includes(k)) ev[k] = un(m[3]).trim();
+  }
+  return out.join('\n\n');
+}
+function readBooking(b){
+  const s = (v, n) => String(v == null ? '' : v).trim().slice(0, n || 160);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(b.date || '') && fromIso(b.date) ? b.date : '', endDate = /^\d{4}-\d{2}-\d{2}$/.test(b.endDate || '') && fromIso(b.endDate) && b.endDate >= date ? b.endDate : '';
+  const tm = v => /^\d{2}:\d{2}$/.test(v || '') && +v.slice(0, 2) < 24 && +v.slice(3) < 60 ? v : '';
+  const type = BK_ICON[b.type] ? b.type : 'other';
+  const out = { type, title: s(b.title, 140), place: s(b.place, 120), date, time: tm(b.time), endDate, endTime: tm(b.endTime), conf: s(b.conf, 60), link: safeUrl(b.link) || '', provider: s(b.provider, 60),
+    fields: fieldsFrom({ title: b.place, kind: type === 'hotel' ? 'Stay' : b.kind, city: b.city, area: b.area, country: b.country, address: b.address, lat: b.lat, lng: b.lng }) };
+  if(!out.title) out.title = out.place || (out.provider ? out.provider + ' booking' : '');
+  if(!BK_MOVING.has(type) && !out.place && type !== 'other') out.type = 'other';
+  return out;
+}
+/* Where a booking goes: as a stop at a place, or as a note on the day */
+const bkPlace = b => !BK_MOVING.has(b.type) && b.type !== 'other' && !!b.fields.title;
+/* "Lisboa Plaza Hotel" is the saved "Hotel Lisboa Plaza": the same words in any order, in the same town */
+const wordsKey = s => titleKey(s).split(' ').filter(Boolean).sort().join(' ');
+const savedMatch = f => alreadySaved(f) || state.places.find(p => wordsKey(p.title) === wordsKey(f.title) && (!f.city || !p.city || titleKey(p.city) === titleKey(f.city)) && (!f.country || !p.country || titleKey(p.country) === titleKey(f.country)));
+const bkConf = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+function bookingsDialog(t){
+  if(!canWrite() || !state.sample) return;
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<form class="panel bkpanel" role="dialog" aria-modal="true" aria-label="Import bookings" novalidate><h3>📥 Import bookings</h3>
+    <p style="margin:0">Paste your confirmation emails: flights, trains, hotels, tours, tables, tickets. Several at once is fine. Claude puts each one on its day, marked as booked, and you check the list first.</p>
+    <label class="f"><span>Confirmation emails</span><textarea class="inp" id="bkText" rows="7" maxlength="30000" placeholder="Paste the whole email, or just the booking part"></textarea></label>
+    <label class="f"><span>Or calendar files (.ics)</span><input class="inp" type="file" id="bkFile" accept=".ics,text/calendar" multiple></label>
+    <p class="muted small" style="margin:0">Only what the trip needs is kept: what, where, when, the confirmation number and the booking link. The pasted text isn’t saved, and payment details are left out.</p>
+    <div class="row"><button class="btn primary" type="submit" id="bkGo">Read bookings</button><button class="btn" type="button" data-n>Cancel</button></div></form>`;
+  document.body.append(m);
+  const close = () => { m.remove(); document.removeEventListener('keydown', esck); };
+  const esck = e => { if(e.key === 'Escape') close(); };
+  document.addEventListener('keydown', esck);
+  m.onclick = e => { if(e.target === m || e.target.closest('[data-n]')) close(); };
+  m.querySelector('#bkText').focus();
+  m.querySelector('form').onsubmit = async e => { e.preventDefault();
+    const go = m.querySelector('#bkGo');
+    let text = m.querySelector('#bkText').value.trim();
+    for(const f of m.querySelector('#bkFile').files || []){ if(f.size > 2e6) continue; try{ text += '\n\n' + icsText(await f.text()); }catch{} }
+    text = text.trim().slice(0, 40000);
+    if(!text){ toast('Paste a confirmation email or choose a calendar file'); return; }
+    go.disabled = true; go.innerHTML = '<span class="spin"></span> Reading…';
+    const keys = dayKeys(t);
+    const prompt = `Read these travel booking confirmations for a trip planner. Today is ${todayIso()}.
+Trip: ${t.name || ''}${t.destination ? ', ' + t.destination : ''}${t.start && t.end ? `, ${t.start} to ${t.end}` : ''}.
+Find every booking: flights, trains, ferries, buses, transfers, rental cars, hotels and other stays, tours, activities, tickets, restaurant tables.
+- A flight or train with several legs is one entry per leg. A rental car is two entries: picking it up and returning it.
+- A hotel or other stay is one entry: "date" and "time" are check-in, "endDate" and "endTime" are check-out.
+- Dates as YYYY-MM-DD (work out the year from the email or the trip), times as 24-hour HH:MM in the local time where it happens; convert UTC times to local time. Leave a time "" if it isn't given.
+- "title" is how it should read on the day's plan, short: "Flight TP 1234 Lisbon → Porto", "Train Madrid → Seville", "Pick up rental car · Hertz Faro Airport", "Dinner at Taberna da Rua", "Alhambra Nasrid Palaces tickets".
+- "place" is the named venue, hotel or attraction to save on the map ("" for flights, trains, ferries, buses, transfers and cars). "kind" is one of: ${KINDS.join(', ')}.
+- Never include card numbers, prices paid, passport numbers, phone numbers or email addresses. Ignore anything that isn't a booking (adverts, other offers).
+Return ONLY JSON: {"bookings": [{"type": "flight|train|ferry|bus|transfer|car|hotel|restaurant|tour|activity|event|other", "title": "", "place": "", "kind": "", "city": "", "area": "", "country": "", "address": "", "lat": number or null, "lng": number or null, "date": "", "time": "", "endDate": "", "endTime": "", "conf": "confirmation or booking number", "link": "link to manage the booking, if one is given", "provider": "airline, hotel group or booking site"}]}
+If there are no bookings, return {"bookings": []}.
+
+${text}`;
+    let out; try{ out = await state.sample.json(prompt, {}); }catch(err){ toast(claudeErr(err)); go.disabled = false; go.textContent = 'Read bookings'; return; }
+    const list = ((out && Array.isArray(out.bookings)) ? out.bookings : []).filter(b => b && typeof b === 'object').map(readBooking).filter(b => b.title).slice(0, 40)
+      .sort((a, b) => ((a.date || '9') + (a.time || '99')).localeCompare((b.date || '9') + (b.time || '99')));
+    if(!list.length){ go.disabled = false; go.textContent = 'Read bookings'; toast('No bookings found in that. Try pasting the whole confirmation email.'); return; }
+    close(); bookingsPreview(tripById(t.id) || t, list);
+  };
+}
+function bookingsPreview(t, list){
+  const keys0 = dayKeys(t), real = !!(t.start && t.end && keys0.some(fromIso)), all = Object.values(t.items || {}).filter(Boolean);
+  const dated = list.filter(b => b.date), lo = dated.length ? dated.map(b => b.date).sort()[0] : '', hi = dated.length ? dated.map(b => b.endDate || b.date).sort().slice(-1)[0] : '';
+  /* the dates the trip could take so every booking has a day */
+  let fit = null;
+  if(lo && real){ const s = lo < t.start ? lo : t.start, e = hi > t.end ? hi : t.end; if((s !== t.start || e !== t.end) && daysBetween(s, e) <= 44) fit = { start: s, end: e, stretch: true }; }
+  else if(lo && daysBetween(lo, hi) <= 44) fit = { start: lo, end: hi };
+  const keysWith = useFit => useFit && fit ? dayKeys({ ...t, start: fit.start, end: fit.end }) : keys0;
+  const dup = b => { const c = bkConf(b.conf), tk = titleKey(b.type === 'hotel' ? 'Check in: ' + b.place : b.title), pk = titleKey(b.fields.title || '');
+    return all.some(it => (c && bkConf(it.conf) === c && (!b.date || !keys0.includes(it.day) || it.day === b.date)) || ((!b.date || it.day === b.date) && (titleKey(it.text) === tk || (pk && it.placeId && titleKey((byId(it.placeId) || {}).title) === pk && (it.booked || it.day === b.date))))); };
+  list.forEach(b => { b.dup = dup(b); });
+  const when = b => [b.date ? fmt(b.date) : '', b.time ? b.time + (b.endTime && (!b.endDate || b.endDate === b.date) ? '–' + b.endTime : '') : '', b.type === 'hotel' && b.endDate ? `${daysBetween(b.date, b.endDate)} night${daysBetween(b.date, b.endDate) === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+  const where = (b, keys) => { if(b.date && keys.includes(b.date)) return `<span class="bkday">${esc(dayLabel({ ...t, ...(keys === keys0 ? {} : { start: fit.start, end: fit.end }) }, b.date).replace(/ ·.*/, ''))}</span>`;
+    return `<span class="bkday off">${keys.length ? (b.date ? 'Not in the trip’s dates: goes to Not scheduled' : 'No date: goes to Not scheduled') : 'Goes to Things to do'}</span>`; };
+  const rows = keys => list.map((b, i) => `<label class="bkrow"><input type="checkbox" data-bk="${i}" ${b.dup ? '' : 'checked'}><span class="bkico" aria-hidden="true">${BK_ICON[b.type]}</span>
+    <span class="bkwhat"><b>${esc(b.title)}</b><small>${esc([when(b), b.conf ? 'Conf ' + b.conf : ''].filter(Boolean).join(' · '))}</small>
+    <small>${where(b, keys)}${b.dup ? ' <span class="bkdup">Already in this trip</span>' : ''}${bkPlace(b) && !b.dup ? ` <span class="muted">${savedMatch(b.fields) ? '· a saved idea' : '· saved as a new idea'}</span>` : ''}</small></span></label>`).join('');
+  const fitText = fit && (fit.stretch ? `Change the trip’s dates to ${esc(tripDates({ start: fit.start, end: fit.end }))}, so every booking has its day`
+    : `Set the trip’s dates to ${esc(tripDates({ start: fit.start, end: fit.end }))}, from these bookings${keys0.length ? '. What’s on Day 1 moves to the first date, and so on' : ''}`);
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="panel bkpanel" role="dialog" aria-modal="true" aria-label="Add these bookings?"><h3>${list.every(b => b.dup) ? (list.length === 1 ? 'This booking is already in the trip' : 'These bookings are already in the trip') : `Add ${list.length === 1 ? 'this booking' : 'these ' + list.length + ' bookings'}?`}</h3>
+    ${fit ? `<label class="row small bkfit"><input type="checkbox" id="bkFit" ${isMaybe(t) ? '' : 'checked'}> ${fitText}</label>` : ''}
+    <div class="bklist" id="bkList">${rows(keysWith(fit && !isMaybe(t)))}</div>
+    <p class="muted small" style="margin:0">Each is marked as booked, with its confirmation number. Change a time or detail later with ✎ on the stop.</p>
+    <div class="row"><button class="btn primary" type="button" id="bkAdd">Add to trip</button><button class="btn" type="button" data-n>Cancel</button></div></div>`;
+  document.body.append(m);
+  const close = () => { m.remove(); document.removeEventListener('keydown', esck); };
+  const esck = e => { if(e.key === 'Escape') close(); };
+  document.addEventListener('keydown', esck);
+  m.onclick = e => { if(e.target === m || e.target.closest('[data-n]')) close(); };
+  const fb = m.querySelector('#bkFit'), add = m.querySelector('#bkAdd');
+  const count = () => { const n = m.querySelectorAll('[data-bk]:checked').length; add.disabled = !n; add.textContent = n ? `Add ${n} to trip` : 'Add to trip'; };
+  if(fb) fb.onchange = () => { const on = new Set([...m.querySelectorAll('[data-bk]:checked')].map(x => x.dataset.bk)); m.querySelector('#bkList').innerHTML = rows(keysWith(fb.checked));
+    m.querySelectorAll('[data-bk]').forEach(x => { x.checked = on.has(x.dataset.bk); }); count(); };
+  m.querySelector('#bkList').addEventListener('change', count); count();
+  add.focus({ preventScroll: true });
+  add.onclick = async () => {
+    const picks = [...m.querySelectorAll('[data-bk]:checked')].map(x => list[+x.dataset.bk]); if(!picks.length) return;
+    add.disabled = true; add.innerHTML = '<span class="spin"></span> Adding…';
+    try{ const n = await addBookings(tripById(t.id) || t, picks, !!(fb && fb.checked && fit) ? fit : null); close(); toast(`Added ${n} booking${n === 1 ? '' : 's'}`); }
+    catch(err){ add.disabled = false; count(); toast('Couldn’t add them: ' + (err && err.message || 'try again')); }
+  };
+}
+async function addBookings(t, picks, fit){
+  const top = {}, items = {}, stays = {};
+  /* new dates: plans on Day 1, Day 2… move to the dates, in order; plans already on a date stay on it */
+  let tw = { ...t, items: { ...(t.items || {}) } };
+  if(fit){ const oldK = dayKeys(t), next = { ...t, start: fit.start, end: fit.end }, newK = dayKeys(next), byDate = oldK.some(fromIso);
+    Object.assign(top, { start: fit.start, end: fit.end });
+    for(const [iid, it] of Object.entries(t.items || {})){ if(!it) continue; const i = oldK.indexOf(it.day);
+      const nd = i < 0 ? '' : byDate ? (newK.includes(it.day) ? it.day : '') : (i < newK.length ? newK[i] : '');
+      if(nd !== (it.day || '')){ items[iid] = { day: nd }; tw.items[iid] = { ...it, day: nd }; } }
+    if(!byDate){ oldK.forEach((k, i) => { const pid = (t.stays || {})[k]; if(pid){ stays[k] = { __delete__: true }; if(i < newK.length) stays[newK[i]] = pid; } }); }
+    tw = { ...tw, start: fit.start, end: fit.end }; }
+  const keys = dayKeys(tw);
+  /* the places: one already saved is used again, a new one is saved as an idea (and filled in afterwards) */
+  const pidOf = new Map(), fresh = [];
+  for(const b of picks){ if(!bkPlace(b)) continue; const k = titleKey(b.fields.title); if(pidOf.has(k)) continue;
+    const have = savedMatch(b.fields);
+    if(have) pidOf.set(k, have.id);
+    else { const id = await savePlace({ ...b.fields, fromSource: 'booking', fillStatus: 'photo', fillClaim: Date.now() }); pidOf.set(k, id); fresh.push(id); } }
+  const put = (day, time, fields, first) => { const iid = newId('i');
+    if(day && keys.includes(day)){ const list = itemsOf(tw, day); list.splice(first ? 0 : slotFor(tw, day, iid, time), 0, { iid }); list.forEach((x, i) => { const cur = x.iid === iid ? fields : {}; items[x.iid] = { ...(items[x.iid] || {}), ...cur, day, order: i }; tw.items[x.iid] = { ...(tw.items[x.iid] || {}), ...cur, day, order: i }; }); }
+    else { const list = itemsOf(tw, ''), order = list.length ? (list[list.length - 1].order || 0) + 1 : 0; items[iid] = { ...fields, day: '', order }; tw.items[iid] = items[iid]; } };
+  const base = b => ({ booked: true, auto: false, ...(b.conf ? { conf: b.conf } : {}), ...(b.link ? { link: b.link } : {}) });
+  const onDay = d => d && keys.includes(d) ? d : '';
+  const dated = (b, s) => !onDay(b.date) && b.date ? `${s} (${fmt(b.date)})` : s;
+  for(const b of picks){
+    const sameDay = !b.endDate || b.endDate === b.date;
+    if(b.type === 'hotel'){
+      const pid = pidOf.get(titleKey(b.fields.title)) || '';
+      put(onDay(b.date), b.time, { placeId: '', text: dated(b, 'Check in: ' + (b.fields.title || b.title)).slice(0, 160), icon: '🏨', time: b.time, ...base(b) });
+      /* check-out is a deadline, not a start time: it goes at the top of the day, before the train or the drive */
+      if(b.endDate && onDay(b.endDate)) put(b.endDate, '', { placeId: '', text: (`Check out${b.endTime ? ' by ' + b.endTime : ''}: ` + (b.fields.title || b.title)).slice(0, 160), icon: '🏨', time: '', booked: true, auto: false }, true);
+      if(pid && b.date && keys.some(fromIso)){ const d = fromIso(b.date), last = b.endDate || b.date;
+        if(b.endDate === b.date || !b.endDate){ if(keys.includes(b.date)) stays[b.date] = pid; }
+        else while(iso(d) < last){ if(keys.includes(iso(d))) stays[iso(d)] = pid; d.setDate(d.getDate() + 1); } }
+      continue; }
+    if(bkPlace(b)){ put(onDay(b.date), b.time, { placeId: pidOf.get(titleKey(b.fields.title)) || '', time: b.time, ...(b.endTime && sameDay ? { end: b.endTime } : {}), ...base(b) }); continue; }
+    put(onDay(b.date), b.time, { placeId: '', text: dated(b, b.title).slice(0, 160), icon: BK_ICON[b.type], time: b.time, ...(b.endTime && (sameDay || daysBetween(b.date, b.endDate) === 1) ? { end: b.endTime } : {}), ...base(b) });
+  }
+  await bdoc('trips/' + t.id).update({ ...top, items, ...(Object.keys(stays).length ? { stays } : {}) });
+  if(fresh.length) detailsFor(fresh, '').then(() => findPhotosFor(fresh, ''));
+  return picks.length;
 }
 /* ---------- Compare trips ----------
    Two or three trips side by side, worked out from what's planned in them: when, how many places and where, what kind
@@ -1943,6 +2115,7 @@ async function start(){
     if(!t.start){ location.hash = '#/t/' + t.id + '/edit?official=1'; return; }
     const ok = await confirmPanel('Make it a trip?', `<p style="margin:0">${esc(t.name || 'This plan')} moves from Planning to <b>Trips</b>, with its countdown, and you can add it to your calendar.</p><p class="muted small" style="margin:0">${esc(tripDates(t))}. Need different dates? Change them on Edit trip.</p>`, '✈️ Make it a trip');
     if(ok) bdoc('trips/' + t.id).update({ maybe: false }).then(() => toast('It’s a trip now. Enjoy the countdown!')).catch(() => toast('Couldn’t save')); });
+  view.addEventListener('click', e => { const b = e.target.closest('[data-importbk]'); if(b){ const t = tripById(b.dataset.importbk); if(t) bookingsDialog(t); } });
   view.addEventListener('click', e => { const b = e.target.closest('[data-caltrip]'); if(b){ const t = tripById(b.dataset.caltrip); if(t) downloadIcs(t, dayKeys(t), ''); } });
   render();
 }
