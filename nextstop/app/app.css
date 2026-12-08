@@ -445,3 +445,5 @@ body.shared{padding-bottom:40px}
 .plan-gap .warn{background:color-mix(in srgb,var(--sun) 24%,transparent);border-radius:10px;padding:6px 10px;color:var(--ink)}
 .tl-warn .linkbtn,.plan-gap .linkbtn{font-size:inherit}
 @media (max-width:520px){.goday .sechead{flex-direction:column;align-items:flex-start;gap:8px}}
+.tipbar{display:flex;gap:10px;align-items:flex-start;background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--sea);border-radius:14px;padding:10px 14px;margin-bottom:14px;font-size:.92rem}
+.tipbar span{flex:1;min-width:0}.tipbar a{font-weight:600;white-space:nowrap}

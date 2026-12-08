@@ -1056,6 +1056,19 @@ function planList(t, k, list, keys){
     if(r && r.warn) bits.push(`<span class="warn">⚠️ ${esc(r.warn)}${r.order && w ? ` <button class="linkbtn" type="button" data-sorttime="${esc(k)}">Put in time order</button>` : ''}</span>`);
     return (bits.length ? `<li class="plan-gap">${bits.join('')}</li>` : '') + itemHTML(t, it, keys); }).join('');
 }
+/* A one-time pointer to the day planner: shown once a day has a place on it, until the first time or note is added
+   (that's the planner found) or it's closed. Not while places still wait for a day: sorting them comes first. */
+const TIP_KEY = 'ns:tip:planner';
+function plannerTip(t, keys){
+  if(!canWrite()) return '';
+  try{ if(localStorage.getItem(TIP_KEY)) return ''; }catch{ return ''; }
+  const items = Object.values(t.items || {}).filter(Boolean);
+  if(items.some(it => it.time || !it.placeId)){ try{ localStorage.setItem(TIP_KEY, '1'); }catch{} return ''; }
+  if(!items.some(it => it.placeId && keys.includes(it.day))) return '';
+  if(state.sample && items.some(it => it.placeId && !keys.includes(it.day))) return '';
+  const first = keys.find(k => itemsOf(t, k).some(it => it.placeId));
+  return `<div class="tipbar" role="note"><span>🗓️ <b>Plan your days.</b> Tap ✎ on a stop to give it a time or save a booking, and type plans like “Flight 9:40” or “Dinner 8pm” in a day’s box. <a href="#/t/${esc(t.id)}/go/${esc(first)}">See the day’s timeline →</a></span><button class="x" type="button" id="tipX" aria-label="Close tip">×</button></div>`;
+}
 function renderTrip(id){
   const t = tripById(id); if(!t) return notFoundTrip();
   const keys = dayKeys(t), w = canWrite();
@@ -1083,6 +1096,7 @@ function renderTrip(id){
   view.innerHTML = tripHead(t, 'plan') + `
     ${w && state.sample && nPlaces >= 2 ? `<div class="claudebar"><span>✨ Let Claude plan this trip’s ${nPlaces} places by region${nRegions > 1 ? ` (${nRegions} regions)` : ''}: each day stays in one region, and nearby places share a day.</span><button class="btn small sea" type="button" id="sortDays">Sort into days</button></div>` : ''}
     ${t.notes ? `<p class="note">${esc(t.notes)}</p>` : ''}
+    ${plannerTip(t, keys)}
     <div class="planlayout"><div class="days">
       ${dayBox('', 'Not scheduled yet', unsched, w ? 'Ideas you want on this trip but haven’t given a day. Tap “＋ Add places”, then ＋ on an idea.' : 'Nothing here.')}
       ${keys.map(k => dayBox(k, `Day ${keys.indexOf(k) + 1}${fromIso(k) ? ` <small>${esc(fmt(k))}</small>` : ''}`, itemsOf(t, k))).join('')}
@@ -1126,6 +1140,7 @@ function renderTrip(id){
   view.querySelectorAll('[data-sorttime]').forEach(b => b.onclick = () => sortByTime(t, b.dataset.sorttime));
   wireDrag(t);
   view.querySelectorAll('[data-stay]').forEach(b => b.onclick = () => stayPicker(t, b.dataset.stay));
+  const tx = $('#tipX'); if(tx) tx.onclick = () => { try{ localStorage.setItem(TIP_KEY, '1'); }catch{} $('.tipbar').remove(); };
   const sd = $('#sortDays'); if(sd) sd.onclick = () => sortIntoDays(t, sd);
   if(state.autoSort === id){ state.autoSort = null; if(sd) setTimeout(() => sortIntoDays(t, sd), 50); }
 }
