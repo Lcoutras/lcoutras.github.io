@@ -377,7 +377,7 @@ Deno.serve(async (req: Request) => {
         continue;
       }
       // Answered without researching: send it back once to search before we accept the answer.
-      if (tools && body.nudge !== false && !searched && !nudged && response.stop_reason === "end_turn") {
+      if (tools && body.nudge !== false && !searched && !fetched && !nudged && response.stop_reason === "end_turn") {   // reading a page counts as research too
         nudged = true;
         messages.push({ role: "assistant", content: response.content as Anthropic.Beta.BetaContentBlockParam[] });
         messages.push({ role: "user", content: "You answered without searching. Use web_search now to confirm the place or places and find their current details (official site first, then a reputable guide), read the best page with web_fetch, then send the complete JSON again based on what you found, with basedOn listing those pages." });

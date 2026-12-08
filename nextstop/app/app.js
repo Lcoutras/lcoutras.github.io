@@ -132,6 +132,15 @@ const SCHEMA = `{"title": the place's real name (or a short name for the adventu
 "address": the street address, or "", "hours": short opening hours, or "", "website": the official website URL, or "",
 "inferred": true if the post didn't name the place and you worked out what it most likely is,
 "basedOn": [up to 3 URLs of the pages you used]}`;
+/* A list is found fast with the short form; why, tips, hours and the rest are filled in after saving (detailsFor) */
+const LITE_SCHEMA = `{"title": the place's real name, "kind": one of ${KINDS.map(k => JSON.stringify(k)).join(', ')},
+"city": the town or nearest town, "area": for the United States ALWAYS the state's full name, never a city or county; elsewhere the region of the country a traveler plans around (e.g. "Algarve", "Tuscany", "Lisbon area"), spelled the same way for every place in that region, "country": in English,
+"lat": latitude and "lng": longitude, numbers to 4 decimals (best estimate if unsure),
+"summary": ONE short plain sentence on what it is,
+"cost": "Free", "$", "$$", "$$$" or "$$$$" per person ($ under 20 US dollars, $$ 20–60, $$$ 60–150, $$$$ more),
+"duration": e.g. "1–2 hours", "Half day", "bookAhead": true or false,
+"website": the official website URL or "", "inferred": true if the post didn't name it and you worked it out,
+"basedOn": [up to 2 URLs you used]}`;
 const DRAFT_SCHEMA = `{"title":string,"kind":one of ${KINDS.map(k => JSON.stringify(k)).join(',')},"city":string,"area":string,"country":string,"summary":"one sentence","why":[2 or 3 short reasons],"tips":[2 or 3 short tips],"cost":"Free"|"$"|"$$"|"$$$"|"$$$$","duration":string,"bestTime":string,"bookAhead":boolean}`;
 function material(name, url, caption, nImg){
   return `What the person typed: ${name ? '"' + name + '"' : '(nothing)'}
@@ -229,6 +238,7 @@ const isFilling = p => p && (p.fillStatus === 'working' || p.fillStatus === 'dra
 const fillStalled = p => p && (p.fillStatus === 'working' || p.fillStatus === 'draft') && !isFilling(p);
 function fillNote(p){
   if(isFilling(p)) return `<span class="filling"><span class="spin"></span> ${p.fillStatus === 'photo' ? 'Finding a photo…' : p.fillStatus === 'draft' ? 'Draft ready · checking the details…' : 'Filling in with Claude…'}</span>`;
+  if(detailing(p)) return `<span class="filling"><span class="spin"></span> Adding tips and details…</span>`;
   if(p.fillStatus === 'photo') return '';
   if(p.fillStatus === 'failed' || fillStalled(p)) return `<span class="filling bad">${esc(p.fillError || 'Filling in stopped part way.')}</span>`;
   return '';
@@ -245,6 +255,8 @@ async function savePlace(fields){
    (books/<id>/imports/<id>): Claude finds every place in it, you tick the ones you want, and each becomes
    its own idea. The whole link counts as one import, however many places it has. */
 const alreadySaved = f => state.places.find(p => titleKey(p.title) === titleKey(f.title) && (!f.country || !p.country || titleKey(p.country) === titleKey(f.country)));
+const LIST_WORDS = /\b(best|top|things?|what|where|ideas?|places|spots|food|eat|eating|restaurants?|bars?|cafes?|beach(es)?|hikes?|hiking|museums?|near|around|in|to do|visit|guide|day trips?|must|hidden|cheap|romantic|family|kids|nightlife|shopping|markets?)\b/i;
+const oneThing = q => { q = String(q || '').trim(); return !!q && q.split(/\s+/).length <= 5 && !LIST_WORDS.test(q); };
 const askSearch = (query, imp, exclude, kinds) => {
   kinds = (kinds || []).filter(k => KINDS.includes(k) && k !== 'Other');
   const prompt = `Someone typed this into the search box of a travel app: "${query.slice(0, 300)}"
@@ -253,15 +265,16 @@ If it asks for ideas (for example "best beaches in the Algarve", "things to do i
 If it names more than one place (for example "Rome, France" or "Paris and London"), cover each of them, with a good share of places for each.
 Stick strictly to what was asked for: if they ask for food ("food experiences in Naples", "where to eat in Rome"), return only places to eat and drink, never sights, museums or beaches; if they ask for museums, return only museums and galleries; and so on. Stay inside the place they named (a city means that city, not the whole region).${kinds.length ? `
 They have filtered the app to ${kinds.join(', ')}, so return ONLY places whose kind is ${kinds.length > 1 ? 'one of ' : ''}${kinds.map(k => JSON.stringify(k)).join(', ')} (for example "Naples" with Food & drink means places to eat and drink in Naples). Leave out everything else, even famous sights. If they named one particular place of another kind, return {"error": "short reason"}.` : ''}
-Use web_search to confirm each place's real name, location and current details.${exclude && exclude.length ? `
+Use web_search to confirm each place's real name and location; you don't need every detail, as tips and hours are added later.${exclude && exclude.length ? `
 They already have these, so return only OTHER places (aim for 15 more): ${exclude.slice(0, 120).join('; ')}.` : ''}
 Return ONLY a JSON object:
 {"source": "a short title for what was searched, e.g. 'Mount Everest' or 'Best beaches in the Algarve'",
  "places": [ one object per place, each with these keys:
-${SCHEMA}
+${LITE_SCHEMA}
  ]}
 Keep every place's text short. If it isn't something a traveler could visit or do, return {"error": "short reason"}.`;
-  const opts = { web: true, importId: imp, maxSearch: 8, maxFetch: 3 };
+  const one = !(exclude && exclude.length) && oneThing(query);   /* "Pena Palace" needs a quick check, not a survey */
+  const opts = { web: true, importId: imp, maxSearch: one ? 3 : 8, maxFetch: one ? 1 : 3 };
   return state.sample.json(prompt, opts).catch(async e => { if(e && e.code === 'rate_limited'){ await sleep(20000); return state.sample.json(prompt, opts); } throw e; });
 };
 function askList(url, caption, images, imp){
@@ -274,7 +287,7 @@ If it's a Google Maps link (a place, a route or a shared list), the app has read
 Return ONLY a JSON object:
 {"source": "a short description of what the link is, e.g. '12 hidden beaches in the Algarve (TikTok)'",
  "places": [ one object per place, each with these keys:
-${SCHEMA}
+${LITE_SCHEMA}
  ]}
 Keep every place's text short. If the link can't be read and nothing else says which places it covers, return {"error": "short reason"}.`;
   const opts = { web: true, importId: imp, maxSearch: 6, maxFetch: 4, link: url || '' }; if(images.length) opts.images = images.slice(0, 4);
@@ -293,7 +306,7 @@ ${kinds.length ? `They only want ${kinds.join(', ')}, so return ONLY places whos
 Return ONLY a JSON object:
 {"source": "a short description of the message, e.g. 'Naples tips from the group chat'",
  "places": [ one object per place, each with these keys:
-${SCHEMA}
+${LITE_SCHEMA}
  ]}
 Keep every place's text short. If the message names no places at all, return {"error": "short reason"}.`;
   const opts = { web: true, importId: imp, maxSearch: 6, maxFetch: 2 };
@@ -370,7 +383,30 @@ async function saveFromImport(m, picks){
       ...(t ? { bookUrl: safeTourUrl(t.url), tourCode: t.code || '', tourPrice: t.price ?? null, tourCurrency: t.currency || '', tourRating: t.rating ?? null, tourReviews: t.reviews || 0, tourFreeCancel: !!t.freeCancel } : {}) })); }
   await bdoc('imports/' + m.id).update({ status: 'done', saved: ids, savedAt: Date.now() });
   findPhotosFor(ids, m.imp);
+  detailsFor(ids, m.imp);
   return ids;
+}
+/* Why go, tips, hours, booking and the rest, for places saved from a list: 10 at a time, in the background.
+   Only empty fields are filled, so nothing typed in the meantime is replaced. */
+const DETAIL_KEYS = ['why', 'tips', 'costNote', 'bestTime', 'bookingNote', 'address', 'hours', 'website'];
+const detailing = p => p && p.detailing && Date.now() - (p.detailClaim || 0) < 180000;
+async function detailsFor(ids, imp){
+  if(!state.sample) return;
+  const todo = ids.filter(Boolean), batches = []; for(let i = 0; i < todo.length; i += 10) batches.push(todo.slice(i, i + 10));
+  const one = async batch => {
+    await Promise.all(batch.map(id => bdoc('places/' + id).update({ detailing: true, detailClaim: Date.now() }).catch(() => {})));
+    const ps = batch.map(id => byId(id) || { id });
+    const prompt = `Add practical details for these saved places in a travel app. Use web_search where you aren't sure of current details.
+${ps.map((p, i) => `${i}: ${p.title || '?'} (${[kindOf(p), p.city, p.area, p.country].filter(Boolean).join(', ')})${p.website ? ' ' + p.website : ''}`).join('\n')}
+Return ONLY JSON: {"places": [{"i": the number above, "why": [up to 3 short reasons it's worth going], "tips": [up to 4 short practical tips: when to go, what to bring, what to order, how to beat the crowds, how to get there], "costNote": short price detail or "", "bestTime": short, "bookingNote": short booking advice or "", "address": street address or "", "hours": short opening hours or "", "website": official URL or ""}]}
+Keep it short.`;
+    let out = null; try{ out = await state.sample.json(prompt, { web: true, importId: imp, maxSearch: 4, maxFetch: 2, nudge: false }); }catch{}
+    const got = new Map(((out && out.places) || []).map(x => [Number(x && x.i), x]));
+    await Promise.all(batch.map((id, i) => { const p = byId(id) || {}, f = got.has(i) ? fieldsFrom({ title: 'x', ...got.get(i) }) : {}, patch = { detailing: false };
+      for(const k of DETAIL_KEYS) if(f[k] != null && !(Array.isArray(p[k]) ? p[k].length : p[k])) patch[k] = f[k];
+      return bdoc('places/' + id).update(patch).catch(() => {}); }));
+  };
+  const queue = batches.slice(); await Promise.all([0, 1].map(async () => { while(queue.length) await one(queue.shift()); }));
 }
 /* ---------- map coordinates ----------
    New places get them from Claude; anything without them is looked up on OpenStreetMap by the server, 25 at a time. */
