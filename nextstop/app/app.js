@@ -1516,14 +1516,18 @@ function bookingsPreview(t, list){
   else if(lo && daysBetween(lo, hi) <= 44) fit = { start: lo, end: hi };
   const keysWith = useFit => useFit && fit ? dayKeys({ ...t, start: fit.start, end: fit.end }) : keys0;
   const dup = b => { const c = bkConf(b.conf), tk = titleKey(b.type === 'hotel' ? 'Check in: ' + b.place : b.title), pk = titleKey(b.fields.title || '');
-    return all.some(it => (c && bkConf(it.conf) === c && (!b.date || !keys0.includes(it.day) || it.day === b.date)) || ((!b.date || it.day === b.date) && (titleKey(it.text) === tk || (pk && it.placeId && titleKey((byId(it.placeId) || {}).title) === pk && (it.booked || it.day === b.date))))); };
-  list.forEach(b => { b.dup = dup(b); });
+    return all.some(it => (c && bkConf(it.conf) === c && (!b.date || !keys0.includes(it.day) || it.day === b.date)) || ((!b.date || it.day === b.date) && (titleKey(it.text) === tk || (pk && it.placeId && it.booked && titleKey((byId(it.placeId) || {}).title) === pk)))); };
+  /* the place is already planned for that day but not booked: the booking marks that stop as booked, instead of adding it again */
+  const planned = b => { if(!bkPlace(b) || b.type === 'hotel') return null; const pk = titleKey(b.fields.title), wk = wordsKey(b.fields.title);
+    const hit = Object.entries(t.items || {}).find(([, it]) => it && it.placeId && !it.booked && (it.day || '') === (keys0.includes(b.date) ? b.date : (keys0.length ? '' : it.day || '')) && byId(it.placeId) && (titleKey(byId(it.placeId).title) === pk || wordsKey(byId(it.placeId).title) === wk));
+    return hit ? hit[0] : null; };
+  list.forEach(b => { b.dup = dup(b); b.match = b.dup ? null : planned(b); });
   const when = b => [b.date ? fmt(b.date) : '', b.time ? b.time + (b.endTime && (!b.endDate || b.endDate === b.date) ? '–' + b.endTime : '') : '', b.type === 'hotel' && b.endDate ? `${daysBetween(b.date, b.endDate)} night${daysBetween(b.date, b.endDate) === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
   const where = (b, keys) => { if(b.date && keys.includes(b.date)) return `<span class="bkday">${esc(dayLabel({ ...t, ...(keys === keys0 ? {} : { start: fit.start, end: fit.end }) }, b.date).replace(/ ·.*/, ''))}</span>`;
     return `<span class="bkday off">${keys.length ? (b.date ? 'Not in the trip’s dates: goes to Not scheduled' : 'No date: goes to Not scheduled') : 'Goes to Things to do'}</span>`; };
   const rows = keys => list.map((b, i) => `<label class="bkrow"><input type="checkbox" data-bk="${i}" ${b.dup ? '' : 'checked'}><span class="bkico" aria-hidden="true">${BK_ICON[b.type]}</span>
     <span class="bkwhat"><b>${esc(b.title)}</b><small>${esc([when(b), b.conf ? 'Conf ' + b.conf : ''].filter(Boolean).join(' · '))}</small>
-    <small>${where(b, keys)}${b.dup ? ' <span class="bkdup">Already in this trip</span>' : ''}${bkPlace(b) && !b.dup ? ` <span class="muted">${savedMatch(b.fields) ? '· a saved idea' : '· saved as a new idea'}</span>` : ''}</small></span></label>`).join('');
+    <small>${where(b, keys)}${b.dup ? ' <span class="bkdup">Already in this trip</span>' : ''}${b.match ? ` <span class="muted">· marks the planned stop as booked</span>` : bkPlace(b) && !b.dup ? ` <span class="muted">${savedMatch(b.fields) ? '· a saved idea' : '· saved as a new idea'}</span>` : ''}</small></span></label>`).join('');
   const fitText = fit && (fit.stretch ? `Change the trip’s dates to ${esc(tripDates({ start: fit.start, end: fit.end }))}, so every booking has its day`
     : `Set the trip’s dates to ${esc(tripDates({ start: fit.start, end: fit.end }))}, from these bookings${keys0.length ? '. What’s on Day 1 moves to the first date, and so on' : ''}`);
   const m = document.createElement('div'); m.className = 'modal';
@@ -1568,7 +1572,8 @@ async function addBookings(t, picks, fit){
     const have = savedMatch(b.fields);
     if(have) pidOf.set(k, have.id);
     else { const id = await savePlace({ ...b.fields, fromSource: 'booking', fillStatus: 'photo', fillClaim: Date.now() }); pidOf.set(k, id); fresh.push(id); } }
-  const put = (day, time, fields, first) => { const iid = newId('i');
+  const put = (day, time, fields, first, reuse) => { const iid = reuse || newId('i');
+    if(reuse){ delete tw.items[reuse]; }
     if(day && keys.includes(day)){ const list = itemsOf(tw, day); list.splice(first ? 0 : slotFor(tw, day, iid, time), 0, { iid }); list.forEach((x, i) => { const cur = x.iid === iid ? fields : {}; items[x.iid] = { ...(items[x.iid] || {}), ...cur, day, order: i }; tw.items[x.iid] = { ...(tw.items[x.iid] || {}), ...cur, day, order: i }; }); }
     else { const list = itemsOf(tw, ''), order = list.length ? (list[list.length - 1].order || 0) + 1 : 0; items[iid] = { ...fields, day: '', order }; tw.items[iid] = items[iid]; } };
   const base = b => ({ booked: true, auto: false, ...(b.conf ? { conf: b.conf } : {}), ...(b.link ? { link: b.link } : {}) });
@@ -1585,6 +1590,7 @@ async function addBookings(t, picks, fit){
         if(b.endDate === b.date || !b.endDate){ if(keys.includes(b.date)) stays[b.date] = pid; }
         else while(iso(d) < last){ if(keys.includes(iso(d))) stays[iso(d)] = pid; d.setDate(d.getDate() + 1); } }
       continue; }
+    if(b.match && (t.items || {})[b.match]){ const it = t.items[b.match]; put(keys.includes(b.date) ? b.date : (it.day || ''), b.time, { placeId: it.placeId, time: b.time, ...(b.endTime && sameDay ? { end: b.endTime } : {}), ...base(b) }, false, b.match); continue; }
     if(bkPlace(b)){ put(onDay(b.date), b.time, { placeId: pidOf.get(titleKey(b.fields.title)) || '', time: b.time, ...(b.endTime && sameDay ? { end: b.endTime } : {}), ...base(b) }); continue; }
     put(onDay(b.date), b.time, { placeId: '', text: dated(b, b.title).slice(0, 160), icon: BK_ICON[b.type], time: b.time, ...(b.endTime && (sameDay || daysBetween(b.date, b.endDate) === 1) ? { end: b.endTime } : {}), ...base(b) });
   }
