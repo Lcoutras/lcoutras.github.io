@@ -559,7 +559,7 @@ view.addEventListener('focusout', () => setTimeout(() => { if(dirty && !editing(
 const route = () => location.hash.replace(/^#\/?/, '').split('?')[0].split('/').map(decodeURIComponent);
 function render(){
   const r = route(); const sx = window.scrollX, sy = window.scrollY, same = render.last === location.hash; render.last = location.hash;
-  const tab = r[0] === 'trips' || r[0] === 't' ? 'trips' : r[0] === 'add' ? 'add' : r[0] === 'map' ? 'map' : 'ideas';
+  const tab = r[0] === 'trips' || r[0] === 't' || r[0] === 'compare' ? 'trips' : r[0] === 'add' ? 'add' : r[0] === 'map' ? 'map' : 'ideas';
   $$('[data-tab]').forEach(a => { if(a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   $('#addBtn').hidden = $('#bnAdd').hidden = !canWrite();
   if(!state.loadedP || !state.loadedT){ view.innerHTML = '<p class="status"><span class="spin"></span> Opening your trip book…</p>'; return; }
@@ -570,6 +570,7 @@ function render(){
   else if(r[0] === 'i' && r[1]) renderImport(r[1]);
   else if(r[0] === 'e' && r[1]) renderEditor(r[1]);
   else if(r[0] === 'trips') renderTrips();
+  else if(r[0] === 'compare') renderCompare(r[1]);
   else if(r[0] === 'c' || r[0] === 'all' || r[0] === 'map') renderIdeas();
   else if(r[0] === 't' && r[1]){ if(r[2] === 'pack') renderPack(r[1]); else if(r[2] === 'go') renderGo(r[1], r[3]); else if(r[2] === 'edit') renderTripEdit(r[1]); else if(r[2] === 'map') renderTripMap(r[1]); else renderTrip(r[1]); }
   else renderIdeas();
@@ -1007,7 +1008,8 @@ function renderTrips(){
   const past = state.trips.filter(t => !isMaybe(t) && t.end && t.end < today).sort((a, b) => b.end.localeCompare(a.end));
   const next = state.trips.filter(t => !isMaybe(t) && !past.includes(t)).sort((a, b) => (a.start || '9999') .localeCompare(b.start || '9999') || (b.createdAt || 0) - (a.createdAt || 0));
   const showNew = /new=1/.test(location.hash) || !state.trips.length;
-  view.innerHTML = `<div class="sechead"><h1>Trips</h1>${canWrite() ? '<button class="btn primary" type="button" id="newT">＋ New trip</button>' : ''}</div>
+  const cmpStart = maybes.length >= 2 ? maybes.slice(0, 3) : [];
+  view.innerHTML = `<div class="sechead"><h1>Trips</h1><div class="row">${state.trips.length >= 2 ? `<a class="btn" href="#/compare/${esc(cmpStart.map(t => t.id).join(','))}">⇄ Compare</a>` : ''}${canWrite() ? '<button class="btn primary" type="button" id="newT">＋ New trip</button>' : ''}</div></div>
     <form class="box newtrip" id="tripForm" ${showNew && canWrite() ? '' : 'hidden'} novalidate>
       <h3>Plan a new trip</h3>
       <div class="formgrid"><label class="f"><span>Trip name</span><input class="inp" id="tName" placeholder="e.g. Portugal in May" maxlength="80"></label>
@@ -1037,7 +1039,7 @@ function tripHead(t, sub){
   const cd = countdown(t), npack = Object.values(t.packing || {}).filter(Boolean), done = npack.filter(x => x.checked).length;
   return `<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div>
   <div class="triphead"><div>${isMaybe(t) ? '<span class="maybetag">Maybe trip · not official yet</span>' : ''}<h1>${esc(t.name || 'Trip')}</h1><div class="muted">${esc([t.destination, tripDates(t)].filter(Boolean).join(' · '))}${cd ? ` · <span class="countdown">${esc(cd)}</span>` : ''}</div></div>
-    <div class="row">${isMaybe(t) && canWrite() ? `<button class="btn small primary" type="button" data-official="${esc(t.id)}">✓ Make it official</button>` : ''}${canWrite() ? `<button class="btn small" type="button" data-sharetrip="${esc(t.id)}">🔗 Share</button>` : ''}${!isMaybe(t) && dayKeys(t).some(fromIso) && Object.values(t.items || {}).some(Boolean) ? `<button class="btn small" type="button" data-caltrip="${esc(t.id)}" title="Download a calendar file with the trip's times and bookings">📅 Calendar</button>` : ''}${canWrite() ? `<a class="btn small" href="#/t/${esc(t.id)}/edit">Edit trip</a>` : ''}</div></div>
+    <div class="row">${isMaybe(t) && canWrite() ? `<button class="btn small primary" type="button" data-official="${esc(t.id)}">✓ Make it official</button>` : ''}${canWrite() ? `<button class="btn small" type="button" data-sharetrip="${esc(t.id)}">🔗 Share</button>` : ''}${isMaybe(t) && state.trips.length >= 2 ? `<a class="btn small" href="#/compare/${esc(t.id)}">⇄ Compare</a>` : ''}${!isMaybe(t) && dayKeys(t).some(fromIso) && Object.values(t.items || {}).some(Boolean) ? `<button class="btn small" type="button" data-caltrip="${esc(t.id)}" title="Download a calendar file with the trip's times and bookings">📅 Calendar</button>` : ''}${canWrite() ? `<a class="btn small" href="#/t/${esc(t.id)}/edit">Edit trip</a>` : ''}</div></div>
   <nav class="subtabs" aria-label="Trip sections"><a href="#/t/${esc(t.id)}" ${sub === 'plan' ? 'aria-current="page"' : ''}>Plan</a><a href="#/t/${esc(t.id)}/pack" ${sub === 'pack' ? 'aria-current="page"' : ''}>Packing${npack.length ? ' · ' + done + '/' + npack.length : ''}</a><a href="#/t/${esc(t.id)}/map" ${sub === 'map' ? 'aria-current="page"' : ''}>Map</a><a href="#/t/${esc(t.id)}/go" ${sub === 'go' ? 'aria-current="page"' : ''}>On the day</a></nav>`;
 }
 const notFoundTrip = () => { view.innerHTML = '<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div><p class="status">This trip isn’t here anymore.</p>'; };
@@ -1293,6 +1295,80 @@ function confirmPanel(title, html, yes, wire, read){
     m.onclick = e => { if(e.target === m || e.target.closest('[data-n]')) done(false); else if(e.target.closest('[data-y]')) done(true); };
     m.querySelector('[data-y]').focus();
   });
+}
+/* ---------- Compare trips ----------
+   Two or three trips side by side, worked out from what's planned in them: when, how many places and where, what kind
+   of trip it is, how full the days are, how much time goes on getting around, what needs booking, a rough spend on
+   entries and tours, hotels, and timing problems. Claude can add who each suits and what to watch for.
+   The chosen trips live in the address (#/compare/a,b), so a comparison can be reopened or shared with your book. */
+const COST_RANGE = { 'Free': [0, 0], '$': [0, 20], '$$': [20, 60], '$$$': [60, 150], '$$$$': [150, 300] };
+function tripStats(t){
+  const keys = dayKeys(t), all = Object.values(t.items || {}).filter(Boolean);
+  const placeIds = [...new Set(all.map(it => it.placeId).filter(pid => pid && byId(pid)))], places = placeIds.map(byId);
+  const unsched = all.filter(it => it.placeId && byId(it.placeId) && !keys.includes(it.day)).length;
+  const reg = regionsById(places), regions = [...new Set(places.map(p => (reg.get(p.id) || {}).region).filter(Boolean))];
+  const kinds = {}; places.forEach(p => { const k = kindOf(p); kinds[k] = (kinds[k] || 0) + 1; });
+  let travel = 0, longest = null, warns = 0, busiest = null, planned = 0, fullDays = 0;
+  keys.forEach((k, i) => { const d = dayPlan(t, k); let dayMins = 0;
+    for(const tr of [...d.rows.map(r => r.tr), d.trEnd]) if(tr && tr.mins){ travel += tr.mins; if(!longest || tr.mins > longest.tr.mins) longest = { tr, day: i + 1 }; }
+    d.rows.forEach(r => { if(r.warn) warns++; if(r.p) dayMins += r.mins; });
+    if(dayMins){ planned += dayMins; fullDays++; if(!busiest || dayMins > busiest.mins) busiest = { mins: dayMins, day: i + 1 }; } });
+  const needBook = all.filter(it => it.placeId && byId(it.placeId) && byId(it.placeId).bookAhead && !it.booked).length, booked = all.filter(it => it.booked).length;
+  const priced = places.filter(p => COST_RANGE[p.cost]), lo = priced.reduce((a, p) => a + COST_RANGE[p.cost][0], 0), hi = priced.reduce((a, p) => a + COST_RANGE[p.cost][1], 0);
+  const nights = keys.filter(k => (t.stays || {})[k]).length;
+  return { keys, places, unsched, regions, kinds, travel, longest, warns, busiest, perDay: fullDays ? planned / fullDays : 0, needBook, booked, priced: priced.length, lo, hi, nights };
+}
+function compareIds(arg){ return String(arg || '').split(',').filter(id => tripById(id)).filter((id, i, a) => a.indexOf(id) === i).slice(0, 3); }
+function renderCompare(arg){
+  const ids = compareIds(arg), trips = ids.map(tripById);
+  const order = state.trips.slice().sort((a, b) => (isMaybe(b) - isMaybe(a)) || (a.start || '9999').localeCompare(b.start || '9999'));
+  const href = list => '#/compare/' + list.map(encodeURIComponent).join(',');
+  const chip = t => { const on = ids.includes(t.id), next = on ? ids.filter(x => x !== t.id) : [...ids, t.id];
+    return `<a class="chip${on ? ' on' : ''}" href="${esc(href(next))}" aria-pressed="${on}"${!on && ids.length >= 3 ? ' aria-disabled="true" tabindex="-1"' : ''}>${on ? '✓ ' : ''}${esc(t.name || 'Trip')}${isMaybe(t) ? ' <small>maybe</small>' : ''}</a>`; };
+  const S = trips.map(tripStats), ai = state.cmpAI && state.cmpAI[ids.slice().sort().join(',')];
+  const row = (label, cells, cls) => `<tr${cls ? ` class="${cls}"` : ''}><th scope="row">${label}</th>${cells.map(c => `<td>${c}</td>`).join('')}</tr>`;
+  const kindsOf = st => Object.entries(st.kinds).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => `${KIND_ICON[k] || '📍'} ${esc(k)} ${n}`).join('<br>') || '–';
+  const usd = n => '$' + Math.round(n / 10) * 10;
+  const table = trips.length < 2 ? '' : `<div class="cmpwrap"><table class="cmp" style="--n:${trips.length}">
+    <thead><tr><th></th>${trips.map(t => `<th scope="col"><a href="#/t/${esc(t.id)}">${esc(t.name || 'Trip')}</a>${isMaybe(t) ? '<span class="maybetag">Maybe</span>' : ''}<small>${esc(t.destination || '')}</small></th>`).join('')}</tr></thead>
+    <tbody>
+    ${row('When', trips.map(t => esc(tripDates(t)) + (countdown(t) ? `<br><span class="countdown">${esc(countdown(t))}</span>` : '')))}
+    ${row('Places', S.map(st => `${st.places.length} place${st.places.length === 1 ? '' : 's'}${st.unsched ? `<br><small>${st.unsched} not on a day yet</small>` : ''}`))}
+    ${row('Where', S.map(st => esc(st.regions.join(', ') || '–')))}
+    ${row('What kind', S.map(kindsOf))}
+    ${row('Pace', S.map(st => st.perDay ? `About ${esc(fmtM(Math.max(15, Math.round(st.perDay / 15) * 15)))} of plans a day${st.busiest ? `<br><small>Busiest: Day ${st.busiest.day}, ${esc(fmtM(Math.round(st.busiest.mins / 15) * 15))}</small>` : ''}` : '–'))}
+    ${row('Getting around', S.map(st => st.travel ? `~${esc(fmtM(st.travel < 60 ? st.travel : Math.round(st.travel / 15) * 15))} in all${st.longest ? `<br><small>Longest: ${esc(fmtM(st.longest.tr.mins))} ${st.longest.tr.mode === 'walk' ? 'walk' : 'drive'} on Day ${st.longest.day}</small>` : ''}` : '–'))}
+    ${row('To book', S.map(st => st.needBook || st.booked ? [st.needBook ? `${st.needBook} to book ahead` : '', st.booked ? `${st.booked} booked` : ''].filter(Boolean).join('<br>') : 'Nothing to book'))}
+    ${row('Spend', S.map(st => st.priced ? `${st.hi ? `≈ ${usd(st.lo)}–${usd(st.hi)}` : 'Free'} per person<br><small>for ${st.priced} place${st.priced === 1 ? '' : 's'} with a price</small>` : '–'))}
+    ${row('Hotels', S.map(st => `${st.nights} of ${st.keys.length} night${st.keys.length === 1 ? '' : 's'} set`))}
+    ${row('Timing problems', S.map(st => st.warns ? `⚠️ ${st.warns}` : 'None'))}
+    ${ai ? row('✨ Good for', trips.map(t => esc((ai.trips[t.id] || {}).goodFor || '–')), 'ai') + row('✨ Watch out', trips.map(t => esc((ai.trips[t.id] || {}).watchOut || '–')), 'ai') + row('✨ Timing', trips.map(t => esc((ai.trips[t.id] || {}).timing || '–')), 'ai') : ''}
+    ${canWrite() && trips.some(isMaybe) ? row('', trips.map(t => isMaybe(t) ? `<button class="btn small primary" type="button" data-official="${esc(t.id)}">✓ Make it official</button>` : '')) : ''}
+    </tbody></table></div>
+    <p class="muted small">Rough figures from your saved places: travel is estimated from the map, and spend counts entries and tours only, not flights, hotels or meals.</p>
+    ${ai ? `<div class="box cmpai"><h3>✨ Claude’s take</h3><p>${esc(ai.verdict)}</p></div>` : state.sample ? `<p><button class="btn sea" type="button" id="cmpAI">✨ Compare with Claude</button></p>` : ''}`;
+  view.innerHTML = `<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div>
+    <div class="sechead"><h1>Compare trips</h1></div>
+    ${state.trips.length < 2 ? `<div class="empty"><h2>Make two trips to compare them</h2><p>Maybe trips work well for this: plan a couple of options, then see them side by side. <a href="#/trips?new=1">＋ New trip</a></p></div>` : `
+    <p class="muted" style="margin-top:-6px">Pick two or three trips.</p>
+    <div class="chips cmpchips">${order.map(chip).join('')}</div>
+    ${trips.length === 1 ? '<p class="hint">Pick one more to compare.</p>' : ''}${table}`}`;
+  const b = $('#cmpAI'); if(b) b.onclick = () => compareWithClaude(trips, S, b);
+}
+async function compareWithClaude(trips, S, btn){
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Comparing…';
+  const line = (t, st) => `Trip "${t.id}": ${t.name || ''}${t.destination ? ' (' + t.destination + ')' : ''}, ${tripDates(t)}${isMaybe(t) ? ', still a maybe' : ''}. ${st.keys.length} days, ${st.nights} nights with a hotel set. Regions: ${st.regions.join(', ') || '?'}.
+Places: ${st.places.map(p => `${p.title} (${kindOf(p)}${p.cost ? ', ' + p.cost : ''}${p.duration ? ', ' + p.duration : ''}${p.bestTime ? ', best ' + p.bestTime : ''}${p.bookAhead ? ', book ahead' : ''})`).join('; ') || 'none yet'}.
+About ${Math.round(st.perDay / 6) / 10} hours of plans a day, about ${Math.round(st.travel / 6) / 10} hours of travel between stops in all.`;
+  const prompt = `Compare these trip options for a traveller deciding between them, in a travel app.
+${trips.map((t, i) => line(t, S[i])).join('\n\n')}
+For each trip say who or what it suits best, the main thing to watch out for (pace, long drives, bookings, crowds, cost), and how its timing looks (weather and crowds for its dates, or the best months if it has no dates). Then give a short, even-handed verdict on how to choose between them. Plain, friendly sentences; no markdown.
+Return ONLY JSON: {"trips": {"<trip id>": {"goodFor": "under 20 words", "watchOut": "under 20 words", "timing": "under 20 words"}}, "verdict": "two or three sentences"}`;
+  let out; try{ out = await state.sample.json(prompt, {}); }catch(e){ btn.disabled = false; btn.textContent = '✨ Compare with Claude'; toast(claudeErr(e)); return; }
+  const clean = x => String(x || '').trim().slice(0, 200), res = { trips: {}, verdict: clean(out && out.verdict).slice(0, 600) };
+  for(const t of trips){ const x = ((out && out.trips) || {})[t.id] || {}; res.trips[t.id] = { goodFor: clean(x.goodFor), watchOut: clean(x.watchOut), timing: clean(x.timing) }; }
+  if(!res.verdict && !trips.some(t => res.trips[t.id].goodFor)){ btn.disabled = false; btn.textContent = '✨ Compare with Claude'; toast('Claude’s comparison couldn’t be used. Try again.'); return; }
+  (state.cmpAI = state.cmpAI || {})[trips.map(t => t.id).sort().join(',')] = res; render();
 }
 function renderTripEdit(id){
   const t = tripById(id); if(!t) return notFoundTrip();

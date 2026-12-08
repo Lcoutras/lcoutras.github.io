@@ -449,3 +449,18 @@ body.shared{padding-bottom:40px}
 .tipbar span{flex:1;min-width:0}.tipbar a{font-weight:600;white-space:nowrap}
 .maybetag{display:inline-block;font-size:.78rem;font-weight:600;border:1px dashed var(--muted);color:var(--muted);border-radius:999px;padding:1px 9px}
 .triphead .maybetag{margin-bottom:6px}
+/* compare trips */
+.cmpchips .chip small{opacity:.75;margin-left:4px}
+.cmpchips .chip[aria-disabled="true"]{opacity:.45;pointer-events:none}
+.cmpwrap{overflow-x:auto;margin:4px 0 8px;border:1px solid var(--line);border-radius:16px;background:var(--surface)}
+.cmp{border-collapse:collapse;table-layout:fixed;width:100%;min-width:max(100%,calc(84px + var(--n,2) * 132px));font-size:.88rem}
+.cmp th,.cmp td{padding:9px 10px;text-align:left;vertical-align:top;border-top:1px solid var(--line)}
+.cmp thead th{border-top:0;font-size:1rem}
+.cmp thead th a{font-family:var(--display);font-weight:700;color:var(--ink);text-decoration:none;display:block}
+.cmp thead th small,.cmp td small{display:block;color:var(--muted);font-weight:400;font-size:.8rem}
+.cmp thead .maybetag{margin:4px 0 2px}
+.cmp tbody th{color:var(--muted);font-weight:600;font-size:.8rem;width:84px;position:sticky;left:0;background:var(--surface)}
+.cmp tr.ai td,.cmp tr.ai th{background:var(--sea-soft)}
+.cmpai{margin-top:12px}
+.cmp td,.cmp th{overflow-wrap:anywhere}.cmp .btn{white-space:normal;text-align:center}
+.cmp thead th:first-child{width:84px}@media (min-width:700px){.cmp thead th:first-child{width:130px}.cmp tbody th{width:130px}}
