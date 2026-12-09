@@ -90,7 +90,7 @@ begin
     from ns_geo g
     where g.key like '%' || t || '%' or t <% g.key
     order by word_similarity(t, g.key) + g.rank / 100.0
-               + case when g.key = t then case when g.kind in ('city', 'region', 'country') then 1.2 else 0.3 end else 0 end
+               + case when g.key = t then case when g.kind in ('city', 'region', 'country') then 0.4 + g.rank / 100.0 else 0.3 end else 0 end   -- big towns beat a famous sight of the same name; small ones don't
                + case when g.key like t || '%' then 0.05 else 0 end
                - case when near_lat is null then 0 else least(sqrt(power(g.lat - near_lat, 2) + power((g.lng - near_lng) * cos(radians(near_lat)), 2)) / 40.0, 0.4) end desc
     limit n) r;
