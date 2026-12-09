@@ -387,6 +387,8 @@
   .svmsg{font-size:.9rem;padding:10px 12px;border-radius:10px;background:var(--sunk)}.svmsg.err{color:#c0392b;background:color-mix(in srgb,#c0392b 10%,var(--surface))}
   .svlink{background:none;border:0;color:var(--accent);font:inherit;cursor:pointer;padding:0;text-align:left}
   .svfine{font-size:.78rem;color:var(--muted)}
+  .svfine a{color:inherit}
+  .svdel{display:grid;gap:8px;border:1px solid #c0392b55;border-radius:12px;padding:12px}.svdel[hidden]{display:none}.svdel ul{margin:0;padding-left:1.1em}
   .svmodal{position:fixed;inset:0;z-index:55;background:rgba(10,14,22,.55);display:grid;place-items:center;padding:16px;overflow:auto}
   .svpanel{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:18px;width:100%;max-width:520px;max-height:92vh;overflow:auto;padding:18px;display:grid;gap:14px;box-sizing:border-box}
   .svpanel h3{margin:0;font-size:1.25rem}.svpanel h4{margin:4px 0 0;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
@@ -469,7 +471,7 @@
     });
   }
 
-  function showSignIn(msg, startTab){
+  function showSignIn(msg, startTab, info){
     removeScreen();
     const joinCode = LS.get('ns:join', '');
     let tab = startTab || 'in';   /* people land on Sign in; Create account is one tap away */
@@ -490,7 +492,7 @@
         + '<label>Password' + (tab === 'up' ? ' (at least 8 characters)' : '') + '<input id="svPass" type="password" autocomplete="' + (tab === 'up' ? 'new-password' : 'current-password') + '"></label>'
         + '<button class="svbtn primary" type="submit" id="svGo">' + (tab === 'up' ? 'Create my account' : 'Sign in') + '</button>'
         + (tab === 'in' ? '<button class="svlink" type="button" id="svForgot">Forgot your password?</button>' : '')
-        + '</form><p class="svfine">Your places and trips are private to you and the people you invite.</p></div>';
+        + '</form><p class="svfine">Your places and trips are private to you and the people you invite.' + (tab === 'up' ? ' By creating an account you agree to the ' : ' ') + (tab === 'up' ? '<a href="../terms.html" target="_blank" rel="noopener">Terms</a> and how your data is handled in <a href="../privacy.html" target="_blank" rel="noopener">Privacy</a>.' : '<a href="../privacy.html" target="_blank" rel="noopener">Privacy</a> · <a href="../terms.html" target="_blank" rel="noopener">Terms</a>') + '</p></div>';
       const kn = root.querySelector('#svName'), ke = root.querySelector('#svEmail'); if(kn) kn.value = keep.name; if(ke) ke.value = keep.email;
       root.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { tab = b.dataset.t; draw(''); });
       root.querySelectorAll('[data-oauth]').forEach(b => b.onclick = () => oauth(b.dataset.oauth, draw));
@@ -519,7 +521,7 @@
         if(!/^\S+@\S+\.\S+$/.test(email)){ draw('Type your email above first, then tap “Forgot your password?”.', true); return; }
         try{ await gotrue('recover', { email }); draw('If that email has an account, a reset link is on its way.'); }catch(err){ draw(esc(err.message), true); } };
     };
-    draw(msg || (oauthError ? esc(oauthError) : ''), !!(msg || oauthError)); oauthError = '';
+    draw(msg || (oauthError ? esc(oauthError) : ''), !info && !!(msg || oauthError)); oauthError = '';
   }
   function oauth(provider, draw){
     const redirect = location.origin + location.pathname;
@@ -552,6 +554,8 @@
     b.onclick = openAccount; prof.after(b);
     const t = document.createElement('div'); t.id = 'svBadge'; t.className = 'svbadge'; b.after(t); refreshAcctBadge();
   }
+  /* forget everything on this device: the session, the offline copy, cached photos and documents */
+  function wipeDevice(){ saveSession(null); clearPhotoCache(); dataStore.wipe(); try{ Object.keys(localStorage).filter(k => k.startsWith('nextstop:') || k.startsWith('ns:since') || k.startsWith('ns:outbox') || k === 'ns:boot' || k === 'ns:cacheUser').forEach(k => localStorage.removeItem(k)); }catch{} }
   async function openAccount(){
     try{ applyMe(await rpc('ns_me', {})); }catch{}
     const cur = books.find(x => x.id === activeBook) || {};
@@ -565,7 +569,15 @@
       + '<h4>Save from your phone</h4><p class="svfine">Send links from TikTok, Instagram and other apps straight to Next Stop with the Share button.</p><button class="svbtn small" type="button" id="acPhone">Set up the Share button</button>'
       + '<h4>Trip alerts on this phone</h4><div id="acPush"><p class="svfine">Checking…</p></div>'
       + '<h4>Place imports</h4><p class="svfine">' + (unlimited ? 'Your account has no import limit.' : (importsLeft != null ? 'You have ' + importsLeft + ' of your ' + weeklyLimit + ' free place imports left this week. An import is one place added with Claude from a link or screenshots, drafts, photos and retries included. Adding places by hand is always free and unlimited. It resets every Monday.' : '')) + '</p>'
-      + '<button class="svbtn danger" type="button" id="acOut">Sign out</button>', 'Your account');
+      + '<button class="svbtn danger" type="button" id="acOut">Sign out</button>'
+      + '<p class="svfine">' + '<a href="../privacy.html" target="_blank" rel="noopener">Privacy</a> · <a href="../terms.html" target="_blank" rel="noopener">Terms</a>' + ' · <button class="svlink" type="button" id="acDel" aria-expanded="false">Delete my account…</button></p>'
+      + '<div id="acDelBox" class="svdel" hidden><h4>Delete my account</h4>'
+      + '<p class="svfine">This can’t be undone.</p><ul class="svfine">'
+      + '<li>Trip books only you are in are deleted, with every trip, place, photo and document in them.</li>'
+      + '<li>In trip books you share, you leave. What you added stays for the others' + (books.some(b => b.role === 'owner') ? ', and where you’re the owner, the next person in the book becomes the owner' : '') + '.</li>'
+      + '<li>Your name, email, alerts and sign-in are deleted.</li></ul>'
+      + '<label class="svform" style="display:grid;gap:4px;font-size:.85rem;color:var(--muted)">Type DELETE to confirm<input class="svinp" id="acDelTxt" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>'
+      + '<button class="svbtn danger" type="button" id="acDelGo" disabled>Delete my account and data</button></div>', 'Your account');
     m.querySelector('#acSave').onclick = async () => { const v = m.querySelector('#acName').value.trim(); if(!v) return; try{ await window.NextStopPeople.setName(v); toast('Name saved'); m.remove(); location.reload(); }catch{ toast('Couldn’t save'); } };
     m.querySelectorAll('[data-open]').forEach(x => x.onclick = async () => { try{ await rpc('ns_set_home', { book: x.dataset.open }); }catch{} location.hash = ''; location.reload(); });
     m.querySelector('#acNew').onclick = async () => { const n = prompt('Name for the new trip book (for example, Family trips or Japan 2027)'); if(n == null) return; try{ await rpc('ns_new_book', { book_name: n }); location.hash = ''; location.reload(); }catch(e){ toast(e.message === 'too_many_books' ? 'You have the most books allowed' : 'Couldn’t create it'); } };
@@ -592,7 +604,15 @@
     drawPush();
     m.querySelector('#acOut').onclick = async () => { await Promise.race([window.NextStopWeb.push.disable().catch(() => {}), new Promise(r => setTimeout(r, 3000))]);   /* this phone stops getting your alerts */
       try{ await realFetch(AUTH + 'logout', { method: 'POST', headers: { apikey: CFG.supabaseKey, Authorization: 'Bearer ' + (session ? session.access_token : '') } }); }catch{}
-      saveSession(null); clearPhotoCache(); dataStore.wipe(); try{ Object.keys(localStorage).filter(k => k.startsWith('nextstop:') || k.startsWith('ns:since') || k.startsWith('ns:outbox') || k === 'ns:boot').forEach(k => localStorage.removeItem(k)); }catch{} setTimeout(() => { location.hash = ''; location.reload(); }, 150); };
+      wipeDevice(); setTimeout(() => { location.hash = ''; location.reload(); }, 150); };
+    const delBtn = m.querySelector('#acDel'), delBox = m.querySelector('#acDelBox'), delTxt = m.querySelector('#acDelTxt'), delGo = m.querySelector('#acDelGo');
+    delBtn.onclick = () => { delBox.hidden = !delBox.hidden; delBtn.setAttribute('aria-expanded', String(!delBox.hidden)); if(!delBox.hidden){ delBox.scrollIntoView({ block: 'nearest' }); delTxt.focus(); } };
+    delTxt.oninput = () => { delGo.disabled = delTxt.value.trim().toUpperCase() !== 'DELETE'; };
+    delGo.onclick = async () => { delGo.disabled = true; delGo.textContent = 'Deleting…';
+      await Promise.race([window.NextStopWeb.push.disable().catch(() => {}), new Promise(r => setTimeout(r, 3000))]);
+      try{ await rpc('ns_delete_me', { confirm: 'delete my account' }); }
+      catch(e){ delGo.disabled = false; delGo.textContent = 'Delete my account and data'; toast(e && e.code === 'unavailable' ? 'Deleting your account needs a connection' : 'Couldn’t delete your account: ' + ((e && e.message) || 'try again')); return; }
+      wipeDevice(); LS.set('ns:deleted', 1); location.hash = ''; location.reload(); };
   }
   async function openShare(){
     const role = roleOf(activeBook), canManage = role === 'owner' || role === 'admin', bk = books.find(b => b.id === activeBook) || {};
@@ -751,7 +771,8 @@
       }
     }
     if(session){ if(await afterSignIn()) return; }
-    showSignIn('', (LS.get('ns:join', '') || LS.get('ns:copy', null) || wantSignup) ? 'up' : undefined);   /* invited people and the marketing page's create-account button start on Create account */
+    const gone = LS.get('ns:deleted', 0); if(gone) LS.del('ns:deleted');
+    showSignIn(gone ? 'Your account and its data have been deleted.' : '', (LS.get('ns:join', '') || LS.get('ns:copy', null) || wantSignup) ? 'up' : undefined, !!gone);   /* invited people and the marketing page's create-account button start on Create account */
   }
   if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
