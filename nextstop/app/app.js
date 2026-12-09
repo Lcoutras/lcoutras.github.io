@@ -697,7 +697,7 @@ function renderIdeas(){
   const all = state.places, f = state.f;
   const first = !all.length, chips = first || !!state.quickVal || state.findKinds.length > 0;
   const banner = canWrite() ? `<section class="banner${first ? '' : ' slim'}"><div><h2>Found somewhere amazing?</h2><p>${first ? 'Paste a link from TikTok, Instagram, Facebook, YouTube, Google Maps or any website, or just type a place (“Mount Everest”) or an idea (“best beaches in the Algarve”). Claude finds the places and you pick which to keep.' : 'Paste a link, or type a place or an idea. Claude finds the places.'}</p></div>
-    <form class="linkbox" id="quick" novalidate>${sharedBox()}<div class="row"><input class="inp" id="qUrl" type="text" enterkeyhint="search" placeholder="Paste a link, or type a place…" autocomplete="off" aria-label="Link, place or idea" value="${esc(state.quickVal || '')}"><button class="btn primary" type="submit">Find places</button></div>
+    <form class="linkbox" id="quick" novalidate>${sharedBox()}<div class="row"><input class="inp" id="qUrl" type="text" enterkeyhint="search" placeholder="Paste a link, or type a place…" autocomplete="off" aria-label="Link, place or idea" value="${esc(state.quickVal || '')}"><button class="btn primary" type="submit">Find places</button></div><div class="geodrop" id="geoDrop" role="listbox" aria-label="Places" hidden></div>
       <div class="findkinds" role="group" aria-label="Only find" ${chips ? '' : 'hidden'}><span>Only find:</span>${[['', 'Anything'], ...KINDS.filter(k => k !== 'Other').map(k => [k, KIND_ICON[k] + ' ' + k])].map(([k, t]) => `<button type="button" data-fkind="${esc(k)}" aria-pressed="${k ? state.findKinds.includes(k) : !state.findKinds.length}">${esc(t)}</button>`).join('')}</div>
       <details class="qlinks"${first ? ' open' : ''}><summary>More ways to save</summary><div><a href="#/add/msg">💬 Paste a message from a chat</a><a href="#/share">📲 Save from the Share button</a><a href="#/add/link">🖼️ Add a caption or screenshots</a></div></details></form></section>` + importStrip() : '';
   if(!all.length){
@@ -800,13 +800,69 @@ function sharedBox(){
   return `<div class="sharedbox"><div><b>📥 Shared to Next Stop</b> <span class="muted small">${esc(what)}</span></div><p>${esc((sp.url ? [sp.rest, sp.url] : [v.text]).filter(Boolean).join(' ').slice(0, 220))}</p>
     <div class="row"><button class="btn primary small" type="button" id="shGo">Find the places</button><button class="btn small" type="button" id="shNo">Not now</button></div></div>`;
 }
+/* ---------- instant results ----------
+   Typing a place in the quick box looks it up in Next Stop's own places database (sights, things to do, places to eat
+   and drink from Wikivoyage; towns and countries from GeoNames) and shows matches as you type. Tapping one saves it
+   at once, with no import used. A town or country shows its top sights. The web search with Claude is still the
+   last line, for anything the database doesn't have. */
+const GEO_ICON = { see: '🏛️', do: '🎟️', eat: '🍽️', drink: '🍸', city: '🏙️', region: '🗺️', country: '🌍' };
+const geoKind = g => { const t = (g.name + ' ' + g.about).toLowerCase();
+  if(/\b(museum|museu|musée|museo|gallery|galerie|galleria)\b/.test(t)) return 'Arts & museums';
+  if(/\b(beach|praia|playa|plage|spiaggia)\b/.test(t)) return 'Beach';
+  if(g.kind === 'eat') return 'Food & drink';
+  if(g.kind === 'drink') return /\b(bar|pub|club|cocktail|nightclub|tavern)\b/.test(t) ? 'Nightlife' : 'Food & drink';
+  if(/\b(park|garden|trail|hike|hiking|mountain|lake|waterfall|forest|nature|canyon|gorge|valley|national park)\b/.test(t)) return 'Outdoors';
+  return g.kind === 'do' ? 'Activity' : 'Sight'; };
+const geoWhere = g => g.kind === 'city' ? [g.region, g.country].filter(Boolean).join(', ') : g.kind === 'region' || g.kind === 'country' ? g.country && g.country !== g.name ? g.country : '' : [g.city, g.country].filter(Boolean).join(', ');
+const geoSaved = g => state.places.find(p => (p.geoId && p.geoId === g.id) || (titleKey(p.title) === titleKey(g.name) && titleKey(p.city || '') === titleKey(g.city || '')));
+let geoSeq = 0, geoTimer = 0, geoLast = null;
+function geoType(v, now){
+  clearTimeout(geoTimer); const q = String(v || '').trim(), box = $('#geoDrop'), api = window.NextStopWeb && window.NextStopWeb.geo;
+  if(!box || !api || q.length < 2 || /^https?:|\.\w{2,}\//i.test(q) || q.length > 80){ if(box){ box.hidden = true; box.innerHTML = ''; } return; }
+  geoTimer = setTimeout(async () => { const seq = ++geoSeq;
+    let r = null; try{ r = await api.search(q); }catch{ r = null; }
+    if(seq !== geoSeq || !$('#geoDrop')) return; geoLast = r; geoDraw(q, r); }, now ? 0 : 180);
+}
+function geoDraw(q, r){
+  const box = $('#geoDrop'); if(!box) return;
+  const list = ((r && r.results) || []).slice(0, 8), area = r && r.area;
+  if(!r){ box.hidden = true; return; }
+  const row = (g, i) => { const saved = geoSaved(g), place = !['city', 'region', 'country'].includes(g.kind);
+    return `<button type="button" class="georow${saved ? ' saved' : ''}" role="option" data-geo="${i}"><span class="gi">${GEO_ICON[g.kind] || '📍'}</span><span class="gt"><b>${esc(g.name)}</b><span>${esc(geoWhere(g))}</span></span><span class="ga">${place ? saved ? '✓ Saved' : canWrite() ? '＋ Save' : '' : 'Things to do ›'}</span></button>`; };
+  box.innerHTML = (area && list.length ? `<div class="geohd">${esc(area.name)}${area.country && area.country !== area.name ? ', ' + esc(area.country) : ''}</div>` : '')
+    + list.map(row).join('')
+    + (list.length ? '' : `<p class="geonone">Nothing in Next Stop’s places for “${esc(q)}” yet.</p>`)
+    + (canWrite() ? `<button type="button" class="georow web" data-geoweb><span class="gi">✨</span><span class="gt"><b>Search the web with Claude</b><span>For “${esc(q.length > 40 ? q.slice(0, 40) + '…' : q)}”: finds more, with tips and photos. Uses an import.</span></span></button>` : '')
+    + (list.some(g => g.src) ? '<p class="geocredit">Places from <a href="https://en.wikivoyage.org/" target="_blank" rel="noopener">Wikivoyage</a> (CC BY-SA) and GeoNames</p>' : '');
+  box.hidden = false;
+}
+async function geoPick(i, b){
+  const g = geoLast && (geoLast.results || [])[i]; if(!g) return;
+  if(['city', 'region', 'country'].includes(g.kind)){ const v = 'things to do in ' + g.name; const inp = $('#qUrl'); inp.value = state.quickVal = v; geoType(v, true); inp.focus(); return; }
+  const have = geoSaved(g); if(have){ location.hash = '#/p/' + have.id; return; }
+  if(!canWrite()) return;
+  b.disabled = true;
+  const f = { title: g.name, kind: geoKind(g), city: g.city || '', area: g.region || '', country: g.country || '', summary: g.about || '',
+    hours: g.hours || '', cost: g.price || '', address: g.address || '', website: safeUrl(g.url || ''), geoId: g.id, wikidata: g.wd || '',
+    fromSource: g.src ? 'Wikivoyage' : '', creditUrl: g.src ? 'https://en.wikivoyage.org/wiki/' + encodeURIComponent(g.src.replace(/ /g, '_')).replace(/%2F/g, '/') : '' };
+  if(!g.approx){ f.lat = g.lat; f.lng = g.lng; }
+  try{ const id = await savePlace(f); b.classList.add('saved'); b.querySelector('.ga').textContent = '✓ Saved';
+    toast('Saved “' + g.name + '” to your ideas', { label: 'Open', fn: () => { location.hash = '#/p/' + id; } }); }
+  catch{ b.disabled = false; toast('Couldn’t save it'); }
+}
+view.addEventListener('click', e => {
+  const w = e.target.closest('[data-geoweb]'); if(w){ const q = $('#quick'); if(q) q.requestSubmit(); return; }
+  const b = e.target.closest('[data-geo]'); if(b){ e.preventDefault(); geoPick(+b.dataset.geo, b); return; }
+  const box = $('#geoDrop'); if(box && !box.hidden && !e.target.closest('#quick')){ box.hidden = true; }
+});
 function wireQuick(){
   const q = $('#quick'); if(!q) return;
   const sg = $('#shGo'); if(sg){ sg.onclick = async () => { const v = pendingShare(); try{ localStorage.removeItem('ns:shared'); }catch{} if(!v) return render(); sg.disabled = true;
       const sp = splitPaste(v.text);
       try{ await startImport(sp.url || '', sp.url ? sp.rest : v.text, [], state.findKinds, { message: !sp.url }); }catch(err){ toast('Couldn’t read it: ' + (err.message || 'try again')); sg.disabled = false; } };
     $('#shNo').onclick = () => { try{ localStorage.removeItem('ns:shared'); }catch{} render(); }; }
-  $('#qUrl').addEventListener('input', e => { state.quickVal = e.target.value; });   /* survives a redraw from a background sync */
+  $('#qUrl').addEventListener('input', e => { state.quickVal = e.target.value; geoType(e.target.value); });   /* survives a redraw from a background sync */
+  if(state.quickVal && !/^https?:|\.\w{2,}\//i.test(state.quickVal)) geoType(state.quickVal, true);
   const fk = $('.findkinds'); $('#qUrl').addEventListener('focus', () => { if(fk) fk.hidden = false; });
   $$('[data-fkind]').forEach(b => b.onclick = () => { const k = b.dataset.fkind;
     state.findKinds = !k ? [] : state.findKinds.includes(k) ? state.findKinds.filter(x => x !== k) : [...state.findKinds, k];
@@ -945,7 +1001,7 @@ function renderPlace(id){
       ${fillNote(p) ? `<p>${fillNote(p)}</p>` : ''}
       ${w && (p.fillStatus === 'failed' || fillStalled(p)) && state.sample ? '<p class="row"><button class="btn small primary" type="button" id="retry">Try again</button><a class="btn small" href="#/e/' + esc(p.id) + '">Edit the name</a></p>' : ''}
       ${p.summary ? `<p class="summary">${esc(p.summary)}</p>` : ''}
-      ${p.fromSource ? `<p class="muted small" style="margin-top:-6px">From <a href="#/i/${esc(p.fromImport)}">${esc(p.fromSource)}</a></p>` : ''}
+      ${p.fromSource && p.fromImport ? `<p class="muted small" style="margin-top:-6px">From <a href="#/i/${esc(p.fromImport)}">${esc(p.fromSource)}</a></p>` : p.creditUrl ? `<p class="muted small" style="margin-top:-6px">From <a href="${esc(p.creditUrl)}" target="_blank" rel="noopener">${esc(p.fromSource || 'Wikivoyage')}</a> · CC BY-SA</p>` : ''}
       ${facts.length || p.bookAhead ? `<div class="facts">${facts.map(([k, v]) => `<span class="fact"><b>${k}</b>${esc(v)}</span>`).join('')}${p.bookAhead ? `<span class="fact warn"><b>Book ahead</b>${esc(p.bookingNote || 'Reserve before you go')}</span>` : ''}</div>` : ''}
       <div class="row"><a class="btn sea" href="${esc(mapsUrl(p))}" target="_blank" rel="noopener">Open in Maps ↗</a>${p.website ? `<a class="btn" href="${esc(p.website)}" target="_blank" rel="noopener">Website ↗</a>` : ''}${p.sourceUrl && !p.bookUrl ? `<a class="btn" href="${esc(p.sourceUrl)}" target="_blank" rel="noopener">Original post ↗</a>` : ''}</div>
       ${safeTourUrl(p.bookUrl) ? `<div class="bookbar"><a class="btn primary" href="${esc(safeTourUrl(p.bookUrl))}" target="_blank" rel="noopener sponsored">Book on Viator ↗</a><span class="small">${esc([p.tourPrice != null ? 'From ' + money(p.tourPrice, p.tourCurrency) : '', tourLine({ rating: p.tourRating, reviews: p.tourReviews, freeCancel: p.tourFreeCancel })].filter(Boolean).join(' · '))}</span></div>` : ''}

@@ -681,6 +681,8 @@
       return c.toDataURL('image/jpeg', 0.85);
     }catch{ return readURL(blob); }
   }
+  /* the places database: instant search as you type */
+  window.NextStopWeb.geo = { search: (q, lat, lng) => rpc('ns_geo_search', { q: String(q || '').slice(0, 80), near_lat: lat == null ? null : +lat, near_lng: lng == null ? null : +lng, lim: 8 }) };
   window.NextStopWeb.files = {
     MAX: 5 * 1024 * 1024,
     /* stores the file and returns { id, type, size } for the trip's list */
