@@ -813,6 +813,7 @@ const geoKind = g => { const t = (g.name + ' ' + g.about).toLowerCase();
   if(g.kind === 'drink') return /\b(bar|pub|club|cocktail|nightclub|tavern)\b/.test(t) ? 'Nightlife' : 'Food & drink';
   if(/\b(park|garden|trail|hike|hiking|mountain|lake|waterfall|forest|nature|canyon|gorge|valley|national park)\b/.test(t)) return 'Outdoors';
   return g.kind === 'do' ? 'Activity' : 'Sight'; };
+const commonsThumb = (f, w) => 'https://commons.wikimedia.org/wiki/Special:FilePath/' + encodeURIComponent(f) + '?width=' + w;
 const geoWhere = g => g.kind === 'city' ? [g.region, g.country].filter(Boolean).join(', ') : g.kind === 'region' || g.kind === 'country' ? g.country && g.country !== g.name ? g.country : '' : [g.city, g.country].filter(Boolean).join(', ');
 const geoSaved = g => state.places.find(p => (p.geoId && p.geoId === g.id) || (titleKey(p.title) === titleKey(g.name) && titleKey(p.city || '') === titleKey(g.city || '')));
 let geoSeq = 0, geoTimer = 0, geoLast = null;
@@ -828,13 +829,27 @@ function geoDraw(q, r){
   const list = ((r && r.results) || []).slice(0, 8), area = r && r.area;
   if(!r){ box.hidden = true; return; }
   const row = (g, i) => { const saved = geoSaved(g), place = !['city', 'region', 'country'].includes(g.kind);
-    return `<button type="button" class="georow${saved ? ' saved' : ''}" role="option" data-geo="${i}"><span class="gi">${GEO_ICON[g.kind] || '📍'}</span><span class="gt"><b>${esc(g.name)}</b><span>${esc(geoWhere(g))}</span></span><span class="ga">${place ? saved ? '✓ Saved' : canWrite() ? '＋ Save' : '' : 'Things to do ›'}</span></button>`; };
+    return `<button type="button" class="georow${saved ? ' saved' : ''}" role="option" data-geo="${i}"><span class="gi">${g.img ? `<img src="${esc(commonsThumb(g.img, 96))}" alt="" loading="lazy" data-icon="${GEO_ICON[g.kind] || '📍'}">` : GEO_ICON[g.kind] || '📍'}</span><span class="gt"><b>${esc(g.name)}</b><span>${esc(geoWhere(g))}</span></span><span class="ga">${place ? saved ? '✓ Saved' : canWrite() ? '＋ Save' : '' : 'Things to do ›'}</span></button>`; };
   box.innerHTML = (area && list.length ? `<div class="geohd">${esc(area.name)}${area.country && area.country !== area.name ? ', ' + esc(area.country) : ''}</div>` : '')
     + list.map(row).join('')
     + (list.length ? '' : `<p class="geonone">Nothing in Next Stop’s places for “${esc(q)}” yet.</p>`)
     + (canWrite() ? `<button type="button" class="georow web" data-geoweb><span class="gi">✨</span><span class="gt"><b>Search the web with Claude</b><span>For “${esc(q.length > 40 ? q.slice(0, 40) + '…' : q)}”: finds more, with tips and photos. Uses an import.</span></span></button>` : '')
     + (list.some(g => g.src) ? '<p class="geocredit">Places from <a href="https://en.wikivoyage.org/" target="_blank" rel="noopener">Wikivoyage</a> (CC BY-SA) and GeoNames</p>' : '');
   box.hidden = false;
+  box.querySelectorAll('img[data-icon]').forEach(i => i.addEventListener('error', () => i.replaceWith(document.createTextNode(i.dataset.icon)), { once: true }));
+}
+/* the place's Wikimedia Commons photo, kept like any other place photo, credited to its author and licence */
+async function geoPhoto(id, file){
+  if(!state.assets || !file) return;
+  try{
+    const api = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&prop=imageinfo&iiprop=url%7Cextmetadata&iiurlwidth=1280&titles=' + encodeURIComponent('File:' + file);
+    const j = await (await fetch(api)).json(), page = Object.values((j.query && j.query.pages) || {})[0], ii = page && page.imageinfo && page.imageinfo[0]; if(!ii) return;
+    const md = ii.extmetadata || {}, text = h => (new DOMParser().parseFromString(String(h || ''), 'text/html').body.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const blob = await (await fetch(ii.thumburl || ii.url)).blob(); if(!/^image\//.test(blob.type)) return;
+    const cur = byId(id); if(cur && cur.photoId) return;   /* someone added their own meanwhile */
+    const a = await state.assets.upload(blob);
+    await bdoc('places/' + id).update({ photoId: a.id, photoCredit: [text(md.Artist && md.Artist.value), text(md.LicenseShortName && md.LicenseShortName.value), 'Wikimedia Commons'].filter(Boolean).join(' · '), photoFit: 'fill', photoSrc: ii.descriptionurl || '' });
+  }catch{}
 }
 async function geoPick(i, b){
   const g = geoLast && (geoLast.results || [])[i]; if(!g) return;
@@ -846,7 +861,7 @@ async function geoPick(i, b){
     hours: g.hours || '', cost: g.price || '', address: g.address || '', website: safeUrl(g.url || ''), geoId: g.id, wikidata: g.wd || '',
     fromSource: g.src ? 'Wikivoyage' : '', creditUrl: g.src ? 'https://en.wikivoyage.org/wiki/' + encodeURIComponent(g.src.replace(/ /g, '_')).replace(/%2F/g, '/') : '' };
   if(!g.approx){ f.lat = g.lat; f.lng = g.lng; }
-  try{ const id = await savePlace(f); b.classList.add('saved'); b.querySelector('.ga').textContent = '✓ Saved';
+  try{ const id = await savePlace(f); b.classList.add('saved'); b.querySelector('.ga').textContent = '✓ Saved'; if(g.img) geoPhoto(id, g.img);
     toast('Saved “' + g.name + '” to your ideas', { label: 'Open', fn: () => { location.hash = '#/p/' + id; } }); }
   catch{ b.disabled = false; toast('Couldn’t save it'); }
 }
