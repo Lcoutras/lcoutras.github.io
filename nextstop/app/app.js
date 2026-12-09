@@ -1156,7 +1156,9 @@ function tripHead(t, sub){
     !maybe && keys.some(fromIso) && Object.values(t.items || {}).some(Boolean) ? `<button type="button" role="menuitem" data-caltrip="${esc(t.id)}">📅 Add to calendar</button>` : '',
     !maybe && w && state.sample ? `<button type="button" role="menuitem" data-importbk="${esc(t.id)}">📥 Import bookings</button>` : '',
     w && keys.length && state.sample && nPlaced >= 2 ? `<button type="button" role="menuitem" data-resort="${esc(t.id)}">✨ Sort into days again</button>` : '',
+    FILES && (w || nDocs(t)) ? `<button type="button" role="menuitem" data-docs="${esc(t.id)}">📎 Travel documents${nDocs(t) ? ' (' + nDocs(t) + ')' : ''}</button>` : '',
     w ? `<a role="menuitem" href="#/t/${esc(t.id)}/edit">✎ ${maybe ? 'Edit plan' : 'Edit trip'}</a>` : ''].filter(Boolean);
+  prefetchDocs(t);
   const tab = (key, href, label) => `<a href="${href}" ${sub === key ? 'aria-current="page"' : ''}>${label}</a>`;
   return `<div class="triptop"><a class="back" href="${maybe ? '#/plan' : '#/trips'}" aria-label="Back to ${maybe ? 'Planning' : 'Trips'}">←</a>
     <div class="tt">${maybe ? '<span class="maybetag">Planning · not a trip yet</span>' : ''}<h1>${esc(t.name || 'Trip')}</h1><div class="muted small">${esc([t.destination, tripDates(t)].filter(Boolean).join(' · '))}${cd ? ` · <span class="countdown">${esc(cd)}</span>` : ''}</div></div>
@@ -1948,7 +1950,8 @@ function renderTripEdit(id){
     const items = {}; for(const [k, x] of Object.entries(t.items || {})) if(x){ const { done, booked, conf, link, ...rest } = x; items[k] = rest; }   /* bookings belong to the old trip */
     try{ await bdoc('trips/' + nid).set({ name: ((t.name || 'Trip') + ' (copy)').slice(0, 80), destination: t.destination || '', start: t.start || '', end: t.end || '', nDays: t.nDays ?? 3, maybe: !!t.maybe, notes: t.notes || '', items, stays: { ...(t.stays || {}) }, packing, addedBy: state.me, createdAt: Date.now() });
       location.hash = '#/t/' + nid + '/edit'; toast('Copied. Change the name and dates here.'); }catch(err){ e.target.disabled = false; toast('Couldn’t copy it: ' + (err.message || 'try again')); } };
-  $('#tDel').onclick = async () => { if(!confirm('Delete the trip “' + (t.name || '') + '”? Your saved places stay on your idea board.')) return; await bdoc('trips/' + id).delete().catch(() => {}); location.hash = '#/trips'; toast('Trip deleted'); };
+  $('#tDel').onclick = async () => { if(!confirm('Delete the trip “' + (t.name || '') + '”? Your saved places stay on your idea board.' + (nDocs(t) ? ' Its travel documents are deleted too.' : ''))) return;
+    if(FILES && nDocs(t)) await FILES.delTrip(id); await bdoc('trips/' + id).delete().catch(() => {}); location.hash = '#/trips'; toast('Trip deleted'); };
 }
 
 /* ---------- one trip as a read-only link ----------
@@ -2086,6 +2089,90 @@ function renderJournal(id){
   const js = $('#jShare'); if(js) js.onchange = () => bdoc('trips/' + id).update({ journalShared: js.checked }).then(() => toast(js.checked ? 'The journal shows on the trip’s link' : 'The journal is off the trip’s link')).catch(() => toast('Couldn’t save'));
   const want = (location.hash.split('?')[1] || '').match(/day=([\w-]+)/);   /* arriving from "See it": go to that day, once */
   if(want && renderJournal.went !== location.hash){ renderJournal.went = location.hash; const el = document.getElementById('j-' + want[1]); if(el) setTimeout(() => el.scrollIntoView({ block: 'start' }), 30); }
+}
+/* ---------- travel documents ----------
+   Passports, insurance, tickets and booking PDFs kept with a trip. The trip lists them
+   (t.files[fid] = { name, type: 'pdf'|'image', size, day, at, by }) and the file itself is stored apart, readable only
+   by people in the book: never on the trip's link, never copied with a trip. A file opened, or fetched in the three days
+   before a trip, is kept on this phone so it opens with no signal. Adding or deleting one needs a connection. */
+const FILES = window.NextStopWeb && window.NextStopWeb.files;
+const docList = t => Object.entries(t.files || {}).filter(([, f]) => f && f.name).map(([fid, f]) => ({ fid, ...f })).sort((a, b) => (a.at || 0) - (b.at || 0));
+const nDocs = t => docList(t).length;
+const docIcon = f => f.type === 'pdf' ? '📄' : '🖼️';
+const docSize = n => !n ? '' : n < 1e6 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+const docsFetched = new Set();
+function prefetchDocs(t){
+  if(!FILES || !nDocs(t) || isMaybe(t) || !t.start) return;
+  const k = dayKeys(t), end = k[k.length - 1] || t.start, today = todayIso();
+  if(today > end || (fromIso(t.start) - fromIso(today)) / 864e5 > 3) return;
+  for(const f of docList(t)) if(!docsFetched.has(f.fid)){ docsFetched.add(f.fid); FILES.get(f.fid); }
+}
+function docsToday(t, day){
+  const l = docList(t).filter(f => f.day === day); if(!l.length) return '';
+  return `<div class="docsday"><span class="muted small">📎 ${day === todayIso() ? 'For today' : 'For this day'}</span>${l.map(f => `<button class="chip" type="button" data-doc="${esc(f.fid)}">${docIcon(f)} ${esc(f.name)}</button>`).join('')}</div>`;
+}
+async function openDoc(t, fid){
+  const f = (t.files || {})[fid]; if(!f || !FILES) return;
+  const m = document.createElement('div'); m.className = 'modal jview';
+  m.innerHTML = `<div class="jvbox docview" role="dialog" aria-modal="true" aria-label="${esc(f.name)}"><p class="muted">Opening…</p><div class="row jvnav"><button class="btn small" type="button" data-n>Close</button></div></div>`;
+  document.body.append(m);
+  let blobUrl = '';
+  const close = () => { m.remove(); document.removeEventListener('keydown', k); if(blobUrl) setTimeout(() => URL.revokeObjectURL(blobUrl), 60000); };
+  const k = e => { if(e.key === 'Escape') close(); };
+  document.addEventListener('keydown', k);
+  m.onclick = e => { if(e.target === m || e.target.closest('[data-n]')) close(); };
+  const data = await FILES.get(fid);
+  if(!m.isConnected) return;
+  const box = m.querySelector('.docview');
+  if(!data){ box.innerHTML = `<p class="docmsg">Couldn’t open “${esc(f.name)}”. It needs a connection the first time it’s opened on this phone.</p><div class="row jvnav"><button class="btn small" type="button" data-n>Close</button></div>`; return; }
+  const ext = f.type === 'pdf' ? '.pdf' : '.jpg', file = /\.[a-z0-9]{2,4}$/i.test(f.name) ? f.name : f.name + ext;
+  try{ blobUrl = URL.createObjectURL(await (await fetch(data)).blob()); }catch{ blobUrl = ''; }
+  const href = blobUrl || data;
+  box.innerHTML = `<h3 class="dvname">${docIcon(f)} ${esc(f.name)}</h3>${f.type === 'pdf' ? `<iframe class="docpdf" src="${esc(href)}" title="${esc(f.name)}"></iframe>` : `<img src="${esc(data)}" alt="${esc(f.name)}">`}
+    <div class="row jvnav"><a class="btn small" href="${esc(href)}" target="_blank" rel="noopener">Open ↗</a><a class="btn small" href="${esc(href)}" download="${esc(file)}">Save</a><button class="btn small" type="button" data-n>Close</button></div>`;
+}
+function docsPanel(t){
+  const w = canWrite(), keys = dayKeys(t);
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-label="Travel documents"><h3>📎 Travel documents</h3><div id="dcList"></div>
+    ${w ? `<form id="dcAdd" class="dcadd"><label class="btn" for="dcFile">＋ Add a PDF or photo</label><input id="dcFile" type="file" accept="application/pdf,image/*" hidden>
+      <div id="dcMore" hidden><label class="small">Name<input class="inp" id="dcName" maxlength="80" required placeholder="Boarding pass"></label>
+      ${keys.length ? `<label class="small">Show it on<select class="inp" id="dcDay"><option value="">No particular day</option>${keys.map(k => `<option value="${esc(k)}">${esc(dayLabel(t, k))}</option>`).join('')}</select></label>` : ''}
+      <div class="row"><button class="btn primary" type="submit" id="dcGo">Add</button><span class="muted small" id="dcMsg"></span></div></div></form>` : ''}
+    <p class="muted small">Only people in your trip book can open these. They’re never on the trip’s link. Each one you open is kept on this phone, so it opens with no signal.</p>
+    <div class="row"><button class="btn" type="button" data-n>Close</button></div></div>`;
+  document.body.append(m);
+  const close = () => { m.remove(); document.removeEventListener('keydown', k); };
+  const k = e => { if(e.key === 'Escape') close(); };
+  document.addEventListener('keydown', k);
+  const list = m.querySelector('#dcList');
+  const draw = () => { const cur = tripById(t.id) || t, l = docList(cur);
+    list.innerHTML = l.length ? `<ul class="doclist">${l.map(f => `<li><button class="docopen" type="button" data-open="${esc(f.fid)}"><span class="di">${docIcon(f)}</span><span><b>${esc(f.name)}</b><span class="muted small">${esc([keys.includes(f.day) ? dayLabel(cur, f.day) : '', docSize(f.size)].filter(Boolean).join(' · '))}</span></span></button>${w ? `<button class="x" type="button" data-del="${esc(f.fid)}" aria-label="Delete ${esc(f.name)}">×</button>` : ''}</li>`).join('')}</ul>`
+      : `<p class="muted">${w ? 'Keep passports, insurance, tickets and booking confirmations here, so everyone on the trip can find them.' : 'No documents yet.'}</p>`; };
+  draw();
+  m.onclick = async e => {
+    if(e.target === m || e.target.closest('[data-n]')){ close(); return; }
+    const o = e.target.closest('[data-open]'); if(o){ openDoc(tripById(t.id) || t, o.dataset.open); return; }
+    const d = e.target.closest('[data-del]'); if(d){ const cur = tripById(t.id) || t, f = (cur.files || {})[d.dataset.del]; if(!f || !confirm('Delete “' + f.name + '” for everyone in the book?')) return;
+      d.disabled = true;
+      try{ await FILES.del(d.dataset.del); await bdoc('trips/' + t.id).update({ files: { [d.dataset.del]: { __delete__: true } } }); const c = tripById(t.id); if(c && c.files) delete c.files[d.dataset.del]; draw(); toast('Deleted'); }
+      catch(err){ d.disabled = false; toast(err && err.code === 'unavailable' ? 'Deleting a document needs a connection' : 'Couldn’t delete it'); } }
+  };
+  const form = m.querySelector('#dcAdd'); if(!form) return;
+  const inp = $('#dcFile', form), more = $('#dcMore', form), nm = $('#dcName', form), msg = $('#dcMsg', form);
+  inp.onchange = () => { const f = inp.files[0]; if(!f) return;
+    if(f.size > FILES.MAX * 1.6 || (f.type === 'application/pdf' && f.size > FILES.MAX)){ inp.value = ''; toast('That file is too big. The limit is 5 MB.'); return; }
+    more.hidden = false; nm.value = f.name.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[_-]+/g, ' ').trim().slice(0, 80); nm.focus(); nm.select();
+    const today = todayIso(), dd = $('#dcDay', form); if(dd && keys.includes(today)) dd.value = today; };
+  form.onsubmit = async e => { e.preventDefault(); const f = inp.files[0]; if(!f) return;
+    const go = $('#dcGo', form); go.disabled = true; msg.textContent = 'Adding…';
+    try{ const r = await FILES.put(t.id, f), dd = $('#dcDay', form);
+      const meta = { name: nm.value.trim().slice(0, 80) || f.name, type: r.type, size: r.size, day: dd ? dd.value : '', at: Date.now(), by: state.me };
+      await bdoc('trips/' + t.id).update({ files: { [r.id]: meta } });
+      const c = tripById(t.id); if(c){ c.files = { ...(c.files || {}), [r.id]: meta }; }
+      form.reset(); more.hidden = true; msg.textContent = ''; draw(); toast('Added'); }
+    catch(err){ msg.textContent = err && err.code === 'unavailable' ? 'Adding a document needs a connection.' : (err && err.message) || 'Couldn’t add it.'; }
+    go.disabled = false; };
 }
 function photoViewer(ids, at){
   let i = Math.max(0, ids.indexOf(at));
@@ -2947,7 +3034,7 @@ function renderGo(id, dayArg){
   const routePlaces = [...(morning ? [morning] : []), ...placesOfDay, ...(tonight && (!morning || tonight.id !== morning.id || placesOfDay.length) ? [tonight] : [])];
   view.innerHTML = tripHead(t, 'go') + `<div class="goday">
     <nav class="daypick" aria-label="Days">${keys.map((k, n) => { const w = dayWx(t, k); return `<a href="#/t/${esc(id)}/go/${esc(k)}" ${k === day ? 'aria-current="page"' : ''}>Day ${n + 1}${fromIso(k) ? `<small>${esc(fmt(k, { weekday: 'short', day: 'numeric' }))}${w ? ' ' + wxIcon(w) : ''}</small>` : ''}</a>`; }).join('')}</nav>
-    ${wxLine(t, day)}
+    ${wxLine(t, day)}${docsToday(t, day)}
     ${L && stops.length ? liveHTML(t, day, L) : ''}
     ${!stops.length ? `<div class="empty"><h2>Nothing planned for ${esc(dayLabel(t, day))}</h2><p>${w ? `Add places on the <a href="#/t/${esc(id)}">Plan</a> tab.` : 'Nothing here yet.'}</p>${w && !isMaybe(t) ? `<button class="btn" type="button" data-jnew="${esc(day)}">📔 Add to journal</button>` : ''}</div>` : `
     <article class="stop">
@@ -3034,6 +3121,8 @@ async function start(){
     const n = e.target.closest('[data-jnew]'); if(n){ journalEditor(t, n.dataset.jnew); return; }
     const ed = e.target.closest('[data-jedit]'); if(ed){ journalEditor(t, '', ed.dataset.jedit); return; }
     const ph = e.target.closest('[data-jphoto]'); if(ph) photoViewer([...ph.parentNode.querySelectorAll('[data-jphoto]')].map(b => b.dataset.jphoto), ph.dataset.jphoto); });
+  view.addEventListener('click', e => { const b = e.target.closest('[data-docs]'); if(b){ const t = tripById(b.dataset.docs); if(t) docsPanel(t); return; }
+    const d = e.target.closest('[data-doc]'); if(d){ const t = tripById(route()[1]); if(t) openDoc(t, d.dataset.doc); } });
   view.addEventListener('click', e => { const b = e.target.closest('[data-caltrip]'); if(b){ const t = tripById(b.dataset.caltrip); if(t) downloadIcs(t, dayKeys(t), ''); } });
   render();
 }

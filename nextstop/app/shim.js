@@ -282,7 +282,8 @@
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const idb = makeStore('nextstop-photos', 'p');
   let cacheGen = 0;   /* bumped when the saved photos are wiped, so a download still in flight is not saved afterwards */
-  function clearPhotoCache(){ cacheGen++; photoCache.clear(); return idb.wipe(); }
+  const fileCache = new Map(), fileIdb = makeStore('nextstop-files', 'f');   /* travel documents, see files below */
+  function clearPhotoCache(){ cacheGen++; photoCache.clear(); fileCache.clear(); fileIdb.wipe(); return idb.wipe(); }
   let activeLoads = 0; const waiting = [];
   const pump = () => { while(activeLoads < 4 && waiting.length){ const job = waiting.shift(); activeLoads++; job().finally(() => { activeLoads--; pump(); }); } };
   const queued = fn => new Promise((ok, no) => { waiting.push(() => fn().then(ok, no)); pump(); });
@@ -647,6 +648,50 @@
      and the ns-push function sends each one when it's due, even with the app closed. */
   const PUSH_FN = BASE + '/functions/v1/ns-push';
   const pushFlag = () => 'ns:pushOn:' + me.id;
+  /* ---------- travel documents: a PDF or a photo of a document, kept with a trip ----------
+     Only people in the book can open one; it is never part of a trip's link. Each one opened (or fetched ahead
+     of a trip) is kept on this device, so it opens with no signal. */
+  const readURL = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
+  async function docImage(blob){
+    try{
+      const bmp = await createImageBitmap(blob);
+      const scale = Math.min(1, 2200 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas'); c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.85);
+    }catch{ return readURL(blob); }
+  }
+  window.NextStopWeb.files = {
+    MAX: 5 * 1024 * 1024,
+    /* stores the file and returns { id, type, size } for the trip's list */
+    async put(trip, file){
+      const pdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+      if(!pdf && !/^image\//.test(file.type || '')) throw { code: 'bad_type', message: 'Add a PDF or a photo.' };
+      let data = pdf ? await readURL(file) : await docImage(file);
+      if(pdf) data = data.replace(/^data:[^;,]*/, 'data:application/pdf');
+      if(data.length > 7200000) throw { code: 'too_big', message: 'That file is too big. The limit is 5 MB.' };
+      const id = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      try{ await rpc('ns_file_put', { book: activeBook, trip, fid: id, fdata: data }); }
+      catch(e){ const m = String(e && e.message || '');
+        if(/too_many/.test(m)) throw { code: 'too_many', message: 'A trip can keep up to 40 documents.' };
+        if(/too_big/.test(m)) throw { code: 'too_big', message: 'That file is too big. The limit is 5 MB.' };
+        throw e; }
+      fileCache.set(id, data); fileIdb.set(id, data);
+      return { id, type: pdf ? 'pdf' : 'image', size: Math.round(data.length * 3 / 4) };
+    },
+    /* the file as a data URL; '' if it is gone or can't be reached */
+    async get(id){
+      if(fileCache.has(id)) return fileCache.get(id);
+      const gen = cacheGen;
+      const saved = await fileIdb.get(id); if(saved){ fileCache.set(id, saved); return saved; }
+      try{ const d = await rpc('ns_file_get', { fid: id }); if(d && gen === cacheGen){ fileCache.set(id, d); fileIdb.set(id, d); } return d || ''; }
+      catch{ return ''; }
+    },
+    async has(id){ return fileCache.has(id) || !!(await fileIdb.get(id)); },
+    async del(id){ fileCache.delete(id); await rpc('ns_file_delete', { fid: id }); },
+    async delTrip(trip){ try{ await rpc('ns_file_delete_trip', { book: activeBook, trip }); }catch{} }
+  };
+
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const standalone = () => navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
   const pushReady = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
