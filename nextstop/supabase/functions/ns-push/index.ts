@@ -1,6 +1,7 @@
 // Next Stop leave-time alerts: sends Web Push notifications (RFC 8030/8291/8292) with nothing but WebCrypto.
 //   {op:"key"}   the public key the app subscribes with (made on first use; the private key stays in the database)
-//   {op:"tick"}  sends whatever is due; run once a minute by pg_cron, harmless to call more often
+//   {op:"tick"}  sends whatever is due; run once a minute by pg_cron, harmless to call more often.
+//                A morning brief carries {wx}: its weather is looked up again (Open-Meteo, no key) just before it's sent.
 //   {op:"test"}  with the person's sign-in token: a test notification to each of their phones
 const URL_ = Deno.env.get("SUPABASE_URL")!, SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
 const CONTACT = "https://lcoutras.github.io/nextstop/";
@@ -68,13 +69,36 @@ async function send(sub: Sub, msg: Record<string, unknown>) {
   } catch (e) { return "error " + (e instanceof Error ? e.message : String(e)); }
 }
 
+/* ---------- the morning brief's weather, worded as the app words it ---------- */
+const WX: Record<number, [string, string]> = { 0: ["☀️", "Clear"], 1: ["🌤️", "Mostly clear"], 2: ["⛅", "Partly cloudy"], 3: ["☁️", "Cloudy"], 45: ["🌫️", "Fog"], 48: ["🌫️", "Fog"],
+  51: ["🌦️", "Light drizzle"], 53: ["🌦️", "Drizzle"], 55: ["🌧️", "Heavy drizzle"], 56: ["🌧️", "Freezing drizzle"], 57: ["🌧️", "Freezing drizzle"],
+  61: ["🌦️", "Light rain"], 63: ["🌧️", "Rain"], 65: ["🌧️", "Heavy rain"], 66: ["🌧️", "Freezing rain"], 67: ["🌧️", "Freezing rain"],
+  71: ["🌨️", "Light snow"], 73: ["🌨️", "Snow"], 75: ["❄️", "Heavy snow"], 77: ["🌨️", "Snow"], 80: ["🌦️", "Showers"], 81: ["🌧️", "Showers"], 82: ["⛈️", "Heavy showers"],
+  85: ["🌨️", "Snow showers"], 86: ["❄️", "Snow showers"], 95: ["⛈️", "Thunderstorms"], 96: ["⛈️", "Thunderstorms"], 99: ["⛈️", "Thunderstorms"] };
+type Wx = { lat: number; lng: number; day: string; f: boolean; text: string };
+async function wxWords(w: Wx, now = Date.now()): Promise<string> {
+  const q = `latitude=${w.lat}&longitude=${w.lng}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&hourly=precipitation_probability&timezone=auto&start_date=${w.day}&end_date=${w.day}${w.f ? "&temperature_unit=fahrenheit" : ""}`;
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 5000);
+  try {
+    const r = await fetch("https://api.open-meteo.com/v1/forecast?" + q, { signal: ctl.signal }); if (!r.ok) return w.text;
+    const j = await r.json(), d = j.daily || {}, max = d.temperature_2m_max?.[0], min = d.temperature_2m_min?.[0], pop = d.precipitation_probability_max?.[0];
+    if (max == null || min == null) return w.text;
+    const [icon, name] = WX[d.weather_code?.[0]] || ["🌡️", "Weather"];
+    const hourNow = new Date(now + (j.utc_offset_seconds || 0) * 1000).getUTCHours(), rain: number[] = j.hourly?.precipitation_probability || [];
+    let from = -1; if (rain.length === 24) for (let h = hourNow; h < 24; h++) if (rain[h] >= 60) { from = h; break; }
+    return `${icon} ${name}, ${Math.round(max)}°/${Math.round(min)}°${pop != null && pop >= 30 ? `, ${pop}% chance of rain` : ""}${from >= 0 ? `, rain likely from ${String(from).padStart(2, "0")}:00` : ""}`;
+  } catch { return w.text; } finally { clearTimeout(timer); }
+}
+const fill = (s: string, words: string) => s.replace(/\{wx\}\n?/g, words ? words + "\n" : "").trim();
+
 Deno.serve(async req => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   let body: Record<string, unknown> = {}; try { body = await req.json(); } catch { /* empty */ }
   try {
     if (body.op === "key") return json({ key: (await vapid()).pub });
     if (body.op === "tick") {
-      const due: { title: string; body: string; url: string; tag: string; subs: Sub[] }[] = await rpc("ns_push_due");
+      const due: { title: string; body: string; url: string; tag: string; wx?: Wx | null; subs: Sub[] }[] = await rpc("ns_push_due");
+      await Promise.all(due.map(async a => { if (a.wx || a.body.includes("{wx}")) { const words = a.wx ? await wxWords(a.wx) : ""; a.title = fill(a.title, words); a.body = fill(a.body, words); } }));
       const out = await Promise.all(due.flatMap(a => a.subs.map(s => send(s, { title: a.title, body: a.body, url: a.url, tag: a.tag }))));
       return json({ alerts: due.length, sent: out.filter(x => x === "ok").length, results: out.filter(x => x !== "ok") });
     }
@@ -84,7 +108,7 @@ Deno.serve(async req => {
       if (!u.ok) return json({ error: "not_signed_in" }, 401);
       const uid = (await u.json()).id;
       const subs: Sub[] = (await rpc("ns_push_subs_of", { u: uid })).filter((s: Sub) => !body.endpoint || s.endpoint === body.endpoint);
-      const out = await Promise.all(subs.map(s => send(s, { title: "🔔 Leave-time alerts are on", body: "This is how Next Stop will tell you it’s time to head to your next stop.", url: String(body.url || "").replace(/[^A-Za-z0-9#/_-]/g, ""), tag: "ns-test" })));
+      const out = await Promise.all(subs.map(s => send(s, { title: "🔔 Alerts are on", body: "This is how Next Stop will tell you it’s time to head to your next stop, and send your morning brief.", url: String(body.url || "").replace(/[^A-Za-z0-9#/_-]/g, ""), tag: "ns-test" })));
       return json({ phones: subs.length, sent: out.filter(x => x === "ok").length, results: out.filter(x => x !== "ok") });
     }
     return json({ error: "unknown op" }, 400);

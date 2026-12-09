@@ -2480,7 +2480,7 @@ function wxLoad(t){
           const rain = (h.time || []).flatMap((x, n) => x.startsWith(day) ? [(h.precipitation_probability || [])[n]] : []);
           wxCache[spot + '|' + day] = { code: d.weather_code[i], max: d.temperature_2m_max[i], min: d.temperature_2m_min[i], pop: d.precipitation_probability_max[i], mm: d.precipitation_sum[i], rain: rain.length === 24 && rain.every(x => x != null) ? rain : null, at };
         });
-        wxSave(); schedule();
+        wxSave(); schedule(); syncAlerts();
       }).catch(() => {});
   }
 }
@@ -2598,6 +2598,13 @@ function liveStrip(t){
    plan, the same way the live day does, and hands the server the next two weeks' worth whenever the plan changes. */
 const PUSH_LEAD = 'ns:pushLead', LEADS = [5, 10, 15, 20, 30, 45];
 const pushLead = () => { try{ const n = +localStorage.getItem(PUSH_LEAD); return LEADS.includes(n) ? n : 15; }catch{ return 15; } };
+/* when to leave for a stop with a set time: travel from the place before it (or where you slept) */
+function leaveFor(plan, r){
+  const before = [...plan.rows].reverse().find(x => x.n < r.n && x.p && hasXY(x.p));
+  const from = before ? before.p : hasXY(plan.morning) ? plan.morning : null;
+  const tr = from && r.p && from.id !== r.p.id ? travel(from, r.p) : null, go = tr && tr.mode !== 'here' ? tr : null;
+  return { from, go, leaveBy: r.start - (go ? go.mins : 0) };
+}
 function tripAlerts(t, lead, until){
   const out = [], now = Date.now();
   if(isMaybe(t)) return out;
@@ -2606,10 +2613,7 @@ function tripAlerts(t, lead, until){
     const plan = dayPlan(t, day);
     for(const r of plan.rows){
       if(r.est || r.start == null || r.it.done || !r.p) continue;
-      const before = [...plan.rows].reverse().find(x => x.n < r.n && x.p && hasXY(x.p));
-      const from = before ? before.p : hasXY(plan.morning) ? plan.morning : null;
-      const tr = from && from.id !== r.p.id ? travel(from, r.p) : null, go = tr && tr.mode !== 'here' ? tr : null;
-      const leaveBy = r.start - (go ? go.mins : 0), at = new Date(d0.getTime() + (leaveBy - lead) * 60000);
+      const { from, go, leaveBy } = leaveFor(plan, r), at = new Date(d0.getTime() + (leaveBy - lead) * 60000);
       if(at.getTime() < now - 60000) continue;
       const what = `${r.p.title} at ${hhmm(r.start)}${r.it.booked ? ' (booked)' : ''}`;
       out.push({ at: at.toISOString(), tag: (t.id + '-' + r.it.iid).slice(0, 80), url: `#/t/${t.id}/go/${day}`,
@@ -2619,6 +2623,44 @@ function tripAlerts(t, lead, until){
   }
   return out;
 }
+/* ---------- the morning brief ----------
+   One notification each trip day, at a time you choose (8:00 unless you change it), with the day at a glance: the
+   weather, the stops, when to leave for the first booking, and a reminder when you change hotels. It's sent earlier
+   when the day starts early. The weather is looked up again by the server when it's sent, so it's that morning's. */
+const BRIEF = 'ns:brief', BRIEFS = ['off', '06:30', '07:00', '07:30', '08:00', '08:30', '09:00'];
+const briefAt = () => { try{ const v = localStorage.getItem(BRIEF); return BRIEFS.includes(v) ? v : '08:00'; }catch{ return '08:00'; } };
+/* the area most of the day is in */
+const dayWhere = (t, day) => { const n = new Map();
+  for(const it of itemsOf(t, day)){ const p = it.placeId && byId(it.placeId), w = p && (p.area || p.city); if(w) n.set(w, (n.get(w) || 0) + 1); }
+  const top = [...n].sort((a, b) => b[1] - a[1])[0], st = stayOf(t, day); return top ? top[0] : (st && (st.area || st.city)) || ''; };
+/* the weather in a few words (ns-push words it the same way when it looks it up again) */
+const wxWords = (w, fromH) => { if(!w || w.max == null) return ''; const h = rainFrom(w, fromH);
+  return `${wxIcon(w)} ${wxName(w)}, ${deg(w.max)}/${deg(w.min)}${w.pop != null && w.pop >= 30 ? `, ${w.pop}% chance of rain` : ''}${h != null ? `, rain likely from ${hhmm(h * 60)}` : ''}`; };
+function tripBriefs(t, until){
+  const out = [], set = briefAt(); if(set === 'off' || isMaybe(t)) return out;
+  const keys = dayKeys(t), now = Date.now();
+  keys.forEach((day, i) => {
+    const d0 = fromIso(day); if(!d0 || day < todayIso() || d0.getTime() > until) return;
+    const plan = dayPlan(t, day), rows = plan.rows.filter(r => r.p && !r.it.done), tonight = stayOf(t, day), morning = startOf(t, day);
+    const moving = tonight && morning && tonight.id !== morning.id;
+    if(!rows.length && !moving) return;   /* nothing planned: no brief */
+    const first = rows.find(r => !r.est && r.start != null), lv = first ? leaveFor(plan, first) : null;
+    let at = hm(set); if(lv) at = Math.max(Math.min(at, lv.leaveBy - 45), 5 * 60);
+    const when = new Date(d0.getTime() + at * 60000); if(when.getTime() < now - 60000) return;
+    const where = dayWhere(t, day), last = i === keys.length - 1 && keys.length > 1;
+    const names = rows.map(r => r.p.title + (!r.est && r.start != null ? ' ' + hhmm(r.start) + (r.it.booked ? ' (booked)' : '') : ''));
+    let list = names.join(', '); if(list.length > 150){ const k = names.findIndex((_, j) => names.slice(0, j + 1).join(', ').length > 130); list = names.slice(0, Math.max(1, k)).join(', ') + ` and ${names.length - Math.max(1, k)} more`; }
+    const lines = ['{wx}', rows.length ? `${rows.length} ${rows.length === 1 ? 'stop' : 'stops'}: ${list}.` : 'No stops planned.'];
+    if(lv && lv.go) lines.push(`Leave by ${hhmm(lv.leaveBy)} for ${first.p.title}.`);
+    if(moving) lines.push(`Moving on today: tonight you’re at ${tonight.title}.`);
+    else if(last) lines.push('Last day: check out before you head off.');
+    const spot = wxSpot(t, day).split(','), w = dayWx(t, day);
+    out.push({ at: when.toISOString(), tag: (t.id + '-brief-' + day).slice(0, 80), url: `#/t/${t.id}/go/${day}`,
+      title: `${last ? 'Last day' : 'Day ' + (i + 1)}${where ? ' in ' + where : ''}: today’s plan`, body: lines.join('\n'),
+      ...(spot.length === 2 ? { wx: { lat: +spot[0], lng: +spot[1], day, f: useF, text: wxWords(w, Math.floor(at / 60)) } } : {}) });
+  });
+  return out;
+}
 let pushTimer = null;
 /* hands the server the latest alerts (only when they changed); called whenever the trips change */
 function syncAlerts(soon){
@@ -2626,7 +2668,7 @@ function syncAlerts(soon){
   clearTimeout(pushTimer);
   pushTimer = setTimeout(async () => {
     const lead = pushLead(), until = Date.now() + 14 * 864e5;
-    const list = state.trips.flatMap(t => tripAlerts(t, lead, until)).sort((a, b) => a.at.localeCompare(b.at)).slice(0, 150);
+    const list = state.trips.flatMap(t => [...tripAlerts(t, lead, until), ...tripBriefs(t, until)]).sort((a, b) => a.at.localeCompare(b.at)).slice(0, 150);
     const api = window.NextStopWeb.push, key = 'ns:pushSent:' + api.book(), sig = JSON.stringify(list);
     try{ if(localStorage.getItem(key) === sig) return; }catch{}
     try{ await api.schedule(list); try{ localStorage.setItem(key, sig); }catch{} }catch{ /* offline: the next change, or the next time the app opens, tries again */ }
@@ -2638,27 +2680,32 @@ const ALERT_HIDE = 'ns:alertsHide';
 function alertsBox(t){
   const st = state.push;
   if(!st || st === 'unsupported' || isMaybe(t) || !t.end || t.end < todayIso() || !dayKeys(t).some(fromIso)) return '';
-  const n = tripAlerts(t, pushLead(), Infinity).length;
-  if(st === 'on') return `<details class="alertbox on"><summary>🔔 Leave-time alerts are on · ${pushLead()} min before you need to leave${n ? ` · ${n} coming up` : ''}</summary>
-    <div class="row" style="margin-top:10px"><label class="row small" style="gap:6px">Alert me <select class="inp small" id="alLead">${LEADS.map(m => `<option value="${m}" ${m === pushLead() ? 'selected' : ''}>${m} min</option>`).join('')}</select> before I need to leave</label></div>
-    <p class="muted small" style="margin:8px 0">For every stop with a set time in your trips, like a booking. Travel is worked out from the stop before, as on the timeline. ${n ? '' : 'Nothing on this trip has a set time yet: tap ✎ on a stop to give it one.'}</p>
+  const n = tripAlerts(t, pushLead(), Infinity).length, b = briefAt(), nb = tripBriefs(t, Infinity).length;
+  const bt = x => x === 'off' ? 'Off' : x.replace(/^0/, '');
+  if(st === 'on') return `<details class="alertbox on"${state.alertsOpen ? ' open' : ''}><summary>🔔 Alerts are on · ${pushLead()} min before you leave${b !== 'off' ? ` · morning brief ${bt(b)}` : ''}</summary>
+    <div class="row" style="margin-top:10px"><label class="row small" style="gap:6px">Leave-time alerts <select class="inp small" id="alLead">${LEADS.map(m => `<option value="${m}" ${m === pushLead() ? 'selected' : ''}>${m} min</option>`).join('')}</select> before I need to leave</label></div>
+    <p class="muted small" style="margin:6px 0 10px">For every stop with a set time, like a booking. Travel is worked out from the stop before, as on the timeline. ${n ? `${n} coming up on this trip.` : 'Nothing on this trip has a set time yet: tap ✎ on a stop to give it one.'}</p>
+    <div class="row"><label class="row small" style="gap:6px">☀️ Morning brief <select class="inp small" id="alBrief">${BRIEFS.map(x => `<option value="${x}" ${x === b ? 'selected' : ''}>${bt(x)}</option>`).join('')}</select></label></div>
+    <p class="muted small" style="margin:6px 0 10px">${b === 'off' ? 'Turned off.' : `Each trip day with something planned: the weather, the stops, when to leave for the first booking, and a reminder when you change hotels. Earlier when the day starts early.${nb ? ` ${nb} coming up on this trip.` : ''}`}</p>
     <div class="row"><button class="btn small" type="button" id="alTest">Send a test</button><button class="btn small ghost danger" type="button" id="alOff">Turn off on this phone</button></div></details>`;
   try{ if(localStorage.getItem(ALERT_HIDE + ':' + t.id)) return ''; }catch{}
-  const head = '<b>🔔 Leave-time alerts</b>';
-  if(st === 'install') return `<div class="alertbox"><p>${head}: get a notification when it’s time to leave for a booking. On iPhone, add Next Stop to your Home Screen first (tap <b>Share</b>, then <b>Add to Home Screen</b>), then open it from there and turn them on here.</p><button class="x" type="button" id="alHide" aria-label="Hide">×</button></div>`;
+  const head = '<b>🔔 Trip alerts</b>';
+  if(st === 'install') return `<div class="alertbox"><p>${head}: get a notification when it’s time to leave for a booking, and a morning brief of each day. On iPhone, add Next Stop to your Home Screen first (tap <b>Share</b>, then <b>Add to Home Screen</b>), then open it from there and turn them on here.</p><button class="x" type="button" id="alHide" aria-label="Hide">×</button></div>`;
   if(st === 'denied') return `<div class="alertbox"><p>${head}: notifications are blocked for Next Stop. To get them, allow notifications for this site in your browser or phone settings, then come back here.</p><button class="x" type="button" id="alHide" aria-label="Hide">×</button></div>`;
-  return `<div class="alertbox"><p>${head}: get a notification on this phone when it’s time to leave for anything with a set time, like a booking, even with the app closed.</p><div class="row"><button class="btn small primary" type="button" id="alOn">Turn on</button><button class="btn small ghost" type="button" id="alHide">Not now</button></div></div>`;
+  return `<div class="alertbox"><p>${head}: get a notification on this phone when it’s time to leave for anything with a set time, like a booking, and a ☀️ morning brief of each day with the weather. Works with the app closed.</p><div class="row"><button class="btn small primary" type="button" id="alOn">Turn on</button><button class="btn small ghost" type="button" id="alHide">Not now</button></div></div>`;
 }
 function wireAlerts(t){
   const api = window.NextStopWeb.push;
   const on = $('#alOn'); if(on) on.onclick = async () => { on.disabled = true; on.textContent = 'Turning on…';
-    try{ await api.enable(); state.push = 'on'; try{ localStorage.removeItem('ns:pushSent:' + api.book()); }catch{} syncAlerts(true); toast('Leave-time alerts are on for this phone'); }
+    try{ await api.enable(); state.push = 'on'; try{ localStorage.removeItem('ns:pushSent:' + api.book()); }catch{} syncAlerts(true); toast('Alerts are on for this phone'); }
     catch(e){ state.push = await api.state().catch(() => 'off'); toast(e && e.code === 'denied' ? 'Notifications weren’t allowed. You can allow them in your settings.' : 'Couldn’t turn them on: ' + ((e && e.message) || 'try again')); }
     render(); };
   const off = $('#alOff'); if(off) off.onclick = async () => { off.disabled = true; await api.disable().catch(() => {}); state.push = 'off'; try{ localStorage.removeItem('ns:pushSent:' + api.book()); }catch{} toast('Alerts are off on this phone'); render(); };
   const test = $('#alTest'); if(test) test.onclick = async () => { test.disabled = true; test.textContent = 'Sending…';
     try{ await api.test(location.hash); toast('Sent. It should show on this phone in a few seconds.'); }catch(e){ toast('The test didn’t go through: ' + ((e && e.message) || 'try again')); }
     test.disabled = false; test.textContent = 'Send a test'; };
+  const box = $('details.alertbox'); if(box) box.ontoggle = () => { state.alertsOpen = box.open; };
+  const bf = $('#alBrief'); if(bf) bf.onchange = () => { try{ localStorage.setItem(BRIEF, bf.value); }catch{} syncAlerts(true); render(); };
   const ld = $('#alLead'); if(ld) ld.onchange = () => { try{ localStorage.setItem(PUSH_LEAD, ld.value); }catch{} syncAlerts(true); render(); };
   const hide = $('#alHide'); if(hide) hide.onclick = () => { try{ localStorage.setItem(ALERT_HIDE + ':' + t.id, '1'); }catch{} render(); };
 }

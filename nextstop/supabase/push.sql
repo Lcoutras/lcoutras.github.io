@@ -30,8 +30,10 @@ create table if not exists public.ns_push_alerts (
   body     text not null default '',
   url      text not null default '',
   tag      text not null default '',
+  wx       jsonb,          -- a morning brief's weather, looked up again when it's sent: {lat, lng, day, f, text}
   sent_at  timestamptz
 );
+alter table public.ns_push_alerts add column if not exists wx jsonb;
 create index if not exists ns_push_alerts_due on public.ns_push_alerts (fire_at) where sent_at is null;
 create index if not exists ns_push_alerts_user on public.ns_push_alerts (user_id, book_id) where sent_at is null;
 alter table public.ns_push_keys   enable row level security;
@@ -65,9 +67,14 @@ begin
   if ns_role(book) is null then raise exception 'forbidden' using errcode = '42501'; end if;
   if jsonb_typeof(alerts) <> 'array' or jsonb_array_length(alerts) > 150 then raise exception 'bad_alerts'; end if;
   delete from ns_push_alerts where user_id = u and book_id = book and sent_at is null;
-  insert into ns_push_alerts (user_id, book_id, fire_at, title, body, url, tag)
-    select u, book, (a->>'at')::timestamptz, left(a->>'title', 120), left(coalesce(a->>'body', ''), 300),
-      case when a->>'url' ~ '^#/[A-Za-z0-9/_-]*$' then a->>'url' else '' end, left(coalesce(a->>'tag', ''), 80)
+  insert into ns_push_alerts (user_id, book_id, fire_at, title, body, url, tag, wx)
+    select u, book, (a->>'at')::timestamptz, left(a->>'title', 120), left(coalesce(a->>'body', ''), 400),
+      case when a->>'url' ~ '^#/[A-Za-z0-9/_-]*$' then a->>'url' else '' end, left(coalesce(a->>'tag', ''), 80),
+      case when jsonb_typeof(a->'wx') = 'object' and jsonb_typeof(a->'wx'->'lat') = 'number' and jsonb_typeof(a->'wx'->'lng') = 'number'
+             and coalesce(a->'wx'->>'day', '') ~ '^\d{4}-\d{2}-\d{2}$'
+        then case when abs((a->'wx'->>'lat')::numeric) <= 90 and abs((a->'wx'->>'lng')::numeric) <= 180
+          then jsonb_build_object('lat', round((a->'wx'->>'lat')::numeric, 2), 'lng', round((a->'wx'->>'lng')::numeric, 2), 'day', a->'wx'->>'day',
+                 'f', coalesce(a->'wx'->>'f', '') = 'true', 'text', left(coalesce(a->'wx'->>'text', ''), 120)) end end
     from jsonb_array_elements(alerts) a
     where coalesce(a->>'title', '') <> '' and (a->>'at')::timestamptz between now() - interval '2 minutes' and now() + interval '30 days';
   get diagnostics n = row_count;
@@ -95,8 +102,8 @@ begin
   with due as (
     update ns_push_alerts a set sent_at = now()
     where a.id in (select id from ns_push_alerts where sent_at is null and fire_at <= now() order by fire_at for update skip locked limit 300)
-    returning a.id, a.user_id, a.fire_at, a.title, a.body, a.url, a.tag)
-  select coalesce(jsonb_agg(jsonb_build_object('title', d.title, 'body', d.body, 'url', d.url, 'tag', d.tag,
+    returning a.id, a.user_id, a.fire_at, a.title, a.body, a.url, a.tag, a.wx)
+  select coalesce(jsonb_agg(jsonb_build_object('title', d.title, 'body', d.body, 'url', d.url, 'tag', d.tag, 'wx', d.wx,
       'subs', (select coalesce(jsonb_agg(jsonb_build_object('endpoint', s.endpoint, 'p256dh', s.p256dh, 'auth', s.auth)), '[]') from ns_push_subs s where s.user_id = d.user_id))), '[]')
     into out from due d where d.fire_at > now() - interval '20 minutes';
   delete from ns_push_alerts where sent_at < now() - interval '2 days';
