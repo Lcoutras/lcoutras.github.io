@@ -614,8 +614,8 @@ function regionsById(list){
 async function writeOrder(tid, day, list){ const patch = {}; list.forEach((it, i) => { patch[it.iid] = { day, order: i }; }); if(Object.keys(patch).length) await bdoc('trips/' + tid).update({ items: patch }); }
 
 /* ---------- rendering ---------- */
-let dirty = false;
-const editing = () => { const a = document.activeElement; return !!document.querySelector('.popmenu:not([hidden])') || (a && view.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox'); };
+let dirty = false, dragOn = false;
+const editing = () => { const a = document.activeElement; return dragOn || !!document.querySelector('.popmenu:not([hidden])') || (a && view.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox'); };
 /* Forms (adding or editing a place or trip) are drawn once, so changes arriving from other devices never wipe what you're typing */
 function schedule(){ const r = route(); if((r[0] === 'add' || r[0] === 'e' || (r[0] === 't' && r[2] === 'edit')) && render.drawn === location.hash) return; if(editing()){ dirty = true; return; } render(); }
 view.addEventListener('focusout', () => setTimeout(() => { if(dirty && !editing()){ dirty = false; render(); } }, 60));
@@ -1172,18 +1172,19 @@ function matchesDest(t, p){
   return parts.some(x => hay.includes(x) || x.split(/\s+/).some(w => w.length > 3 && hay.includes(w)));
 }
 /* A stop on the Plan tab: its time (tap to set one), the place, and one ⋯ for everything else: time and booking,
-   move up or down, move to another day, remove. Dragging works too, with a mouse. */
+   move up or down, move to another day, remove. Or drag it: press and hold on a phone, or just drag with a mouse. */
 function itemHTML(t, it, keys, pos, len){
   const p = it.placeId ? byId(it.placeId) : null, w = canWrite(), name = it.placeId ? (p ? p.title : 'Deleted place') : (it.text || 'Note');
   const acts = w ? `<div class="menuwrap"><button class="more" type="button" data-menu aria-haspopup="menu" aria-expanded="false" aria-label="More for ${esc(name)}" title="Time, move, remove">⋯</button><div class="popmenu" role="menu" hidden>
     <button type="button" role="menuitem" data-time="${esc(it.iid)}">✎ Time &amp; booking</button>
     ${len > 1 ? `<button type="button" role="menuitem" data-up="${esc(it.iid)}" ${pos === 0 ? 'disabled' : ''}>↑ Move up</button><button type="button" role="menuitem" data-down="${esc(it.iid)}" ${pos === len - 1 ? 'disabled' : ''}>↓ Move down</button>` : ''}
+    ${len > 1 || keys.length ? `<p class="pmtip">Or press and hold a stop, then drag it</p>` : ''}
     ${keys.length ? `<div class="pmhead">Move to</div>${['', ...keys].filter(k => (it.day || '') !== k).map(k => `<button type="button" role="menuitem" data-moveto="${esc(it.iid)}" data-to="${k ? esc(k) : '_'}">${k ? esc(dayLabel(t, k)) : 'Not scheduled'}</button>`).join('')}` : ''}
     <button type="button" role="menuitem" class="danger" data-rm="${esc(it.iid)}">Remove from ${isMaybe(t) ? 'plan' : 'trip'}</button></div></div>` : '';
   const tm = `<button class="tm" type="button" ${w ? `data-time="${esc(it.iid)}"` : 'disabled'} aria-label="Time and booking">${esc(it.time || (w ? '+ time' : '–'))}${it.time && it.end ? `<small>${esc(it.end)}</small>` : ''}</button>`;
   const booked = it.booked ? '✓ Booked' + (it.conf ? ' · ' + it.conf : '') : p && p.bookAhead ? 'Book ahead' : '';
-  if(!it.placeId) return `<li class="item note-item" ${w ? `draggable="true" data-drag="item:${esc(it.iid)}"` : ''}>${tm}<div class="it"><b>${it.icon && it.icon !== '📝' ? esc(it.icon) + ' ' : ''}${esc(it.text || 'Note')}</b><small>${esc(booked || 'Note')}</small></div>${acts}</li>`;
-  return `<li class="item" ${w ? `draggable="true" data-drag="item:${esc(it.iid)}"` : ''}>${tm}<a class="mini" href="#/p/${esc(it.placeId)}">${miniHTML(p || { title: 'Deleted place' })}</a>
+  if(!it.placeId) return `<li class="item note-item" ${w ? `data-drag="item:${esc(it.iid)}"` : ''}>${tm}<div class="it"><b>${it.icon && it.icon !== '📝' ? esc(it.icon) + ' ' : ''}${esc(it.text || 'Note')}</b><small>${esc(booked || 'Note')}</small></div>${acts}</li>`;
+  return `<li class="item" ${w ? `data-drag="item:${esc(it.iid)}"` : ''}>${tm}<a class="mini" href="#/p/${esc(it.placeId)}">${miniHTML(p || { title: 'Deleted place' })}</a>
     <div class="it"><a href="#/p/${esc(it.placeId)}"><b>${esc(name)}</b></a><small>${esc(p ? [booked, kindOf(p), p.city || p.area, p.duration].filter(Boolean).join(' · ') : 'This place was deleted')}</small></div>${acts}</li>`;
 }
 /* The Plan tab's list for a day, with what the day planner noticed between the stops: overlaps, too little time to get
@@ -1294,7 +1295,7 @@ function renderTrip(id){
   view.querySelectorAll('[data-time]').forEach(b => b.onclick = () => editItem(t, b.dataset.time));
   view.querySelectorAll('[data-sorttime]').forEach(b => b.onclick = () => sortByTime(t, b.dataset.sorttime));
   view.querySelectorAll('[data-planday]').forEach(b => b.onclick = () => planDay(t, b.dataset.planday, b));
-  wireDrag(t);
+  wireDrag(t); wireItemDrag(t);
   view.querySelectorAll('[data-stay]').forEach(b => b.onclick = () => stayPicker(t, b.dataset.stay));
   const tx = $('#tipX'); if(tx) tx.onclick = () => { try{ localStorage.setItem(TIP_KEY, '1'); }catch{} $('.tipbar').remove(); };
   const sp = $('#splitDays'); if(sp) sp.onclick = () => splitIntoDays(t);
@@ -1537,6 +1538,75 @@ function wireDrag(t){
       if(kind === 'place'){ try{ await addToTrip(t.id, ref, day); }catch{ toast('Couldn’t add it'); } }
       else if(kind === 'item'){ const it = (t.items || {})[ref]; if(it && it.day !== day) await moveItem(t, ref, day); } });
   });
+}
+/* Drag a stop to a new place in its day, or onto another day. On a phone: press and hold until it lifts, then drag
+   (a quick swipe still scrolls). With a mouse: just drag. The page scrolls when you hold it near the top or bottom. */
+document.addEventListener('touchmove', e => { if(dragOn && e.cancelable) e.preventDefault(); }, { passive: false });
+function wireItemDrag(t){
+  if(!canWrite()) return;
+  view.querySelectorAll('.item[data-drag^="item:"]').forEach(li => {
+    li.addEventListener('dragstart', e => e.preventDefault());                  /* no native link or picture drag */
+    li.addEventListener('contextmenu', e => { if(li.classList.contains('pressing') || dragOn) e.preventDefault(); });
+    li.addEventListener('pointerdown', e => pressItem(t, li, e));
+  });
+}
+function pressItem(t, li, e){
+  if(e.button > 0 || dragOn || e.target.closest('.menuwrap, input, select, textarea')) return;
+  const touch = e.pointerType !== 'mouse', x0 = e.clientX, y0 = e.clientY; let timer = 0, over = false;
+  const stop = () => { over = true; clearTimeout(timer); li.classList.remove('pressing');
+    removeEventListener('pointermove', move); removeEventListener('pointerup', stop); removeEventListener('pointercancel', stop); };
+  const move = ev => { if(ev.pointerId !== e.pointerId) return; const d = Math.hypot(ev.clientX - x0, ev.clientY - y0);
+    if(touch){ if(d > 10) stop(); } else if(d > 6){ stop(); dragItem(t, li, ev); } };
+  addEventListener('pointermove', move); addEventListener('pointerup', stop); addEventListener('pointercancel', stop);
+  if(touch){ li.classList.add('pressing'); timer = setTimeout(() => { if(over) return; stop(); dragItem(t, li, e); }, 380); }
+}
+function dragItem(t, li, e){
+  const iid = li.dataset.drag.slice(5); if(!(t.items || {})[iid]) return;
+  dragOn = true; try{ navigator.vibrate && navigator.vibrate(12); }catch{}
+  const r = li.getBoundingClientRect(), dy = e.clientY - r.top, pid = e.pointerId;
+  const ghost = li.cloneNode(true); ghost.classList.add('dragghost'); ghost.removeAttribute('data-drag');
+  ghost.style.cssText = `width:${r.width}px;left:${r.left}px;transform:translateY(${r.top}px)`;
+  document.body.appendChild(ghost); li.classList.add('dragging'); document.documentElement.classList.add('dragmode');
+  const line = document.createElement('li'); line.className = 'dropline'; line.setAttribute('aria-hidden', 'true');
+  let x = e.clientX, y = e.clientY, target = null, raf = 0;
+  const place = () => {
+    ghost.style.transform = `translateY(${y - dy}px)`;
+    const el = document.elementFromPoint(Math.min(Math.max(x, 4), innerWidth - 4), y), day = el && el.closest('section.day[data-day]');
+    view.querySelectorAll('.day.over').forEach(d => { if(d !== day) d.classList.remove('over'); });
+    if(!day){ line.remove(); target = null; return; }
+    const ul = day.querySelector('ul.items'), items = ul ? [...ul.children].filter(n => n.classList.contains('item') && n !== li) : [];
+    let idx = items.findIndex(n => { const b = n.getBoundingClientRect(); return y < b.top + b.height / 2; }); if(idx < 0) idx = items.length;
+    if(ul && items.length){ let ref = items[idx]; if(ref){ const g = ref.previousElementSibling; if(g && g.classList.contains('plan-gap')) ref = g; if(ref.previousElementSibling !== line) ul.insertBefore(line, ref); }
+      else if(items[items.length - 1].nextElementSibling !== line) items[items.length - 1].after(line);
+      day.classList.remove('over'); }
+    else { line.remove(); day.classList.add('over'); }
+    target = { day: day.dataset.day === '_' ? '' : day.dataset.day, idx };
+  };
+  const tick = () => { if(!dragOn) return; const top = 70, bottom = innerHeight - 100;
+    if(y < top) scrollBy(0, -Math.ceil((top - y) / 3)); else if(y > bottom) scrollBy(0, Math.ceil((y - bottom) / 3));
+    place(); raf = requestAnimationFrame(tick); };
+  const move = ev => { if(ev.pointerId !== pid) return; x = ev.clientX; y = ev.clientY; };
+  const end = keep => { if(!dragOn) return; dragOn = false; cancelAnimationFrame(raf);
+    removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', cancel); removeEventListener('keydown', esc_);
+    ghost.remove(); line.remove(); li.classList.remove('dragging'); document.documentElement.classList.remove('dragmode');
+    view.querySelectorAll('.day.over').forEach(d => d.classList.remove('over'));
+    const eat = ev => { ev.preventDefault(); ev.stopPropagation(); }; addEventListener('click', eat, true); setTimeout(() => removeEventListener('click', eat, true), 350);
+    if(keep && target) dropItem(t, iid, target.day, target.idx); else if(dirty){ dirty = false; render(); } };
+  const up = ev => { if(ev.pointerId === pid){ place(); end(true); } }, cancel = ev => { if(ev.pointerId === pid) end(false); }, esc_ = ev => { if(ev.key === 'Escape') end(false); };
+  addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', cancel); addEventListener('keydown', esc_);
+  place(); raf = requestAnimationFrame(tick);
+}
+/* Put a stop at position idx of a day ('' = not scheduled). Moving it to another day can be undone. */
+async function dropItem(t, iid, day, idx){
+  const it = (t.items || {})[iid]; if(!it) return; const keys = dayKeys(t), from = keys.includes(it.day) ? it.day : '';
+  const src = itemsOf(t, from), dst = from === day ? src : itemsOf(t, day);
+  if(from === day && src.findIndex(x => x.iid === iid) === idx){ if(dirty){ dirty = false; render(); } return; }
+  const before = {}; [...src, ...dst].forEach(x => { before[x.iid] = { day: x.day || '', order: x.order || 0 }; });
+  const list = dst.filter(x => x.iid !== iid); list.splice(Math.min(idx, list.length), 0, { iid });
+  const patch = {}; list.forEach((x, i) => { patch[x.iid] = { day, order: i }; });
+  try{ await bdoc('trips/' + t.id).update({ items: patch }); }catch{ toast('Couldn’t move it'); return; }
+  if(from !== day) toast((it.booked && day ? 'Moved. It’s booked: check the booking is for ' : 'Moved to ') + (day ? dayLabel(t, day) : 'Not scheduled'),
+    { label: 'Undo', fn: () => bdoc('trips/' + t.id).update({ items: before }).catch(() => toast('Couldn’t undo')) });
 }
 /* Claude groups the trip's places into days by what's near what, and suggests start times. You see the plan first. */
 async function sortIntoDays(t, btn){
