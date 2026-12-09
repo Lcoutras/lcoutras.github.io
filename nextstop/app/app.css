@@ -253,7 +253,7 @@ header.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--b
 .daypick a small{display:block;font-weight:500;font-size:.72rem}
 .daypick a[aria-current="page"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .stop{background:var(--surface);border:1px solid var(--line);border-radius:24px;overflow:hidden;box-shadow:var(--shadow)}
-.stop .thumb{aspect-ratio:16/9}
+.stop .thumb{aspect-ratio:2/1;max-height:240px}
 .stop .sb{padding:18px;display:grid;gap:10px}
 .stop h2{font-size:1.9rem}
 .stop .when{font-weight:700;color:var(--sea)}
@@ -368,7 +368,9 @@ a.chip{text-decoration:none;display:inline-flex;align-items:center}
 .hotelpin{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:var(--ink,#17384f);border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);font-size:16px}
 
 /* Share button and pasted messages */
-.qlinks{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:2px}
+.qlinks{margin-top:2px}
+.qlinks summary{cursor:pointer;color:#f4efe6;font-size:.86rem;opacity:.85;width:max-content}
+.qlinks > div{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:6px}
 .qlinks a{color:#f4efe6;font-size:.86rem;opacity:.85}
 .sharedbox{background:var(--surface);color:var(--ink);border-radius:16px;padding:12px 14px;margin-bottom:10px;border:2px solid var(--accent)}
 .sharedbox p{margin:6px 0 10px;opacity:1;font-size:.9rem;overflow-wrap:anywhere;color:var(--muted)}
@@ -621,3 +623,16 @@ label.row:has(> input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}la
 .dayhead h3 a:hover .go{margin-left:2px}
 .dayhead .dayacts{display:flex;gap:6px;margin-left:auto}
 .todaytag{font-family:var(--body);font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;background:var(--accent);color:#fff;border-radius:999px;padding:2px 8px;vertical-align:middle}
+
+/* step C: quieter On the day, Packing and Ideas */
+.stophd{display:flex;align-items:center;gap:12px}
+.stophd .mini{flex:none;width:52px;height:52px;border-radius:12px;overflow:hidden;display:block}
+.stophd .mini img,.stophd .mini .cover{width:100%;height:100%;object-fit:cover}
+.stophd .mini .cover i{font-size:1.4rem}.stophd .mini .cover span{display:none}
+.stophd h2{margin:0}
+.alertsoff{margin:18px 0 0;text-align:center;font-size:.9rem}
+.packhint summary{cursor:pointer;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.packhint .phclaude{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--sea) 25%,var(--line));font-size:.92rem}
+.banner.slim{padding:16px 18px;gap:10px}
+.banner.slim h2{font-size:1.25rem}
+.banner.slim p{font-size:.92rem}
