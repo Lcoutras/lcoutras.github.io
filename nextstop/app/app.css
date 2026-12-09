@@ -178,7 +178,9 @@ header.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--b
 /* trip page */
 .triphead{display:flex;gap:14px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin-bottom:12px}
 .triphead h1{font-size:clamp(1.8rem,4vw,2.6rem)}
-.subtabs{display:flex;gap:6px;margin:6px 0 18px;flex-wrap:wrap}
+.subtabs{display:flex;gap:6px;margin:6px 0 16px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+.subtabs::-webkit-scrollbar{display:none}
+.subtabs a{white-space:nowrap;flex:none}
 .subtabs a{padding:8px 15px;border-radius:999px;text-decoration:none;color:var(--muted);font-weight:600;border:1px solid var(--line);background:var(--surface)}
 .subtabs a[aria-current="page"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .planlayout{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:20px;align-items:start}
@@ -230,7 +232,7 @@ header.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--b
 .sbody{display:grid;gap:10px}
 @media (max-width:960px){.planlayout{grid-template-columns:1fr}.sidebar{position:static;max-height:none;order:-1}
   .sbtoggle{cursor:pointer}.sbtoggle span{display:inline;transition:transform .15s}.sidebar.folded .sbody{display:none}.sidebar.folded .sbtoggle span{transform:rotate(-90deg)}}
-@media (max-width:520px){.item{grid-template-columns:auto 44px minmax(0,1fr)}.item .mini{width:44px;height:36px}.item .acts{grid-column:1 / -1;justify-content:flex-end}}
+@media (max-width:520px){.item{grid-template-columns:auto 44px minmax(0,1fr) auto;gap:8px}.item .mini{width:44px;height:36px}}
 
 /* packing */
 .packwrap{max-width:780px;display:grid;gap:14px}
@@ -561,7 +563,7 @@ label.row:has(> input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}la
 .lv-go{font-size:15px}
 .lv-warn{font-size:14px;color:var(--danger)}
 .lv-loc{border-top:1px dashed var(--line);padding-top:8px}
-.livestrip{display:flex;align-items:center;gap:6px;flex-wrap:wrap;text-decoration:none;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-left:5px solid var(--sea,#1f7a72);border-radius:12px;padding:9px 12px;margin:4px 0 10px;font-size:15px}
+.livestrip{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;white-space:nowrap;text-decoration:none;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-left:5px solid var(--sea,#1f7a72);border-radius:12px;padding:9px 12px;margin:4px 0 10px;font-size:15px}
 .livestrip.is-late{border-left-color:var(--danger)}
 .livestrip .lv-more{margin-left:auto;font-weight:600;color:var(--sea,#1f7a72);white-space:nowrap}
 .is-late .lv-dot{background:var(--danger);box-shadow:0 0 0 4px rgba(179,38,30,.16)}
@@ -590,3 +592,32 @@ label.row:has(> input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}la
 .packhint li small{display:block;margin-top:1px}
 .packwait{margin:0}
 .newdot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent);margin-left:6px;vertical-align:middle}
+
+/* the trip frame: back, name and dates, and a ⋯ menu on one row */
+.triptop{display:flex;align-items:flex-start;gap:10px;margin:0 0 10px}
+.triptop .back{flex:none;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--line);background:var(--surface);color:var(--ink);text-decoration:none;font-weight:700;margin-top:4px}
+.triptop .tt{flex:1;min-width:0}
+.triptop h1{font-size:clamp(1.5rem,4vw,2.4rem);line-height:1.1;margin:0}
+.triptop .muted{margin-top:3px}
+.triptop .maybetag{margin-bottom:4px}
+.livestrip > span:nth-child(2){overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+.livestrip .lv-more{font-size:1.3rem;line-height:1}
+/* ⋯ menus */
+.menuwrap{position:relative;flex:none}
+.more{width:36px;height:36px;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-size:1.2rem;line-height:1;cursor:pointer;display:grid;place-items:center;padding:0}
+.item .more{width:32px;height:32px;border-color:transparent;background:transparent;color:var(--muted)}
+.item .more:hover,.more[aria-expanded="true"]{background:var(--sunk);color:var(--ink)}
+.popmenu{position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:210px;max-width:min(300px,86vw);max-height:min(60vh,420px);overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 30px rgba(10,20,28,.18);padding:6px;display:grid}
+.popmenu.up{top:auto;bottom:calc(100% + 6px)}
+.popmenu[hidden]{display:none}
+.popmenu > button,.popmenu > a{display:block;text-align:left;border:0;background:transparent;color:var(--ink);font:inherit;font-size:.95rem;padding:9px 10px;border-radius:9px;text-decoration:none;cursor:pointer}
+.popmenu > button:hover,.popmenu > a:hover,.popmenu > button:focus-visible,.popmenu > a:focus-visible{background:var(--sunk);outline:none}
+.popmenu > button[disabled]{color:var(--muted);opacity:.5;cursor:default;background:transparent}
+.popmenu .danger{color:var(--danger)}
+.popmenu .pmhead{font-size:.74rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding:8px 10px 2px;border-top:1px solid var(--line);margin-top:4px}
+/* a day's heading: the title opens the day, then the weather, the region, and two actions */
+.dayhead h3 a{color:inherit;text-decoration:none}
+.dayhead h3 a .go{color:var(--sea);font-family:var(--body);font-weight:700}
+.dayhead h3 a:hover .go{margin-left:2px}
+.dayhead .dayacts{display:flex;gap:6px;margin-left:auto}
+.todaytag{font-family:var(--body);font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;background:var(--accent);color:#fff;border-radius:999px;padding:2px 8px;vertical-align:middle}
