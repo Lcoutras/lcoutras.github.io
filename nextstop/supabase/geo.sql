@@ -89,8 +89,9 @@ begin
     select g.id, g.kind, g.name, g.city, g.region, g.country, g.cc, g.lat, g.lng, g.approx, left(g.about, 200) about, g.url, g.hours, g.price, g.address, g.wd, g.img, g.src
     from ns_geo g
     where g.key like '%' || t || '%' or t <% g.key
-    order by (g.key = t) desc, (g.key like t || '%') desc,
-             word_similarity(t, g.key) + g.rank / 400.0
+    order by word_similarity(t, g.key) + g.rank / 100.0
+               + case when g.key = t then case when g.kind in ('city', 'region', 'country') then 1.2 else 0.3 end else 0 end
+               + case when g.key like t || '%' then 0.05 else 0 end
                - case when near_lat is null then 0 else least(sqrt(power(g.lat - near_lat, 2) + power((g.lng - near_lng) * cos(radians(near_lat)), 2)) / 40.0, 0.4) end desc
     limit n) r;
   return jsonb_build_object('results', out);
@@ -117,4 +118,5 @@ begin
 end $$;
 revoke execute on function public.ns_geo_load(jsonb) from public, anon, authenticated;
 grant execute on function public.ns_geo_load(jsonb) to service_role;
--- (regions were re-ranked to 52 after loading, so a big town outranks the region named after it)
+-- Ranking: how well it matches, plus fame (rank: Wikivoyage detail, Wikidata, and how many Wikipedias cover it);
+-- a town, region or country spelled exactly wins outright, so "lisbon" is the city, "louvre" the museum in Paris.

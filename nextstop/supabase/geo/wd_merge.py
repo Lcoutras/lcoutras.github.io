@@ -21,8 +21,8 @@ for k in ['see', 'do', 'eat', 'drink']:
             near = math.hypot(w['lat'] - r['lat'], (w['lng'] - r['lng']) * math.cos(math.radians(r['lat']))) < 0.5   # same area (~50 km): not a different place with the same id
             if r['approx'] and near:
                 r['lat'], r['lng'], r['approx'] = round(w['lat'], 5), round(w['lng'], 5), False; r['rank'] += 10; stats['located'] += 1; ch = True
-        bonus = min(25, round(6 * math.log(1 + (w['links'] or 0))))
-        if bonus: r['rank'] = min(150, r['rank'] + bonus); ch = True
+        bonus = min(60, round(10 * math.log(1 + (w['links'] or 0))))
+        if bonus: r['rank'] = min(250, r['rank'] + bonus); ch = True
         if ch:
             out.write(json.dumps(r, ensure_ascii=False) + '\n'); stats['rows'] += 1
 print(stats)
