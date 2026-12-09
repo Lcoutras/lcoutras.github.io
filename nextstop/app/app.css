@@ -581,3 +581,12 @@ label.row:has(> input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}la
 .wxline{margin:0 0 12px;font-size:.95rem;color:var(--ink)}
 .wxline .wxsrc{color:var(--muted);font-size:.78rem;margin-left:6px;white-space:nowrap}
 .wxline .warn{font-weight:600;color:var(--accent)}
+
+/* packing suggestions */
+.packhint{border:1px solid color-mix(in srgb,var(--sea) 35%,var(--line));background:var(--sea-soft);border-radius:14px;padding:12px 14px}
+.packhint h3{margin:0;font-size:1rem}
+.packhint ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
+.packhint li{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--surface);border-radius:10px;padding:7px 10px}
+.packhint li small{display:block;margin-top:1px}
+.packwait{margin:0}
+.newdot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent);margin-left:6px;vertical-align:middle}

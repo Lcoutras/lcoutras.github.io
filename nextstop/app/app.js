@@ -1144,7 +1144,7 @@ function tripHead(t, sub){
   <div class="triphead"><div>${isMaybe(t) ? '<span class="maybetag">Planning · not a trip yet</span>' : ''}<h1>${esc(t.name || 'Trip')}</h1><div class="muted">${esc([t.destination, tripDates(t)].filter(Boolean).join(' · '))}${cd ? ` · <span class="countdown">${esc(cd)}</span>` : ''}</div></div>
     <div class="row">${isMaybe(t) && canWrite() ? `<button class="btn small primary" type="button" data-official="${esc(t.id)}">✈️ Make it a trip</button>` : ''}${canWrite() ? `<button class="btn small" type="button" data-sharetrip="${esc(t.id)}">🔗 Share</button>` : ''}${isMaybe(t) ? `<a class="btn small" href="#/compare/${esc([t.id, ...state.trips.filter(x => isMaybe(x) && x.id !== t.id).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 1).map(x => x.id)].join(','))}">⇄ Compare</a>` : ''}${!isMaybe(t) && dayKeys(t).some(fromIso) && Object.values(t.items || {}).some(Boolean) ? `<button class="btn small" type="button" data-caltrip="${esc(t.id)}" title="Download a calendar file with the trip's times and bookings">📅 Calendar</button>` : ''}${!isMaybe(t) && canWrite() && state.sample ? `<button class="btn small" type="button" data-importbk="${esc(t.id)}" title="Add flights, hotels, tours and tables from your confirmation emails">📥 Import bookings</button>` : ''}${canWrite() ? `<a class="btn small" href="#/t/${esc(t.id)}/edit">${isMaybe(t) ? 'Edit' : 'Edit trip'}</a>` : ''}</div></div>
   ${sub !== 'go' && !isMaybe(t) ? liveStrip(t) : ''}
-  <nav class="subtabs" aria-label="Trip sections"><a href="#/t/${esc(t.id)}" ${sub === 'plan' ? 'aria-current="page"' : ''}>${isMaybe(t) && noDays(t) ? 'Ideas' : 'Plan'}</a>${isMaybe(t) && !npack.length ? '' : `<a href="#/t/${esc(t.id)}/pack" ${sub === 'pack' ? 'aria-current="page"' : ''}>Packing${npack.length ? ' · ' + done + '/' + npack.length : ''}</a>`}${isMaybe(t) && !nCost ? '' : `<a href="#/t/${esc(t.id)}/costs" ${sub === 'costs' ? 'aria-current="page"' : ''}>Costs${nCost ? ' · ' + esc(money(spentOn, t.currency || guessCurrency(t))) : ''}</a>`}<a href="#/t/${esc(t.id)}/map" ${sub === 'map' ? 'aria-current="page"' : ''}>Map</a>${noDays(t) ? '' : `<a href="#/t/${esc(t.id)}/go" ${sub === 'go' ? 'aria-current="page"' : ''}>On the day</a>`}${isMaybe(t) ? '' : `<a href="#/t/${esc(t.id)}/journal" ${sub === 'journal' ? 'aria-current="page"' : ''}>Journal${nJournal ? ' · ' + nJournal : ''}</a>`}</nav>`;
+  <nav class="subtabs" aria-label="Trip sections"><a href="#/t/${esc(t.id)}" ${sub === 'plan' ? 'aria-current="page"' : ''}>${isMaybe(t) && noDays(t) ? 'Ideas' : 'Plan'}</a>${isMaybe(t) && !npack.length ? '' : `<a href="#/t/${esc(t.id)}/pack" ${sub === 'pack' ? 'aria-current="page"' : ''}>Packing${npack.length ? ' · ' + done + '/' + npack.length : ''}${sub !== 'pack' && canWrite() && packHints(t).list.some(h => h.why.some(y => /^(Rain|Snow|Highs|Lows|Below)/.test(y))) ? '<span class="newdot" title="Suggestions for the weather"></span>' : ''}</a>`}${isMaybe(t) && !nCost ? '' : `<a href="#/t/${esc(t.id)}/costs" ${sub === 'costs' ? 'aria-current="page"' : ''}>Costs${nCost ? ' · ' + esc(money(spentOn, t.currency || guessCurrency(t))) : ''}</a>`}<a href="#/t/${esc(t.id)}/map" ${sub === 'map' ? 'aria-current="page"' : ''}>Map</a>${noDays(t) ? '' : `<a href="#/t/${esc(t.id)}/go" ${sub === 'go' ? 'aria-current="page"' : ''}>On the day</a>`}${isMaybe(t) ? '' : `<a href="#/t/${esc(t.id)}/journal" ${sub === 'journal' ? 'aria-current="page"' : ''}>Journal${nJournal ? ' · ' + nJournal : ''}</a>`}</nav>`;
 }
 const notFoundTrip = () => { view.innerHTML = '<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div><p class="status">This trip isn’t here anymore.</p>'; };
 function matchesDest(t, p){
@@ -1986,6 +1986,41 @@ function journalEditor(t, dayArg, jid){
 }
 
 /* ---------- packing ---------- */
+/* Suggestions from the forecast and the places on the plan: rain, heat, cold and snow, beaches, walks and day trips.
+   Each says why. One already on the list (in any words we recognise) isn't suggested; one you dismiss stays dismissed
+   for this trip (t.packHide), for everyone on it. */
+const andList = a => a.length < 3 ? a.join(' and ') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+function packHints(t){
+  if(isMaybe(t)) return { list: [], wxDays: 0, waiting: false };
+  const keys = dayKeys(t), today = todayIso(), out = new Map();
+  const add = (key, text, cat, why, re) => { const h = out.get(key); if(h){ if(!h.why.includes(why)) h.why.push(why); } else out.set(key, { key, text, cat, why: [why], re }); };
+  const label = days => days.length === keys.length && keys.length > 1 ? 'every day' : andList(days.map(k => 'Day ' + (keys.indexOf(k) + 1)));
+  const wx = keys.filter(k => fromIso(k) && k >= today).map(k => [k, dayWx(t, k)]).filter(([, w]) => w && w.max != null);
+  const wet = wx.filter(([, w]) => wxRainy(w) || (w.pop != null && w.pop >= 50)).map(([k]) => k);
+  if(wet.length){ const why = `Rain likely on ${label(wet)}`; add('umbrella', 'Umbrella', 'Gear', why, /umbrella/i); add('rainjacket', 'Rain jacket', 'Clothes', why, /rain ?(jacket|coat)|waterproof|poncho|anorak/i); }
+  const snow = wx.filter(([, w]) => [71, 73, 75, 77, 85, 86].includes(w.code)).map(([k]) => k);
+  if(snow.length) add('boots', 'Waterproof boots', 'Clothes', `Snow on ${label(snow)}`, /boots/i);
+  const hi = Math.max(...wx.map(([, w]) => w.max)), lo = Math.min(...wx.map(([, w]) => w.min));
+  if(wx.length && hi >= 28){ const why = `Highs up to ${deg(hi)}`; add('sunscreen', 'Sunscreen', 'Health', why, /sun ?(screen|cream|block)|spf/i); add('sunhat', 'Sun hat', 'Clothes', why, /\b(sun ?)?hat\b|cap\b/i); add('water', 'Water bottle', 'Gear', why, /water ?bottle|bottle/i); }
+  if(wx.length && lo <= 5) add('warm', 'Warm jacket', 'Clothes', `Lows down to ${deg(lo)}`, /warm|coat|down jacket|puffer|fleece|jumper|sweater/i);
+  if(wx.length && lo <= 0) add('gloves', 'Hat and gloves', 'Clothes', `Below freezing`, /gloves|beanie|woolly hat/i);
+  /* the places on the plan */
+  const places = Object.values(t.items || {}).map(it => it && it.placeId && byId(it.placeId)).filter(Boolean);
+  const of = kind => places.filter(p => kindOf(p) === kind), names = ps => andList([...new Set(ps.map(p => p.title))].slice(0, 2)) + (new Set(ps.map(p => p.title)).size > 2 ? ' and more' : '');
+  const beach = of('Beach'); if(beach.length){ const why = 'Beach: ' + names(beach); add('swim', 'Swimwear', 'Clothes', why, /swim|bikini|trunks|bathing/i); add('towel', 'Beach towel', 'Gear', why, /towel/i); add('sunscreen', 'Sunscreen', 'Health', why, /sun ?(screen|cream|block)|spf/i); }
+  const outd = of('Outdoors'); if(outd.length){ const why = 'Outdoors: ' + names(outd); add('shoes', 'Comfortable walking shoes', 'Clothes', why, /shoes|trainers|sneakers|boots/i); add('water', 'Water bottle', 'Gear', why, /water ?bottle|bottle/i); }
+  const trips = [...of('Day trip'), ...outd]; if(of('Day trip').length || outd.length >= 2) add('daypack', 'Day bag', 'Gear', (of('Day trip').length ? 'Day trips: ' : 'Outdoors: ') + names(trips), /day ?(bag|pack)|backpack|rucksack/i);
+  const have = Object.values(t.packing || {}).filter(x => x && x.text).map(x => x.text), hide = t.packHide || {};
+  const list = [...out.values()].filter(h => !hide[h.key] && !have.some(x => h.re.test(x)));
+  const dated = keys.filter(k => fromIso(k) && k >= today);
+  return { list, wxDays: wx.length, waiting: dated.length > 0 && !wx.length && fromIso(dated[0]).getTime() - Date.now() > 14 * 864e5 };
+}
+function packHintsBox(t){
+  const { list, waiting } = packHints(t);
+  if(!list.length) return waiting ? '<p class="muted small packwait">🌦️ About two weeks before the trip, suggestions for the weather show here.</p>' : '';
+  return `<section class="packhint"><div class="row" style="justify-content:space-between"><h3>🌦️ For the weather and your plans</h3>${list.length > 1 ? `<button class="btn small sea" type="button" id="phAll">Add all ${list.length}</button>` : ''}</div>
+    <ul>${list.map(h => `<li><span><b>${esc(h.text)}</b> <small class="muted">${esc(h.why.join(' · '))}</small></span><span class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn small" type="button" data-phadd="${esc(h.key)}">＋ Add</button><button class="x" type="button" data-phno="${esc(h.key)}" aria-label="Not needed: ${esc(h.text)}" title="Not needed">×</button></span></li>`).join('')}</ul></section>`;
+}
 function renderPack(id){
   const t = tripById(id); if(!t) return notFoundTrip();
   const w = canWrite(), items = Object.entries(t.packing || {}).filter(([, x]) => x && x.text).map(([pid, x]) => ({ pid, ...x }));
@@ -1994,6 +2029,7 @@ function renderPack(id){
   view.innerHTML = tripHead(t, 'pack') + `<div class="packwrap">
     ${items.length ? `<div><div class="row small" style="justify-content:space-between;margin-bottom:6px"><b>${done} of ${items.length} packed</b>${w && done ? '<button class="btn small ghost" type="button" id="uncheck">Uncheck all</button>' : ''}</div><div class="progress"><span style="width:${Math.round(done / items.length * 100)}%"></span></div></div>` : ''}
     ${w && state.sample ? `<div class="claudebar"><span>✨ Get a packing list made for ${esc(t.destination || 'this trip')}${t.start ? ' in ' + esc(fmt(t.start, { month: 'long' })) : ''} and the things you’ve planned.</span><button class="btn small sea" type="button" id="suggest">${items.length ? 'Suggest more' : 'Suggest a list'}</button></div>` : ''}
+    ${w ? packHintsBox(t) : ''}
     ${w ? `<form class="row" id="addPack"><input class="inp grow" id="pText" placeholder="Add something: passport, hiking boots, adapter…" maxlength="80" aria-label="Item"><select class="inp" id="pCat" style="width:auto" aria-label="Category">${PACK_CATS.map(c => `<option>${c}</option>`).join('')}</select><button class="btn primary" type="submit">Add</button></form>` : ''}
     ${items.length ? groups.map(([c, l]) => `<section class="box cat"><h3>${esc(c)}</h3><ul class="checks">${l.map(x => `<li class="${x.checked ? 'done' : ''}"><label><input type="checkbox" data-ck="${esc(x.pid)}" ${x.checked ? 'checked' : ''} ${w ? '' : 'disabled'}><span>${esc(x.text)}</span></label>${w ? `<button class="x del" type="button" data-prm="${esc(x.pid)}" aria-label="Remove ${esc(x.text)}">×</button>` : ''}</li>`).join('')}</ul></section>`).join('')
       : '<div class="empty"><h2>Nothing on the list yet</h2><p>Add things as you think of them, or let Claude suggest a list.</p></div>'}
@@ -2003,13 +2039,20 @@ function renderPack(id){
     await bdoc('trips/' + id).update({ packing: { [newId('k')]: { text: txt.slice(0, 80), cat: $('#pCat').value, checked: false, order: Date.now() } } }).catch(() => toast('Couldn’t add it')); $('#pText').focus(); };
   view.querySelectorAll('[data-ck]').forEach(c => c.onchange = () => bdoc('trips/' + id).update({ packing: { [c.dataset.ck]: { checked: c.checked } } }).catch(() => toast('Couldn’t save')));
   view.querySelectorAll('[data-prm]').forEach(b => b.onclick = () => bdoc('trips/' + id).update({ packing: { [b.dataset.prm]: { __delete__: true } } }).catch(() => {}));
+  const hintAdd = keys => { const hs = packHints(t).list.filter(h => keys.includes(h.key)); if(!hs.length) return; const patch = {}; let o = Date.now();
+    hs.forEach(h => { patch[newId('k')] = { text: h.text, cat: h.cat, checked: false, order: o++ }; });
+    bdoc('trips/' + id).update({ packing: patch }).then(() => toast(hs.length === 1 ? `Added ${hs[0].text}` : `Added ${hs.length} things`)).catch(() => toast('Couldn’t add it')); };
+  view.querySelectorAll('[data-phadd]').forEach(b => b.onclick = () => { b.disabled = true; hintAdd([b.dataset.phadd]); });
+  const all = $('#phAll'); if(all) all.onclick = () => { all.disabled = true; hintAdd(packHints(t).list.map(h => h.key)); };
+  view.querySelectorAll('[data-phno]').forEach(b => b.onclick = () => { const k = b.dataset.phno;
+    bdoc('trips/' + id).update({ packHide: { [k]: true } }).then(() => toast('Won’t suggest it again', { label: 'Undo', fn: () => bdoc('trips/' + id).update({ packHide: { [k]: { __delete__: true } } }).catch(() => {}) })).catch(() => {}); });
   const un = $('#uncheck'); if(un) un.onclick = () => { const patch = {}; items.forEach(x => { if(x.checked) patch[x.pid] = { checked: false }; }); bdoc('trips/' + id).update({ packing: patch }).catch(() => {}); };
   const sg = $('#suggest'); if(sg) sg.onclick = async () => {
     const stops = Object.values(t.items || {}).map(it => it && (it.placeId ? byId(it.placeId) : null)).filter(Boolean);
     const nights = t.start && t.end ? daysBetween(t.start, t.end) : dayKeys(t).length - 1;
     const prompt = `Write a packing list for a trip.
 Trip: ${t.name || ''}. Destination: ${t.destination || 'not given'}. ${t.start ? 'Dates: ' + fmt(t.start, { month: 'long', day: 'numeric', year: 'numeric' }) + ' to ' + fmt(t.end, { month: 'long', day: 'numeric', year: 'numeric' }) + '.' : 'Dates not set.'} About ${Math.max(1, nights)} night(s).
-Planned stops: ${stops.length ? stops.map(p => p.title + ' (' + kindOf(p) + (p.tips && p.tips.length ? '; tip: ' + p.tips[0] : '') + ')').join('; ') : 'none yet'}.
+${(() => { const f = dayKeys(t).filter(k => fromIso(k) && k >= todayIso()).map(k => [k, dayWx(t, k)]).filter(([, w]) => w && w.max != null); return f.length ? 'Weather forecast: ' + f.map(([k, w]) => dayLabel(t, k).split(' · ')[0] + ' ' + wxName(w) + ' ' + Math.round(w.max) + '/' + Math.round(w.min) + '°C' + (w.pop != null ? ', ' + w.pop + '% rain' : '')).join('; ') + '.\n' : ''; })()}Planned stops: ${stops.length ? stops.map(p => p.title + ' (' + kindOf(p) + (p.tips && p.tips.length ? '; tip: ' + p.tips[0] : '') + ')').join('; ') : 'none yet'}.
 Already on the list (don't repeat these): ${items.map(x => x.text).join(', ') || 'nothing'}.
 Give 15 to 30 items specific to this destination, the season and the activities: the weather, the terrain, the plug type, any entry documents, dress codes for the places planned. Skip obvious basics if the list already covers them.
 Return ONLY JSON: {"items": [{"text": "short item name", "cat": one of ${PACK_CATS.map(c => JSON.stringify(c)).join(', ')}}]}`;
