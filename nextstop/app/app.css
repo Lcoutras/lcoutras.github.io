@@ -643,3 +643,26 @@ label.row:has(> input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}la
 .banner.slim{padding:16px 18px;gap:10px}
 .banner.slim h2{font-size:1.25rem}
 .banner.slim p{font-size:.92rem}
+
+/* trip recap */
+.recap{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:18px 16px 16px;margin:0 0 22px;display:grid;gap:14px}
+.recap .rctop h2{margin:4px 0 2px;font-family:var(--display);font-size:1.6rem;line-height:1.15}
+.recap .rctop p{margin:0}
+.rctag{display:inline-block;font-size:.78rem;font-weight:700;letter-spacing:.02em;color:var(--sea);background:var(--sea-soft);border-radius:999px;padding:3px 10px}
+.rcstats{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:8px}
+.rcstats div{background:var(--bg);border-radius:12px;padding:10px 10px 8px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.rcstats b{font-family:var(--display);font-size:1.35rem;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rcstats span{font-size:.78rem;color:var(--muted)}
+.rcmap{height:220px;border-radius:12px;overflow:hidden}
+.rcdays{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.rcdays li > a,.rcdays li > div{display:grid;grid-template-columns:64px minmax(0,1fr);gap:12px;align-items:center;text-decoration:none;color:inherit;padding:6px;border-radius:12px}
+.rcdays li > a:hover{background:var(--sunk)}
+.rcpic{width:64px;height:64px;border-radius:10px;overflow:hidden;display:grid;place-items:center;background:var(--sunk);font-size:1.4rem}
+.rcpic img,.rcpic .cover{width:100%;height:100%;object-fit:cover}
+.rcpic .cover span{display:none}
+.rctext{display:flex;flex-direction:column;gap:2px;min-width:0}
+.rcplaces{font-size:.86rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.rcwords{font-size:.9rem;font-style:italic;line-height:1.35}
+.rcshare{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.jhead{font-family:var(--display);font-size:1.3rem;margin:0 0 8px}
+.recapstrip{border-left-color:var(--accent)}

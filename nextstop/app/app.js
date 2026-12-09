@@ -1162,7 +1162,7 @@ function tripHead(t, sub){
     <div class="tt">${maybe ? '<span class="maybetag">Planning · not a trip yet</span>' : ''}<h1>${esc(t.name || 'Trip')}</h1><div class="muted small">${esc([t.destination, tripDates(t)].filter(Boolean).join(' · '))}${cd ? ` · <span class="countdown">${esc(cd)}</span>` : ''}</div></div>
     ${acts.length ? `<div class="menuwrap"><button class="more" type="button" data-menu aria-haspopup="menu" aria-expanded="false" aria-label="Trip options" title="Trip options">⋯</button><div class="popmenu" role="menu" hidden>${acts.join('')}</div></div>` : ''}</div>
   ${maybe && w ? `<div class="row" style="margin:-4px 0 10px"><button class="btn small primary" type="button" data-official="${esc(t.id)}">✈️ Make it a trip</button></div>` : ''}
-  ${sub !== 'go' && !maybe ? liveStrip(t) : ''}
+  ${sub !== 'go' && !maybe ? liveStrip(t) : ''}${sub !== 'journal' && !maybe ? recapStrip(t) : ''}
   <nav class="subtabs" aria-label="Trip sections">${tab('plan', `#/t/${esc(t.id)}`, maybe && noDays(t) ? 'Ideas' : 'Plan')}${maybe && noDays(t) ? '' : tab('go', `#/t/${esc(t.id)}/go`, 'On the day')}${maybe && !npack.length ? '' : tab('pack', `#/t/${esc(t.id)}/pack`, `Packing${npack.length ? ' ' + done + '/' + npack.length : ''}${sub !== 'pack' && w && !tripStarted(t) && packHints(t).list.some(h => h.why.some(y => /^(Rain|Snow|Highs|Lows|Below)/.test(y))) ? '<span class="newdot" title="Suggestions for the weather"></span>' : ''}`)}${maybe && !nCost ? '' : tab('costs', `#/t/${esc(t.id)}/costs`, `Costs${nCost ? ' ' + esc(money(spentOn, t.currency || guessCurrency(t))) : ''}`)}${tab('map', `#/t/${esc(t.id)}/map`, 'Map')}${maybe ? '' : tab('journal', `#/t/${esc(t.id)}/journal`, `Journal${nJournal ? ' ' + nJournal : ''}`)}</nav>`;
 }
 const notFoundTrip = () => { view.innerHTML = '<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div><p class="status">This trip isn’t here anymore.</p>'; };
@@ -1965,7 +1965,7 @@ async function shareTrip(t){
   m.onclick = e => { if(e.target === m || e.target.closest('[data-n]')) close(); };
   const body = m.querySelector('#shBody');
   const jl = t.journalShared && journalList(t).length;
-  const what = `<ul class="sharelist"><li>They see the days, places, hotels${t.notes ? ', <b>your trip notes</b>' : ''}${jl ? ', <b>the journal and its photos</b>' : ''} and the map, without needing an account.</li><li>They don’t see your packing list, who added what, or anything else in your book, and they can’t change anything.</li><li>They can copy the trip into their own Next Stop.</li>${journalList(t).length && !t.journalShared ? `<li>Your journal stays private. To show it too, turn it on at the bottom of the <a href="#/t/${esc(t.id)}/journal" data-n>Journal</a> tab.</li>` : ''}</ul>`;
+  const what = `<ul class="sharelist"><li>They see the days, places, hotels${t.notes ? ', <b>your trip notes</b>' : ''}${jl ? (tripOver(t) ? ', <b>the trip recap, the journal and its photos</b>' : ', <b>the journal and its photos</b>') : ''} and the map, without needing an account.</li><li>They don’t see your packing list, who added what, or anything else in your book, and they can’t change anything.</li><li>They can copy the trip into their own Next Stop.</li>${journalList(t).length && !t.journalShared ? `<li>Your journal stays private. To show it too, turn it on at the bottom of the <a href="#/t/${esc(t.id)}/journal" data-n>Journal</a> tab.</li>` : ''}</ul>`;
   const draw = c => {
     if(!c){ body.innerHTML = `<p>Make a link anyone can open to see this trip.</p>${what}${t.notes ? '<p class="muted small">Check the trip notes first: anything in them, like confirmation numbers, will show.</p>' : ''}<button class="btn primary" type="button" id="shMake">Make a link</button>`;
       $('#shMake', body).onclick = async e => { e.target.disabled = true; try{ draw(await api.make(t.id)); }catch(err){ e.target.disabled = false; toast('Couldn’t make the link: ' + (err.message || 'try again')); } };
@@ -1999,6 +1999,66 @@ function journalDay(t, want){
 }
 const journalPhotos = (ids, alt) => { const l = (ids || []).slice(0, JOURNAL_MAX_PHOTOS); if(!l.length) return '';
   return `<div class="jphotos n${Math.min(l.length, 4)}">${l.map((id, n) => `<button class="jph" type="button" data-jphoto="${esc(id)}" aria-label="See photo ${n + 1} larger"><img src="/_blob/${esc(id)}" alt="${esc(alt || '')}" loading="lazy"></button>`).join('')}</div>`; };
+/* ---------- trip recap ----------
+   Once a trip is over, the top of its Journal tab sums it up: the days, places, distance and photos, the route on a
+   map, and each day in one line with its first photo and a few words from the journal. Made from what's already
+   there, so it's ready the morning after, with nothing to fill in. */
+const tripOver = t => { const k = dayKeys(t), last = k[k.length - 1]; return !isMaybe(t) && !!last && !!fromIso(last) && todayIso() > last; };
+const daysSinceEnd = t => { const k = dayKeys(t); return Math.round((fromIso(todayIso()) - fromIso(k[k.length - 1])) / 864e5); };
+function recapData(t){
+  const keys = dayKeys(t), hotels = new Set(keys.map(k => (t.stays || {})[k]).filter(Boolean)), jl = journalList(t);
+  const days = keys.map((k, i) => {
+    const places = [...new Map(itemsOf(t, k).map(it => it.placeId && byId(it.placeId)).filter(p => p && !hotels.has(p.id)).map(p => [p.id, p])).values()];
+    const d = dayPlan(t, k), km = d.rows.reduce((a, r) => a + (r.tr ? r.tr.km : 0), 0) + (d.trEnd ? d.trEnd.km : 0);
+    const ents = jl.filter(e => (keys.includes(e.day) ? e.day : keys[0]) === k).sort((a, b) => (a.at || 0) - (b.at || 0));
+    const withPhoto = ents.find(e => (e.photos || []).length), withText = ents.find(e => e.text);
+    return { k, i, places, km, photo: withPhoto ? withPhoto.photos[0] : '', words: withText ? withText.text : '', nEnt: ents.length };
+  });
+  const places = [...new Map(days.flatMap(d => d.places).map(p => [p.id, p])).values()];
+  return { days, places, km: days.reduce((a, d) => a + d.km, 0),
+    towns: new Set(places.map(p => p.city || p.area).filter(Boolean)), countries: new Set(places.map(p => p.country).filter(Boolean)),
+    photos: jl.reduce((a, e) => a + (e.photos || []).length, 0), spent: costList(t).filter(c => !c.settle).reduce((a, c) => a + c.amount, 0) };
+}
+const recapReady = t => tripOver(t) && dayKeys(t).some(k => itemsOf(t, k).some(it => it.placeId) || journalList(t).some(e => e.day === k));
+function recapHTML(t){
+  const r = recapData(t), w = canWrite(), pl = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+  const stat = (big, small) => `<div><b>${esc(big)}</b><span>${esc(small)}</span></div>`;
+  const stats = [r.places.length ? stat(String(r.places.length), r.places.length === 1 ? 'place' : 'places') : '',
+    r.km >= 1 ? stat('~' + (r.km < 10 ? r.km.toFixed(1) : Math.round(r.km).toLocaleString()) + ' km', 'getting around') : '',
+    r.countries.size > 1 ? stat(String(r.countries.size), 'countries') : r.towns.size > 1 ? stat(String(r.towns.size), 'towns & cities') : '',
+    r.photos ? stat(String(r.photos), r.photos === 1 ? 'photo' : 'photos') : '',
+    r.spent ? stat(money(r.spent, t.currency || guessCurrency(t)), 'spent') : ''].filter(Boolean);
+  const cut = (x, n) => { x = String(x).replace(/\s+/g, ' ').trim(); return x.length > n ? x.slice(0, n).replace(/\s+\S*$/, '') + '…' : x; };
+  const rows = r.days.filter(d => d.places.length || d.nEnt).map(d => {
+    const pic = d.photo ? `<img src="/_blob/${esc(d.photo)}" alt="" loading="lazy">` : d.places[0] ? miniHTML(d.places[0]) : '<i aria-hidden="true">📔</i>';
+    const names = d.places.slice(0, 4).map(p => p.title).join(' · ') + (d.places.length > 4 ? ` · ${d.places.length - 4} more` : '');
+    const inner = `<span class="rcpic">${pic}</span><span class="rctext"><b>Day ${d.i + 1}</b>${fromIso(d.k) ? ` <small class="muted">${esc(fmt(d.k))}</small>` : ''}
+      ${names ? `<span class="rcplaces">${esc(names)}</span>` : ''}${d.words ? `<span class="rcwords">“${esc(cut(d.words, 130))}”</span>` : ''}</span>`;
+    return `<li>${d.nEnt ? `<a href="#/t/${esc(t.id)}/journal?day=${esc(d.k)}">${inner}</a>` : `<div>${inner}</div>`}</li>`; }).join('');
+  const onMap = r.places.filter(hasXY).length >= 2;
+  return `<section class="recap" id="recap" aria-label="Trip recap">
+    <div class="rctop"><h2><span class="rctag">🎞️ Trip recap</span></h2></div>
+    <div class="rcstats">${stats.join('')}</div>
+    ${onMap ? '<div class="mapbox rcmap" id="rcMap"></div>' : ''}
+    ${rows ? `<ol class="rcdays">${rows}</ol>` : ''}
+    ${w ? `<div class="rcshare"><button class="btn small" type="button" id="rcShare">🔗 Share the recap</button><span class="muted small">${t.journalShared ? 'It’s on the trip’s link, with the journal.' : 'Shows it, and the journal, on the trip’s link.'}</span></div>` : ''}
+  </section>`;
+}
+function wireRecap(t){
+  if($('#rcMap')){ const keys = dayKeys(t), hotels = new Set(keys.map(k => (t.stays || {})[k]).filter(Boolean));
+    drawMap('#rcMap', 'recap|' + t.id, (L, layer) => { const pts = [];
+      keys.forEach((k, i) => { const hue = DAY_HUES[i % DAY_HUES.length], color = `hsl(${hue} 70% 42%)`;
+        const xy = itemsOf(t, k).map(it => it.placeId && byId(it.placeId)).filter(p => p && hasXY(p) && !hotels.has(p.id));
+        if(xy.length > 1) L.polyline(xy.map(p => [p.lat, p.lng]), { color, weight: 3, opacity: .8 }).addTo(layer);
+        xy.forEach(p => { L.circleMarker([p.lat, p.lng], { radius: 6, color: '#fff', weight: 2, fillColor: color, fillOpacity: 1 }).bindPopup(`<small>Day ${i + 1}</small><br>` + pinPopup(p)).addTo(layer); pts.push([p.lat, p.lng]); }); });
+      return pts; }); }
+  const sb = $('#rcShare'); if(sb) sb.onclick = async () => {
+    if(!t.journalShared){ try{ await bdoc('trips/' + t.id).update({ journalShared: true }); toast('The recap and journal now show on the trip’s link. Turn that off at the bottom of Journal.'); }catch{ toast('Couldn’t save'); return; } }
+    shareTrip(tripById(t.id) || t); };
+}
+/* the one-line pointer to it on the trip's other tabs, for a month after the trip */
+const recapStrip = t => recapReady(t) && daysSinceEnd(t) <= 30
+  ? `<a class="livestrip recapstrip" href="#/t/${esc(t.id)}/journal"><span aria-hidden="true">🎞️</span><span>Your <b>trip recap</b> is ready</span><span class="lv-more" aria-hidden="true">›</span></a>` : '';
 function renderJournal(id){
   const t = tripById(id); if(!t) return notFoundTrip();
   if(isMaybe(t)){ location.hash = '#/t/' + id; return; }
@@ -2012,14 +2072,17 @@ function renderJournal(id){
       <div class="jmeta">${p ? `<a class="jplace" href="#/p/${esc(p.id)}">📍 ${esc(p.title)}</a>` : ''}<span>${esc([many ? who(e) : '', e.at ? new Date(e.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : ''].filter(Boolean).join(' · '))}</span>
         ${w ? `<button class="x" type="button" data-jedit="${esc(e.jid)}" aria-label="Edit this entry" title="Edit">✎</button>` : ''}</div></article>`; };
   const nPhotos = list.reduce((a, e) => a + (e.photos || []).length, 0);
-  view.innerHTML = tripHead(t, 'journal') + `<div class="jwrap">
-    ${!list.length ? `<div class="empty jempty"><h2>📔 Your trip journal</h2><p>Add photos and a few lines as you go: the view from the castle, the best thing you ate, what made you laugh. Day by day it becomes the story of the trip.</p>${w ? `<button class="btn primary" type="button" data-jnew="">＋ Write the first entry</button>` : '<p class="muted small">Nothing written yet.</p>'}</div>` : `
+  const recap = recapReady(t);
+  view.innerHTML = tripHead(t, 'journal') + `${recap ? recapHTML(t) : ''}<div class="jwrap">
+    ${recap && list.length ? '<h2 class="jhead">The journal</h2>' : ''}
+    ${!list.length ? `<div class="empty jempty"><h2>📔 Your trip journal</h2><p>${recap ? 'Add photos and a few lines from the trip: the view from the castle, the best thing you ate, what made you laugh. They go into the recap above, day by day.' : 'Add photos and a few lines as you go: the view from the castle, the best thing you ate, what made you laugh. Day by day it becomes the story of the trip.'}</p>${w ? `<button class="btn primary" type="button" data-jnew="">＋ Write the first entry</button>` : '<p class="muted small">Nothing written yet.</p>'}</div>` : `
     <section class="box jtop"><div><b>📔 ${list.length} entr${list.length === 1 ? 'y' : 'ies'}</b>${nPhotos ? ` <span class="muted">· ${nPhotos} photo${nPhotos === 1 ? '' : 's'}</span>` : ''}</div>${w ? `<button class="btn primary" type="button" data-jnew="">＋ Add to the journal</button>` : ''}</section>
     ${groups.map(([k, l]) => `<section class="jday" id="j-${esc(k || 'all')}"><div class="sechead"><h2>${k ? esc(dayLabel(t, k)) : 'The trip'}</h2>${w && k ? `<button class="btn small" type="button" data-jnew="${esc(k)}">＋ Add</button>` : ''}</div>
       ${(() => { const places = itemsOf(t, k).map(it => it.placeId && byId(it.placeId)).filter(Boolean); return k && places.length ? `<p class="muted small jplan">${places.length} stop${places.length === 1 ? '' : 's'}: ${esc(places.slice(0, 6).map(p => p.title).join(', '))}${places.length > 6 ? '…' : ''}</p>` : ''; })()}
       ${l.map(entry).join('')}</section>`).join('')}`}
     ${w ? `<section class="box jshare"><label class="row" style="gap:10px;align-items:flex-start"><input type="checkbox" id="jShare" ${t.journalShared ? 'checked' : ''} style="margin-top:4px"><span><b>Show the journal on the trip’s link</b><br><span class="muted small">Anyone you’ve sent the trip’s 🔗 Share link to can read it and see its photos. Names aren’t shown. Off, it stays in your book.</span></span></label></section>` : ''}
   </div>`;
+  if(recap) wireRecap(t);
   const js = $('#jShare'); if(js) js.onchange = () => bdoc('trips/' + id).update({ journalShared: js.checked }).then(() => toast(js.checked ? 'The journal shows on the trip’s link' : 'The journal is off the trip’s link')).catch(() => toast('Couldn’t save'));
   const want = (location.hash.split('?')[1] || '').match(/day=([\w-]+)/);   /* arriving from "See it": go to that day, once */
   if(want && renderJournal.went !== location.hash){ renderJournal.went = location.hash; const el = document.getElementById('j-' + want[1]); if(el) setTimeout(() => el.scrollIntoView({ block: 'start' }), 30); }

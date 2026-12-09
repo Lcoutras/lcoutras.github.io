@@ -94,16 +94,22 @@ function render(data){
   /* the journal, when the people who shared the trip chose to show it: day by day, photos first */
   const jl = Object.values(t.journal || {}).filter(e => e && (e.text || (e.photos || []).length)).sort((a, b) => (a.at || 0) - (b.at || 0));
   const jDay = e => keys.includes(e.day) ? e.day : (keys[0] || '');
+  /* once the trip is over, the journal opens with a short recap: how many days, places, towns and photos */
+  const over = keys.length && fromIso(keys[keys.length - 1]) && iso(new Date()) > keys[keys.length - 1], hotelIds = new Set(Object.values(stays));
+  const rPlaces = [...new Set(items.filter(it => it.placeId && keys.includes(it.day) && !hotelIds.has(it.placeId)).map(it => it.placeId))].map(id => P[id]);
+  const rTowns = new Set(rPlaces.map(p => p.city || p.area).filter(Boolean)), rPhotos = jl.reduce((a, e) => a + (e.photos || []).length, 0);
+  const recapBox = over ? `<section class="recap" aria-label="Trip recap"><div class="rctop"><h2><span class="rctag">🎞️ Trip recap</span></h2></div><div class="rcstats">${[[keys.length, keys.length === 1 ? 'day' : 'days'], [rPlaces.length, rPlaces.length === 1 ? 'place' : 'places'], rTowns.size > 1 ? [rTowns.size, 'towns & cities'] : null, [rPhotos, rPhotos === 1 ? 'photo' : 'photos']]
+    .filter(x => x && x[0]).map(([n, l]) => `<div><b>${n}</b><span>${l}</span></div>`).join('')}</div></section>` : '';
   const jPhotos = ids => { const l = (ids || []).slice(0, 8); return l.length ? `<div class="jphotos n${Math.min(l.length, 4)}">${l.map(id => `<button class="jph" type="button" data-big="${esc(id)}" aria-label="See the photo larger"><img data-photo="${esc(id)}" alt="" hidden></button>`).join('')}</div>` : ''; };
   const jEntry = e => { const p = e.placeId && P[e.placeId];
     return `<article class="jentry">${jPhotos(e.photos)}${e.text ? `<div class="jtext">${esc(e.text).split(/\n{2,}/).map(x => `<p>${x.replace(/\n/g, '<br>')}</p>`).join('')}</div>` : ''}${p ? `<div class="jmeta"><span class="jplace">📍 ${esc(p.title)}</span></div>` : ''}</article>`; };
-  const journalHTML = jl.length ? `<div class="jwrap" id="journalView" hidden>${(keys.length ? keys : ['']).map((k, i) => { const l = jl.filter(e => keys.length ? jDay(e) === k : true);
+  const journalHTML = jl.length ? `<div class="jwrap" id="journalView" hidden>${recapBox}${(keys.length ? keys : ['']).map((k, i) => { const l = jl.filter(e => keys.length ? jDay(e) === k : true);
       return l.length ? `<section class="jday"><div class="sechead"><h2>${k ? `Day ${i + 1}${fromIso(k) ? ` <small class="muted">${esc(fmt(k))}</small>` : ''}` : 'The trip'}</h2></div>${l.map(jEntry).join('')}</section>` : ''; }).join('')}</div>` : '';
   view.innerHTML = `
     <div class="triphead"><div><p class="muted small sharedtag">${t.maybe ? 'A trip idea shared with you · not decided yet' : 'A trip shared with you'}</p><h1>${esc(t.name || 'A trip')}</h1>
       <div class="muted">${esc([t.destination, tripDates(t), nPlaces ? nPlaces + ' place' + (nPlaces === 1 ? '' : 's') : ''].filter(Boolean).join(' · '))}</div></div>
       <div class="row"><button class="btn primary" type="button" id="copyTrip">＋ Copy to my trips</button></div></div>
-    ${jl.length ? `<nav class="subtabs" aria-label="Trip sections"><a href="#plan" aria-current="page" data-tab="plan">Plan</a><a href="#journal" data-tab="journal">📔 Journal · ${jl.length}</a></nav>` : ''}
+    ${jl.length ? `<nav class="subtabs" aria-label="Trip sections"><a href="#plan" aria-current="page" data-tab="plan">Plan</a><a href="#journal" data-tab="journal">${over ? '🎞️ Recap &amp; journal' : `📔 Journal · ${jl.length}`}</a></nav>` : ''}
     ${journalHTML}<div id="planView">
     ${t.notes ? `<p class="note">${esc(t.notes)}</p>` : ''}
     <div class="maplegend" id="legend" role="list"></div>
