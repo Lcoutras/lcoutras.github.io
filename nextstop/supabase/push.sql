@@ -46,9 +46,11 @@ create or replace function public.ns_push_subscribe(endpoint text, p256dh text, 
 language plpgsql security definer set search_path = public as $$
 declare u uuid := ns_uid();
 begin
-  if endpoint !~ '^https://' or length(endpoint) > 1000 or length(p256dh) > 200 or length(auth) > 100 then raise exception 'bad_subscription'; end if;
-  insert into ns_push_subs (endpoint, user_id, p256dh, auth) values (endpoint, u, p256dh, auth)
-    on conflict (endpoint) do update set user_id = u, p256dh = excluded.p256dh, auth = excluded.auth, created_at = now();
+  /* the inputs share the column names, so they're spelled out, and the conflict names the key, not the column */
+  if ns_push_subscribe.endpoint !~ '^https://' or length(ns_push_subscribe.endpoint) > 1000 or length(ns_push_subscribe.p256dh) > 200 or length(ns_push_subscribe.auth) > 100 then raise exception 'bad_subscription'; end if;
+  insert into ns_push_subs as s (endpoint, user_id, p256dh, auth)
+    values (ns_push_subscribe.endpoint, u, ns_push_subscribe.p256dh, ns_push_subscribe.auth)
+    on conflict on constraint ns_push_subs_pkey do update set user_id = u, p256dh = excluded.p256dh, auth = excluded.auth, created_at = now();
 end $$;
 
 create or replace function public.ns_push_unsubscribe(endpoint text) returns void
