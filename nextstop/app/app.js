@@ -1202,9 +1202,9 @@ function renderTrip(id){
       ${st ? `<span>🛏️ <b><a href="#/p/${esc(st.id)}">${esc(st.title)}</a></b>${st.city ? ` <small class="muted">${esc(st.city)}</small>` : ''}</span>${w ? `<button class="linkbtn" type="button" data-stay="${esc(k)}">Change</button>` : ''}`
         : w ? `<button class="linkbtn" type="button" data-stay="${esc(k)}">🛏️ Where are you staying tonight?</button>` : ''}</div>`; };
   const dayBox = (k, label, list, extra) => `<section class="day${k === '' ? (keys.length ? ' unsched' : ' wish') : ''}${w && chosen && target === k ? ' target' : ''}" data-day="${k === '' ? '_' : esc(k)}">
-      <div class="dayhead"><h3>${label}</h3>${k ? regTag(list) : ''}${k && list.some(it => it.placeId) ? `<a class="btn small ghost" href="#/t/${esc(t.id)}/go/${esc(k)}">On the day →</a>` : ''}${k && list.some(it => it.placeId) && !toursOff() && window.NextStopWeb.tours ? `<button class="btn small ghost" type="button" data-daytours="${esc(k)}">🎟️ Tours</button>` : ''}${k && w && state.sample && canPlanDay(t, k) ? `<button class="btn small ghost" type="button" data-planday="${esc(k)}">✨ Plan day</button>` : ''}${w ? `<button class="btn small" type="button" data-target="${k === '' ? '_' : esc(k)}">${chosen && target === k ? 'Adding here ✓' : '＋ Add places'}</button>` : ''}</div>
+      <div class="dayhead"><h3>${label}</h3>${k ? wxChip(dayWx(t, k)) : ''}${k ? regTag(list) : ''}${k && list.some(it => it.placeId) ? `<a class="btn small ghost" href="#/t/${esc(t.id)}/go/${esc(k)}">On the day →</a>` : ''}${k && list.some(it => it.placeId) && !toursOff() && window.NextStopWeb.tours ? `<button class="btn small ghost" type="button" data-daytours="${esc(k)}">🎟️ Tours</button>` : ''}${k && w && state.sample && canPlanDay(t, k) ? `<button class="btn small ghost" type="button" data-planday="${esc(k)}">✨ Plan day</button>` : ''}${w ? `<button class="btn small" type="button" data-target="${k === '' ? '_' : esc(k)}">${chosen && target === k ? 'Adding here ✓' : '＋ Add places'}</button>` : ''}</div>
       ${k ? stayBar(k) : ''}
-      ${list.length ? `<ul class="items">${planList(t, k, list, keys)}</ul>${k ? routeHint(t, k) : ''}` : `<p class="hint">${extra || (w ? 'Drag ideas here, or tap “＋ Add places”.' : 'Nothing planned.')}</p>`}
+      ${list.length ? `<ul class="items">${planList(t, k, list, keys)}</ul>${k ? rainHint(t, k) + routeHint(t, k) : ''}` : `<p class="hint">${extra || (w ? 'Drag ideas here, or tap “＋ Add places”.' : 'Nothing planned.')}</p>`}
       ${w && (k !== '' || !keys.length) ? `<form class="daynote" data-note="${esc(k)}"><input class="inp" placeholder="Add a note or plan: Flight 9:40–12:10, Dinner 8pm…" maxlength="160" aria-label="Add a note to ${esc(label)}"><button class="btn small" type="submit">Add</button></form>` : ''}
     </section>`;
   const ideas = state.places.slice().sort((a, b) => (matchesDest(t, b) - matchesDest(t, a)) || (b.createdAt || 0) - (a.createdAt || 0));
@@ -2371,7 +2371,7 @@ Trip: ${t.name || ''}${t.destination ? ', ' + t.destination : ''}.
 Day ${n + 1}${fromIso(day) ? ', ' + fmt(day, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) : ''}.
 The day starts from: ${morning ? morning.title + xy(morning) : tonight ? tonight.title + xy(tonight) + ' (assume they start here)' : 'not set'}.
 They sleep tonight at: ${tonight ? tonight.title + xy(tonight) : 'not set'}.
-${fixed.length ? 'Fixed plans (keep exactly as they are, plan around them, never overlap them):\n' + fixed.map(fixedLine).join('\n') + '\n' : ''}Places to schedule (key: name | latitude,longitude | kind | time needed | best time | opening hours):
+${wxForPrompt(t, day)}${fixed.length ? 'Fixed plans (keep exactly as they are, plan around them, never overlap them):\n' + fixed.map(fixedLine).join('\n') + '\n' : ''}Places to schedule (key: name | latitude,longitude | kind | time needed | best time | opening hours):
 ${flex.map(it => { const p = byId(it.placeId); return `${it.iid}: ${p.title} | ${hasXY(p) ? (+p.lat).toFixed(4) + ',' + (+p.lng).toFixed(4) : '?'} | ${kindOf(p)} | ${p.duration || '?'} | ${p.bestTime || '?'} | ${p.hours || '?'}`; }).join('\n')}
 Rules: start around 9:00 (not before 8:30 unless a place is best at sunrise), and after an arrival such as a flight landing leave about an hour before the first stop. Order the stops along an efficient route with no zig-zagging and allow realistic travel time between them (walk under 2 km, otherwise drive or transit). Give each stop a realistic length from its time needed. Put food places at meal times, respect opening hours and the day of the week, put sunset spots at sunset, and end the day near tonight's place. If everything can't fit comfortably, leave out the least important places rather than rushing.
 If no food place or note covers lunch (12:00–14:30), suggest one lunch break. Suggest a dinner break only if the day runs past 18:30 and nothing covers dinner. A break is a short note like "Lunch near Belém".
@@ -2438,6 +2438,89 @@ function downloadIcs(t, days, label){
   document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
   toast('Calendar file ready: open it to add the events');
 }
+/* ---------- weather ----------
+   A forecast for each dated trip day, from Open-Meteo (free, no account or key): about 16 days ahead, and what it was
+   for recent past days. Looked up where you sleep that night, or else at that day's first place. Kept on the device,
+   so it shows offline, and refreshed every few hours. */
+const WX_CODES = { 0: ['☀️', 'Clear'], 1: ['🌤️', 'Mostly clear'], 2: ['⛅', 'Partly cloudy'], 3: ['☁️', 'Cloudy'], 45: ['🌫️', 'Fog'], 48: ['🌫️', 'Fog'],
+  51: ['🌦️', 'Light drizzle'], 53: ['🌦️', 'Drizzle'], 55: ['🌧️', 'Heavy drizzle'], 56: ['🌧️', 'Freezing drizzle'], 57: ['🌧️', 'Freezing drizzle'],
+  61: ['🌦️', 'Light rain'], 63: ['🌧️', 'Rain'], 65: ['🌧️', 'Heavy rain'], 66: ['🌧️', 'Freezing rain'], 67: ['🌧️', 'Freezing rain'],
+  71: ['🌨️', 'Light snow'], 73: ['🌨️', 'Snow'], 75: ['❄️', 'Heavy snow'], 77: ['🌨️', 'Snow'], 80: ['🌦️', 'Showers'], 81: ['🌧️', 'Showers'], 82: ['⛈️', 'Heavy showers'],
+  85: ['🌨️', 'Snow showers'], 86: ['❄️', 'Snow showers'], 95: ['⛈️', 'Thunderstorms'], 96: ['⛈️', 'Thunderstorms'], 99: ['⛈️', 'Thunderstorms'] };
+const useF = (() => { try{ const r = new Intl.Locale(navigator.language || 'en').maximize().region; return ['US', 'LR', 'MM', 'BS', 'BZ', 'KY', 'PW', 'FM', 'MH'].includes(r); }catch{ return /-US$/i.test(navigator.language || ''); } })();
+const deg = c => Math.round(useF ? c * 9 / 5 + 32 : c) + '°';
+const WX_STORE = 'ns:wx', WX_OUTDOOR = ['Outdoors', 'Beach'];
+const wxCache = (() => { try{ return JSON.parse(localStorage.getItem(WX_STORE) || '{}') || {}; }catch{ return {}; } })();
+const wxSave = () => { const cut = iso(new Date(Date.now() - 45 * 864e5)); for(const k of Object.keys(wxCache)) if(k.split('|')[1] < cut) delete wxCache[k]; try{ localStorage.setItem(WX_STORE, JSON.stringify(wxCache)); }catch{} };
+const wxSpot = (t, day) => { const keys = dayKeys(t), pick = [stayOf(t, day), ...itemsOf(t, day).map(it => it.placeId && byId(it.placeId)), startOf(t, day), ...keys.map(k => stayOf(t, k)), ...Object.values(t.items || {}).map(it => it && it.placeId && byId(it.placeId))].find(hasXY);
+  return pick ? (+pick.lat).toFixed(1) + ',' + (+pick.lng).toFixed(1) : ''; };
+const wxBusy = new Map();
+/* a day's weather, if known; asks for it (once, in the background) when it's missing or old */
+function dayWx(t, day){
+  if(!fromIso(day)) return null;
+  const spot = wxSpot(t, day); if(!spot) return null;
+  const w = wxCache[spot + '|' + day], today = todayIso();
+  const stale = !w || (day >= today && Date.now() - w.at > 3 * 36e5) || (day < today && w.at < fromIso(day).getTime() + 864e5);
+  if(stale) wxLoad(t);
+  return w || null;
+}
+function wxLoad(t){
+  const today = fromIso(todayIso()), lo = iso(new Date(today.getTime() - 60 * 864e5)), hi = iso(new Date(today.getTime() + 15 * 864e5));
+  const want = new Map();
+  for(const k of dayKeys(t)){ if(!fromIso(k) || k < lo || k > hi) continue; const s = wxSpot(t, k); if(!s) continue; (want.get(s) || want.set(s, []).get(s)).push(k); }
+  for(const [spot, days] of want){
+    const job = spot + '|' + days[0] + '|' + days[days.length - 1], last = wxBusy.get(job);
+    if(last && Date.now() - last < 10 * 60000) continue;   /* asked in the last 10 minutes (or failed): don't ask again yet */
+    wxBusy.set(job, Date.now());
+    const [lat, lng] = spot.split(',');
+    fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&hourly=precipitation_probability&timezone=auto&start_date=${days[0]}&end_date=${days[days.length - 1]}`)
+      .then(r => r.ok ? r.json() : Promise.reject(r.status)).then(j => {
+        const d = j.daily || {}, h = j.hourly || {}, at = Date.now();
+        (d.time || []).forEach((day, i) => {
+          const rain = (h.time || []).flatMap((x, n) => x.startsWith(day) ? [(h.precipitation_probability || [])[n]] : []);
+          wxCache[spot + '|' + day] = { code: d.weather_code[i], max: d.temperature_2m_max[i], min: d.temperature_2m_min[i], pop: d.precipitation_probability_max[i], mm: d.precipitation_sum[i], rain: rain.length === 24 && rain.every(x => x != null) ? rain : null, at };
+        });
+        wxSave(); schedule();
+      }).catch(() => {});
+  }
+}
+const wxIcon = w => (WX_CODES[w.code] || ['🌡️', ''])[0], wxName = w => (WX_CODES[w.code] || ['', 'Weather'])[1];
+const wxRainy = w => !!w && (w.pop != null ? w.pop >= 60 : w.mm >= 2);
+/* the hour rain becomes likely (60% or more), from `from` on */
+const rainFrom = (w, from) => { if(!w || !w.rain) return null; for(let h = Math.max(0, from); h < 24; h++) if(w.rain[h] >= 60) return h; return null; };
+function wxChip(w){
+  if(!w || w.max == null) return '';
+  const wet = w.pop != null ? (w.pop >= 30 ? ` · 💧${w.pop}%` : '') : (w.mm >= 1 ? ` · 💧${Math.round(w.mm)} mm` : '');
+  return `<span class="wx${wxRainy(w) ? ' wet' : ''}" title="${esc(wxName(w) + (w.pop != null ? ' · ' + w.pop + '% chance of rain' : ''))}">${wxIcon(w)} ${deg(w.max)}<small>/${deg(w.min)}</small>${wet}</span>`;
+}
+/* one line for On the day: the forecast, and when rain is likely to start today */
+function wxLine(t, day){
+  const w = dayWx(t, day); if(!w || w.max == null) return '';
+  const today = day === todayIso(), from = rainFrom(w, today ? new Date().getHours() : 7);
+  const bits = [`${wxIcon(w)} <b>${esc(wxName(w))}</b>`, `${deg(w.max)} / ${deg(w.min)}`];
+  if(w.pop != null) bits.push(`${w.pop}% chance of rain`); else if(w.mm >= 1) bits.push(`${Math.round(w.mm)} mm of rain`);
+  if(from != null && w.rain && w.rain[from] >= 60 && (!today || from > new Date().getHours())) bits.push(`<span class="warn">rain likely from about ${hhmm(from * 60)}</span>`);
+  else if(today && from != null) bits.push('<span class="warn">rain likely now</span>');
+  return `<p class="wxline">${bits.join(' · ')} <a class="wxsrc" href="https://open-meteo.com/" target="_blank" rel="noopener">Weather: Open-Meteo</a></p>`;
+}
+/* rain on a day with outdoor stops, and a drier day in the trip: offer to move them */
+function rainHint(t, k){
+  if(!canWrite() || !k || k < todayIso()) return '';
+  const w = dayWx(t, k); if(!wxRainy(w)) return '';
+  const out = itemsOf(t, k).filter(it => it.placeId && !it.time && !it.booked && WX_OUTDOOR.includes(kindOf(byId(it.placeId) || {})));
+  if(!out.length) return '';
+  const dry = dayKeys(t).filter(x => x !== k && x >= todayIso()).map(x => [x, dayWx(t, x)]).filter(([, v]) => v && v.pop != null && v.pop <= 30)
+    .sort((a, b) => Math.abs(daysBetween(k, a[0])) - Math.abs(daysBetween(k, b[0])))[0];
+  const names = out.map(it => byId(it.placeId).title), list = names.length > 2 ? names.slice(0, 2).join(', ') + ' and ' + (names.length - 2) + ' more' : names.join(' and ');
+  return `<div class="wxhint"><span>🌧️ ${w.pop != null ? w.pop + '% chance of rain' : 'Rain likely'}, and ${esc(list)} ${names.length === 1 ? 'is' : 'are'} outdoors.${dry ? ` ${esc(dayLabel(t, dry[0]).split(' · ')[0])} looks drier (${dry[1].pop}%).` : ' No drier day in the forecast yet.'}</span>${dry ? `<button class="btn small" type="button" data-wxmove="${esc(out.map(it => it.iid).join(','))}" data-to="${esc(dry[0])}">Move ${names.length === 1 ? 'it' : 'them'} to ${esc(dayLabel(t, dry[0]).split(' · ')[0])}</button>` : ''}</div>`;
+}
+/* for Claude's Plan day */
+function wxForPrompt(t, day){
+  const w = dayWx(t, day); if(!w || w.max == null || day < todayIso()) return '';
+  const wet = w.rain ? w.rain.map((p, h) => p >= 60 ? h : -1).filter(h => h >= 7 && h <= 21) : [];
+  return `Weather forecast: ${wxName(w)}, ${Math.round(w.max)}°C / ${Math.round(w.min)}°C${w.pop != null ? ', ' + w.pop + '% chance of rain' : ''}${wet.length ? `, rain likely ${hhmm(wet[0] * 60)}–${hhmm((wet[wet.length - 1] + 1) * 60)}` : ''}. Put outdoor places (beaches, viewpoints, parks, walks) in the drier hours if you can.\n`;
+}
+
 /* ---------- the live day ----------
    On a trip's day, On the day follows the clock: what you're at now, what's next, when to leave for it, and a warning
    when you're running late for something with a set time. Ticking Done moves it on. Times come from the day planner,
@@ -2594,7 +2677,8 @@ function renderGo(id, dayArg){
   const morning = startOf(t, day), tonight = stayOf(t, day);
   const routePlaces = [...(morning ? [morning] : []), ...placesOfDay, ...(tonight && (!morning || tonight.id !== morning.id || placesOfDay.length) ? [tonight] : [])];
   view.innerHTML = tripHead(t, 'go') + `<div class="goday">
-    <nav class="daypick" aria-label="Days">${keys.map((k, n) => `<a href="#/t/${esc(id)}/go/${esc(k)}" ${k === day ? 'aria-current="page"' : ''}>Day ${n + 1}${fromIso(k) ? `<small>${esc(fmt(k, { weekday: 'short', day: 'numeric' }))}</small>` : ''}</a>`).join('')}</nav>
+    <nav class="daypick" aria-label="Days">${keys.map((k, n) => { const w = dayWx(t, k); return `<a href="#/t/${esc(id)}/go/${esc(k)}" ${k === day ? 'aria-current="page"' : ''}>Day ${n + 1}${fromIso(k) ? `<small>${esc(fmt(k, { weekday: 'short', day: 'numeric' }))}${w ? ' ' + wxIcon(w) : ''}</small>` : ''}</a>`; }).join('')}</nav>
+    ${wxLine(t, day)}
     ${L && stops.length ? liveHTML(t, day, L) : ''}
     ${alertsBox(t)}
     ${!stops.length ? `<div class="empty"><h2>Nothing planned for ${esc(dayLabel(t, day))}</h2><p>${w ? `Add places on the <a href="#/t/${esc(id)}">Plan</a> tab.` : 'Nothing here yet.'}</p>${w && !isMaybe(t) ? `<button class="btn" type="button" data-jnew="${esc(day)}">📔 Add to journal</button>` : ''}</div>` : `
@@ -2659,6 +2743,10 @@ async function start(){
     if(!t.start){ location.hash = '#/t/' + t.id + '/edit?official=1'; return; }
     const ok = await confirmPanel('Make it a trip?', `<p style="margin:0">${esc(t.name || 'This plan')} moves from Planning to <b>Trips</b>, with its countdown, and you can add it to your calendar.</p><p class="muted small" style="margin:0">${esc(tripDates(t))}. Need different dates? Change them on Edit trip.</p>`, '✈️ Make it a trip');
     if(ok) bdoc('trips/' + t.id).update({ maybe: false }).then(() => toast('It’s a trip now. Enjoy the countdown!')).catch(() => toast('Couldn’t save')); });
+  view.addEventListener('click', async e => { const b = e.target.closest('[data-wxmove]'); if(!b) return; const t = tripById(route()[1]); if(!t) return; b.disabled = true;
+    const from = (t.items[b.dataset.wxmove.split(',')[0]] || {}).day, ids = b.dataset.wxmove.split(','), to = b.dataset.to;
+    for(const iid of ids){ const cur = tripById(t.id); await moveItem(cur, iid, to); }
+    toast(`Moved to ${dayLabel(t, to).split(' · ')[0]}`, { label: 'Undo', fn: async () => { for(const iid of ids){ const cur = tripById(t.id); await moveItem(cur, iid, from); } } }); });
   view.addEventListener('click', e => { const b = e.target.closest('[data-shortest]'); if(!b) return; const t = tripById(route()[1]); if(t){ b.disabled = true; reorderShortest(t, b.dataset.shortest); } });
   view.addEventListener('click', e => { const b = e.target.closest('[data-importbk]'); if(b){ const t = tripById(b.dataset.importbk); if(t) bookingsDialog(t); } });
   view.addEventListener('click', e => { const t = tripById(route()[1]); if(!t || route()[0] !== 't') return;
