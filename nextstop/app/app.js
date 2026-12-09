@@ -2895,6 +2895,7 @@ function syncAlerts(soon){
   }, soon ? 50 : 2500);
 }
 async function checkPush(){ try{ state.push = await window.NextStopWeb.push.state(); }catch{ state.push = 'unsupported'; } schedule(); syncAlerts(true); }
+window.addEventListener('ns:push', () => { try{ localStorage.removeItem('ns:pushSent:' + window.NextStopWeb.push.book()); }catch{} checkPush(); });   /* turned on or off from Account */
 const ALERT_HIDE = 'ns:alertsHide';
 /* the switch, on On the day: only for trips still to come or happening, and only where a phone can show notifications */
 function alertsBox(t){

@@ -562,6 +562,7 @@
       + '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="svbtn small" type="button" id="acNew">+ New trip book</button>'
       + (cur.role === 'owner' || cur.role === 'admin' ? '<button class="svbtn small" type="button" id="acRename">Rename this book</button>' : '') + '<button class="svbtn small" type="button" id="acShare">Share & members</button></div>'
       + '<h4>Save from your phone</h4><p class="svfine">Send links from TikTok, Instagram and other apps straight to Next Stop with the Share button.</p><button class="svbtn small" type="button" id="acPhone">Set up the Share button</button>'
+      + '<h4>Trip alerts on this phone</h4><div id="acPush"><p class="svfine">Checking…</p></div>'
       + '<h4>Place imports</h4><p class="svfine">' + (unlimited ? 'Your account has no import limit.' : (importsLeft != null ? 'You have ' + importsLeft + ' of your ' + weeklyLimit + ' free place imports left this week. An import is one place added with Claude from a link or screenshots, drafts, photos and retries included. Adding places by hand is always free and unlimited. It resets every Monday.' : '')) + '</p>'
       + '<button class="svbtn danger" type="button" id="acOut">Sign out</button>', 'Your account');
     m.querySelector('#acSave').onclick = async () => { const v = m.querySelector('#acName').value.trim(); if(!v) return; try{ await window.NextStopPeople.setName(v); toast('Name saved'); m.remove(); location.reload(); }catch{ toast('Couldn’t save'); } };
@@ -570,6 +571,24 @@
     const rn = m.querySelector('#acRename'); if(rn) rn.onclick = async () => { const n = prompt('New name for this trip book', cur.name || ''); if(!n) return; try{ await rpc('ns_rename_book', { book: activeBook, new_name: n }); location.reload(); }catch{ toast('Couldn’t rename'); } };
     m.querySelector('#acShare').onclick = () => { m.remove(); openShare(); };
     m.querySelector('#acPhone').onclick = () => { m.remove(); location.hash = '#/share'; };
+    /* trip alerts: here too, so they can be turned on and tested before there's a trip with dates */
+    const pbox = m.querySelector('#acPush'), P = window.NextStopWeb.push, changed = () => window.dispatchEvent(new Event('ns:push'));
+    const drawPush = async () => { let st = 'unsupported'; try{ st = await P.state(); }catch{}
+      const say = t => '<p class="svfine">' + t + '</p>';
+      pbox.innerHTML = st === 'on' ? say('🔔 On. You get a notification when it’s time to leave for a booking, and a morning brief on trip days. Choose how early on any trip’s <b>On the day</b> tab.')
+          + '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="svbtn small" type="button" id="apTest">Send a test</button><button class="svbtn small danger" type="button" id="apOff">Turn off on this phone</button></div>'
+        : st === 'off' ? say('Get a notification when it’s time to leave for a booking, and a morning brief with the weather on each trip day, even with the app closed.') + '<button class="svbtn small primary" type="button" id="apOn">Turn on</button>'
+        : st === 'install' ? say('On iPhone and iPad, add Next Stop to your Home Screen first: tap <b>Share</b>, then <b>Add to Home Screen</b>. Open it from the new icon and turn alerts on here.')
+        : st === 'denied' ? say('Notifications are blocked for Next Stop. Allow them in your browser or phone settings, then come back here.')
+        : say('This browser can’t show notifications. Try Chrome on Android, or Next Stop from the Home Screen on iPhone.');
+      const on = pbox.querySelector('#apOn'); if(on) on.onclick = async () => { on.disabled = true; on.textContent = 'Turning on…';
+        try{ await P.enable(); toast('Alerts are on for this phone'); }catch(e){ toast(e && e.code === 'denied' ? 'Notifications weren’t allowed. You can allow them in your settings.' : 'Couldn’t turn them on: ' + ((e && e.message) || 'try again')); }
+        changed(); drawPush(); };
+      const te = pbox.querySelector('#apTest'); if(te) te.onclick = async () => { te.disabled = true; te.textContent = 'Sending…';
+        try{ await P.test(location.hash); toast('Sent. It should show on this phone in a few seconds.'); }catch(e){ toast('The test didn’t go through: ' + ((e && e.message) || 'try again')); }
+        te.disabled = false; te.textContent = 'Send a test'; };
+      const of = pbox.querySelector('#apOff'); if(of) of.onclick = async () => { of.disabled = true; await P.disable().catch(() => {}); toast('Alerts are off on this phone'); changed(); drawPush(); }; };
+    drawPush();
     m.querySelector('#acOut').onclick = async () => { await Promise.race([window.NextStopWeb.push.disable().catch(() => {}), new Promise(r => setTimeout(r, 3000))]);   /* this phone stops getting your alerts */
       try{ await realFetch(AUTH + 'logout', { method: 'POST', headers: { apikey: CFG.supabaseKey, Authorization: 'Bearer ' + (session ? session.access_token : '') } }); }catch{}
       saveSession(null); clearPhotoCache(); dataStore.wipe(); try{ Object.keys(localStorage).filter(k => k.startsWith('nextstop:') || k.startsWith('ns:since') || k.startsWith('ns:outbox') || k === 'ns:boot').forEach(k => localStorage.removeItem(k)); }catch{} setTimeout(() => { location.hash = ''; location.reload(); }, 150); };
