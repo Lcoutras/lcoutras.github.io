@@ -1207,7 +1207,7 @@ function plannerTip(t, keys){
   if(!items.some(it => it.placeId && keys.includes(it.day))) return '';
   if(state.sample && items.some(it => it.placeId && !keys.includes(it.day))) return '';
   const first = keys.find(k => itemsOf(t, k).some(it => it.placeId));
-  return `<div class="tipbar" role="note"><span>🗓️ <b>Plan your days.</b> Tap ✎ on a stop to give it a time or save a booking, type plans like “Flight 9:40” or “Dinner 8pm” in a day’s box${state.sample ? ', or tap <b>✨ Plan day</b> and Claude fits the day together' : ''}. <a href="#/t/${esc(t.id)}/go/${esc(first)}">See the day’s timeline →</a></span><button class="x" type="button" id="tipX" aria-label="Close tip">×</button></div>`;
+  return `<div class="tipbar" role="note"><span>🗓️ <b>Plan your days.</b> Tap <b>+ time</b> on a stop to give it a time or save a booking, type plans like “Flight 9:40” or “Dinner 8pm” in a day’s box${state.sample ? ', or tap <b>✨ Plan day</b> and Claude fits the day together' : ''}. <a href="#/t/${esc(t.id)}/go/${esc(first)}">See the day’s timeline →</a></span><button class="x" type="button" id="tipX" aria-label="Close tip">×</button></div>`;
 }
 /* the Plan tab shows one suggestion at a time: the first that applies of [more ideas from here, split into days,
    sort into days, the planner tip]. Once there are a couple of places, the next planning step (split, then sort)
