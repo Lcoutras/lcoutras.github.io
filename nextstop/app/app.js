@@ -1341,7 +1341,7 @@ function renderTrip(id){
   const near = ideas.filter(p => matchesDest(t, p)), rest = ideas.filter(p => !matchesDest(t, p));
   view.innerHTML = tripHead(t, 'plan') + `
     ${oneHint([w && isMaybe(t) ? (() => { const where = String(t.destination || t.name || '').split(/[,&/+]| and /)[0].trim(), todo = near.filter(p => !inPlan.has(p.id) && kindOf(p) !== 'Stay' && matchesDest({ destination: where }, p)); return todo.length ? `<div class="claudebar"><span>💡 ${todo.length === 1 ? `You’ve saved another idea in ${esc(where)}: ${esc(todo[0].title || 'a place')}.` : `You’ve saved ${todo.length} more ideas in ${esc(where)}. Add the ones you like with ＋, or all of them at once.`}</span><button class="btn small sea" type="button" id="addNear" data-ids="${esc(todo.map(p => p.id).join(','))}">${todo.length === 1 ? '＋ Add it' : `＋ Add all ${todo.length}`}</button></div>` : ''; })() : '',
-    w && !keys.length && !(isMaybe(t) && !nPlaces) ? (() => { const need = tripNeeds(t); return `<div class="claudebar"><span>🗓️ No days yet: plan what you’d like to do first.${need.places ? ` That’s about ${esc(fmtM(Math.round(need.mins / 30) * 30))} of things to do, roughly ${need.days} day${need.days === 1 ? '' : 's'} at a relaxed pace.` : ''} When you know how long you’ll go, split it into days.</span><button class="btn small sea" type="button" id="splitDays">Split into days</button></div>`; })() : '',
+    w && !keys.length && nPlaces >= 2 ? daysAsk(t) : w && !keys.length && !(isMaybe(t) && !nPlaces) ? (() => { const need = tripNeeds(t); return `<div class="claudebar"><span>🗓️ No days yet: plan what you’d like to do first.${need.places ? ` That’s about ${esc(fmtM(Math.round(need.mins / 30) * 30))} of things to do, roughly ${need.days} day${need.days === 1 ? '' : 's'} at a relaxed pace.` : ''} When you know how long you’ll go, split it into days.</span><button class="btn small sea" type="button" id="splitDays">Split into days</button></div>`; })() : '',
     w && keys.length && state.sample && nPlaces >= 2 && unsched.some(it => it.placeId) ? `<div class="claudebar"><span>✨ Let Claude plan this trip’s ${nPlaces} places by region${nRegions > 1 ? ` (${nRegions} regions)` : ''}: each day stays in one region, and nearby places share a day.</span><button class="btn small sea" type="button" id="sortDays">Sort into days</button></div>` : '',
     plannerTip(t, keys)], nPlaces >= 2)}
     ${t.notes ? `<p class="note">${esc(t.notes)}</p>` : ''}
@@ -1400,10 +1400,65 @@ function renderTrip(id){
   view.querySelectorAll('[data-stay]').forEach(b => b.onclick = () => stayPicker(t, b.dataset.stay));
   const tx = $('#tipX'); if(tx) tx.onclick = () => { try{ localStorage.setItem(TIP_KEY, '1'); }catch{} $('.tipbar').remove(); };
   const sp = $('#splitDays'); if(sp) sp.onclick = () => splitIntoDays(t);
+  $$('[data-autodays]').forEach(b => b.onclick = () => autoDays(t, +b.dataset.autodays, b));
   const an = $('#addNear'); if(an) an.onclick = async () => { an.disabled = true; const ids = an.dataset.ids.split(',').filter(Boolean);
     try{ await addManyToTrip(id, ids, ''); toast(`Added ${ids.length} idea${ids.length === 1 ? '' : 's'}`); }catch{ toast('Couldn’t add them'); an.disabled = false; } };
   const sd = $('#sortDays'); if(sd) sd.onclick = () => sortIntoDays(t, sd);
   if(state.autoSort === id){ state.autoSort = null; setTimeout(() => sortIntoDays(t, sd || document.createElement('button')), 50); }
+}
+/* ---------- one step: how many days? ----------
+   Tap a number and the trip gets that many days with the places already in them: nearby places share a day, each day
+   in a sensible order, the days balanced by how long things take. Worked out on the phone, so it's instant and free.
+   Everything can be moved after, and Undo puts the list back. */
+function daysAsk(t){
+  const need = tripNeeds(t), sugg = Math.max(1, need.days || 3), top = Math.max(7, sugg);
+  const ns = [...new Set([1, 2, 3, 4, 5, 6, 7, sugg])].filter(n => n <= top).sort((a, b) => a - b);
+  return `<div class="daysask"><div><b>How many days?</b><span class="muted small">${need.places} places, about ${esc(fmtM(Math.round(need.mins / 30) * 30))} of things to do: roughly ${sugg} day${sugg === 1 ? '' : 's'} at a relaxed pace.</span></div>
+    <div class="dachips">${ns.map(n => `<button class="chip${n === sugg ? ' sugg' : ''}" type="button" data-autodays="${n}" aria-label="${n} day${n === 1 ? '' : 's'}${n === sugg ? ' (suggested)' : ''}">${n}</button>`).join('')}<button class="chip" type="button" id="splitDays">More…</button></div>
+    <p class="muted small">Nearby places go on the same day, in a sensible order. Move anything after.</p></div>`;
+}
+/* cut a route into n days: each day close to an even share of the time (things to do plus getting between them),
+   so a long drive tends to fall between two days rather than inside one */
+function cutRoute(route, n){
+  const m = route.length, dur = route.map(x => durMins(x.p.duration) ?? 90), leg = i => legMins(route[i].p, route[i + 1].p);
+  const pre = [0]; for(let i = 0; i < m; i++) pre.push(pre[i] + dur[i]);
+  const lpre = [0], xpre = [0]; for(let i = 0; i < m - 1; i++){ const l = leg(i); lpre.push(lpre[i] + l); xpre.push(xpre[i] + Math.max(0, l - 20)); }
+  const legsIn = (i, j) => j - i > 1 ? lpre[j - 1] - lpre[i] : 0, longIn = (i, j) => j - i > 1 ? xpre[j - 1] - xpre[i] : 0;   /* a drive over 20 minutes inside a day counts extra */
+  let total = pre[m] + (m > 1 ? lpre[m - 1] : 0); const target = Math.max(60, total / n);
+  const cost = (i, j) => { if(j === i) return target; const d = pre[j] - pre[i] + legsIn(i, j); return (d - target) ** 2 / target + longIn(i, j) * 3 + (d > 600 ? (d - 600) * 2 : 0); };
+  const best = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(Infinity)), from = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  best[0][0] = 0;
+  for(let k = 1; k <= n; k++) for(let j = 0; j <= m; j++) for(let i = 0; i <= j; i++){ const c = best[k - 1][i] + cost(i, j); if(c < best[k][j]){ best[k][j] = c; from[k][j] = i; } }
+  const out = []; let j = m; for(let k = n; k >= 1; k--){ const i = from[k][j]; out.unshift(route.slice(i, j)); j = i; }
+  return out;
+}
+async function autoDays(t, n, btn){
+  n = Math.max(1, Math.min(30, n || 3));
+  const entries = Object.entries(t.items || {}).filter(([, it]) => it && it.placeId && byId(it.placeId));
+  if(!entries.length) return;
+  $$('[data-autodays], #splitDays').forEach(b => { b.disabled = true; }); btn.innerHTML = '<span class="spin"></span>';
+  await Promise.race([ensureCoords(entries.map(([, it]) => byId(it.placeId))), sleep(15000)]).catch(() => {});
+  const P = entries.map(([iid, it]) => ({ iid, it, p: byId(it.placeId) }));
+  const hotels = P.filter(x => kindOf(x.p) === 'Stay'), hotel = hotels.length === 1 && hasXY(hotels[0].p) ? hotels[0] : null;
+  const go = P.filter(x => kindOf(x.p) !== 'Stay'), on = go.filter(x => hasXY(x.p)), off = go.filter(x => !hasXY(x.p));
+  const route = bestPath(hotel && hotel.p, on.map(x => x.p), hotel && hotel.p).map(p => on.find(x => x.p === p));
+  const days = cutRoute(route, n);
+  /* places with no location yet: the day already in their town, or the lightest day */
+  const load = d => d.reduce((a, x) => a + (durMins(x.p.duration) ?? 90), 0);
+  for(const x of off){ const town = titleKey(x.p.city || x.p.area || ''); let d = town && days.find(d => d.some(y => titleKey(y.p.city || y.p.area || '') === town));
+    if(!d) d = days.reduce((a, b) => load(b) < load(a) ? b : a); d.push(x); }
+  /* each day in its shortest order, the way the Plan tab checks it: from last night's hotel, back to tonight's */
+  days.forEach((d, k) => { const has = d.filter(x => hasXY(x.p)), rest = d.filter(x => !hasXY(x.p));
+    const h = hotel && hotel.p, best = bestPath(k > 0 ? h : null, has.map(x => x.p), h).map(p => has.find(x => x.p === p)); d.splice(0, d.length, ...best, ...rest); });
+  const keys = Array.from({ length: n }, (_, i) => 'd' + (i + 1));
+  const patch = {}, undo = {};
+  days.forEach((d, k) => d.forEach((x, i) => { patch[x.iid] = { day: keys[k], order: i }; undo[x.iid] = { day: x.it.day || '', order: x.it.order ?? 0 }; }));
+  const upd = { nDays: n, start: '', end: '', items: patch };
+  /* one hotel saved: it's where they sleep every night, not a stop */
+  if(hotels.length === 1){ upd.stays = Object.fromEntries(keys.map(k => [k, hotels[0].p.id])); patch[hotels[0].iid] = { __delete__: true }; undo[hotels[0].iid] = hotels[0].it; }
+  try{ await bdoc('trips/' + t.id).update(upd);
+    toast(`Planned ${n} day${n === 1 ? '' : 's'}`, { label: 'Undo', fn: () => bdoc('trips/' + t.id).update({ nDays: 0, ...(upd.stays ? { stays: Object.fromEntries(keys.map(k => [k, { __delete__: true }])) } : {}), items: undo }).catch(() => toast('Couldn’t undo')) }); }
+  catch{ toast('Couldn’t plan the days'); render(); }
 }
 function splitIntoDays(t){
   const need = tripNeeds(t), sugg = need.days || 3;

@@ -709,3 +709,11 @@ label.row:has(> input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}la
 .geodrop .georow.more .gt b{color:var(--sea)}
 .notebtn{display:block;margin:8px 2px 0;font-size:.85rem;color:var(--muted)}
 .item span.tm{min-width:8px;padding:0}
+
+/* how many days? */
+.daysask{background:var(--sunk);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin:0 0 14px;display:grid;gap:10px}
+.daysask b{display:block;font-size:1.05rem;margin-bottom:2px}
+.dachips{display:flex;flex-wrap:wrap;gap:8px}
+.dachips .chip{min-width:46px;min-height:44px;justify-content:center;font-size:1rem;font-weight:700}
+.dachips .chip.sugg{border-color:var(--accent);color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.daysask p{margin:0}
