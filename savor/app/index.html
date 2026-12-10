@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="../food-icon-180.png">
 <link rel="icon" href="../food-icon.svg" type="image/svg+xml">
 <script src="config.js?v=2"></script>
-<script src="shim.js?v=22"></script>
+<script src="shim.js?v=23"></script>
 <style>[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html,body{margin:0}body{font-size:16px}img{max-width:100%}</style>
 </head><body>
 
@@ -706,7 +706,7 @@ ol.method li::before{background:var(--accent);color:var(--accent-ink);font-famil
   <div id="sideBooks"></div>
   <button class="collection textbtn" type="button" id="sideNewColl">＋ New collection</button>
   <div class="profile"><span class="avatar" id="avatar" aria-hidden="true">✳</span><div><span id="profName">Our kitchen</span><br><small>Your family cookbook</small></div></div>
-  <div class="buildstamp" id="buildStamp">Version Nov 23, 22:16 UTC</div>
+  <div class="buildstamp" id="buildStamp">Version Dec 10, 18:06 UTC</div>
 </aside>
 <div class="mainwrap">
   <header class="top">
@@ -2251,8 +2251,10 @@ Use normal amounts for the servings. 6 to 8 steps, each under 18 words. No nutri
 }
 const newImportId = () => 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 /* Every recipe added with Claude is one "import". Calls that belong to the same recipe share an id, so a draft, the researched version and the photo search count once. */
-async function askClaude(prompt, images, importId){
+async function askClaude(prompt, images, importId, shareUrl){
   const opts = { modelTier:'default', web: !!state.webResearch, importId: importId || newImportId() };
+  /* a public link nobody has added a caption or screenshots to: the answer can be shared, so the next person gets it at once */
+  if(shareUrl && opts.web && !(images && images.length)){ const k = linkKey(shareUrl); if(k) opts.shareKey = k; }
   if(images && images.length && state.imgOK) opts.images = images.slice(0, state.imgMax);
   try{ return await state.sample.json(prompt, opts); }
   catch(e){ if(e && e.code==='rate_limited'){ await sleep(20000); return await state.sample.json(prompt, opts); } throw e; }
@@ -2374,7 +2376,7 @@ async function fillLater(id, seed){
     if(hit){ const f = reuseFields(hit); delete f.author; await up({ ...f, notes: f.notes, fillStatus: 'done', fillError: '', reusedFrom: hit.title || '' }); filling.delete(id); return; }
     await up({ fillStatus: 'working', fillClaim: Date.now(), fillError: '' });
     const imp = newImportId();
-    const full = askClaude(recipePrompt(url, cap, 0, 0, dish), [], imp); full.catch(() => {});
+    const full = askClaude(recipePrompt(url, cap, 0, 0, dish), [], imp, !cap.trim() ? url : ''); full.catch(() => {});
     const early = !researchOnly && canFindPhotos() && url && state.assets ? window.RecipeBoxWeb.findPhotos(photoPages({ sourceUrl: url }), dish, imp).catch(() => []) : null;
     const photoFrom = async list => { if(!list || !list.length || !state.assets) return;
       const cur = byId(id); if(cur && cur.photoId && cur.photoId !== ourPhoto) return;   /* the person added their own */
@@ -2925,7 +2927,7 @@ function renderEditor(id){
       ? window.RecipeBoxWeb.findPhotos(photoPages({ sourceUrl: d.sourceUrl }), d._dish, d._imp).catch(() => []) : null;
     try{
       const blobs = shots.map(s=>s.blob);
-      const full = askClaude(prompt, blobs, d._imp); full.catch(() => {}); d._full = full; d._fullDone = false;
+      const full = askClaude(prompt, blobs, d._imp, !(d._caption||'').trim() ? d.sourceUrl : ''); full.catch(() => {}); d._full = full; d._fullDone = false;
       let out, isDraft = false;
       if(state.webResearch){
         /* a quick draft (a few seconds) while the researched recipe is still being written */
