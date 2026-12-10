@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Next Stop: every place you want to go, saved and planned</title>
+<meta name="description" content="Paste a link from TikTok, Instagram, YouTube or any website and Next Stop works out where it is and saves the details. Then drag your ideas into the days of a trip. Free to try.">
+<meta name="theme-color" content="#17384f">
+<meta property="og:title" content="Next Stop: every place you want to go, saved and planned">
+<meta property="og:description" content="Paste a link. Get the place, the price, the tips. Turn your saved ideas into a day-by-day trip and plan it together.">
+<meta property="og:type" content="website">
+<link rel="icon" href="travel-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="travel-icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;700&family=Fraunces:opsz,wght@9..144,700;9..144,800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f6f3ee;--surface:#fff;--sunk:#ece7df;--ink:#17384f;--muted:#5d6b77;--line:#ddd5c9;--accent:#d9583b;--accent-ink:#fff;--sea:#1f6f78;--sun:#f2b84b;--shadow:0 14px 40px rgba(23,56,79,.16)}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1c25;--surface:#16262f;--sunk:#12212a;--ink:#eef3f5;--muted:#9db0bb;--line:#27404d;--accent:#f07a5c;--accent-ink:#1b0d08;--sea:#6cc3c3;--shadow:0 14px 40px rgba(0,0,0,.45)}}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:'Outfit',system-ui,-apple-system,Segoe UI,sans-serif;line-height:1.55;-webkit-font-smoothing:antialiased}
+h1,h2,h3{font-family:'Fraunces',Georgia,serif;line-height:1.12;margin:0}
+a{color:var(--sea)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 max(20px,env(safe-area-inset-left,0px))}
+nav{display:flex;align-items:center;gap:10px;padding:18px 0}
+.logo{font-family:'Fraunces',Georgia,serif;font-weight:800;font-size:1.6rem;margin-right:auto;text-decoration:none;color:var(--ink);letter-spacing:-.02em}.logo b{color:var(--accent)}
+.btn{display:inline-block;border-radius:999px;padding:13px 22px;font-weight:700;text-decoration:none;border:1px solid var(--line);color:var(--ink);background:var(--surface)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.small{padding:9px 16px;font-size:.9rem}
+.hero{display:grid;grid-template-columns:1.1fr .9fr;gap:40px;align-items:center;padding:30px 0 56px}
+.eyebrow{display:inline-block;background:var(--sunk);color:var(--sea);font-weight:700;font-size:.8rem;letter-spacing:.06em;text-transform:uppercase;padding:6px 12px;border-radius:999px;margin-bottom:16px}
+.hero h1{font-size:clamp(2.3rem,5.6vw,3.8rem);font-weight:800;letter-spacing:-.02em}
+.hero h1 em{font-style:normal;color:var(--accent)}
+.lead{font-size:1.15rem;color:var(--muted);margin:18px 0 26px;max-width:34em}
+.ctas{display:flex;gap:12px;flex-wrap:wrap}
+.fine{font-size:.85rem;color:var(--muted);margin-top:14px}
+.phone{width:min(300px,80vw);margin:0 auto;background:var(--surface);border:10px solid #13222c;border-radius:38px;box-shadow:var(--shadow);overflow:hidden;position:relative;padding-bottom:70px}
+.phone .bar{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 8px}
+.phone .bar b{font-family:'Fraunces',Georgia,serif;font-size:1.2rem}.phone .bar b i{font-style:normal;color:var(--accent)}
+.phone .pill{background:var(--accent);color:#fff;font-size:.7rem;font-weight:700;border-radius:999px;padding:6px 10px}
+.paste{margin:6px 14px 10px;border:1px dashed var(--line);border-radius:12px;padding:10px 12px;font-size:.78rem;color:var(--muted);background:var(--sunk)}
+.paste span{color:var(--ink);font-weight:700}
+.pc{margin:0 14px 10px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface)}
+.pc .ph{height:80px;display:grid;place-items:center;font-size:2.2rem}
+.pc .tx{padding:8px 10px}.pc .tx b{display:block;font-size:.88rem}.pc .tx small{color:var(--muted);font-size:.72rem}
+.t1{background:linear-gradient(135deg,#6cc3c3,#1f6f78)}.t2{background:linear-gradient(135deg,#f2b84b,#d9583b)}
+.tag{display:inline-block;font-size:.65rem;border:1px solid var(--line);border-radius:999px;padding:1px 7px;margin:4px 3px 0 0;color:var(--muted)}
+.draft{position:absolute;left:12px;right:12px;bottom:12px;background:var(--ink);color:var(--bg);border-radius:14px;padding:10px 12px;font-size:.75rem;box-shadow:var(--shadow)}
+.draft b{color:var(--sun)}
+section{padding:52px 0}
+section h2{font-size:clamp(1.7rem,3.6vw,2.4rem);margin-bottom:10px;font-weight:800}
+.sub{color:var(--muted);max-width:40em;margin:0 0 30px;font-size:1.05rem}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;counter-reset:s}
+.step{background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:22px;counter-increment:s}
+.step:before{content:counter(s);display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--accent);color:#fff;font-weight:700;margin-bottom:12px}
+.step h3{font-size:1.2rem;margin-bottom:6px}.step p{margin:0;color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.feat{background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:20px}
+.feat .ic{font-size:1.7rem}.feat h3{font-size:1.1rem;margin:8px 0 4px}.feat p{margin:0;color:var(--muted);font-size:.95rem}
+.band{background:var(--sunk);border-radius:28px;padding:34px;display:grid;grid-template-columns:1fr 1fr;gap:30px}
+.band ul{margin:0;padding-left:1.1em}.band li{margin:8px 0}
+.note{background:var(--surface);border:1px solid var(--line);border-left:5px solid var(--sun);border-radius:14px;padding:16px 18px;color:var(--muted)}
+details{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 18px;margin:10px 0}
+summary{cursor:pointer;font-weight:700}details p{margin:10px 0 0;color:var(--muted)}
+.cta{text-align:center;background:var(--ink);color:#f4efe6;border-radius:30px;padding:48px 24px;position:relative;overflow:hidden}
+@media (prefers-color-scheme:dark){.cta{background:#1d3b4c}}
+.cta h2{color:inherit}.cta p{opacity:.9;margin:10px auto 22px;max-width:30em}
+.cta .btn{background:var(--accent);color:#fff;border-color:var(--accent)}
+footer{padding:30px 0 50px;color:var(--muted);font-size:.85rem;text-align:center}
+@media (max-width:820px){.hero{grid-template-columns:1fr;padding-top:6px}.steps,.grid{grid-template-columns:1fr}.band{grid-template-columns:1fr;padding:24px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav><a class="logo" href="./">next stop<b>➚</b></a><a class="btn small" href="#how">How it works</a><a class="btn small" href="app/">Sign in</a></nav>
+
+  <header class="hero">
+    <div>
+      <span class="eyebrow">Free to try · works in your phone's browser</span>
+      <h1>Every place you want to go, <em>saved and planned.</em></h1>
+      <p class="lead">Saw a hidden beach on TikTok or a ramen bar on Instagram? Paste the link and Next Stop works out where it is: the real name, what it costs, when to go, what to book. When it's time to travel, drag your ideas into the days of a trip.</p>
+      <div class="ctas"><a class="btn primary" href="app/?signup=1">Create a free account</a><a class="btn" href="#how">See how it works</a></div>
+      <p class="fine">Sign in with Google, Apple or your email. 10 free place imports a week. Nothing to install.</p>
+    </div>
+    <div class="phone" aria-hidden="true">
+      <div class="bar"><b>next stop<i>➚</i></b><span class="pill">＋ Save a place</span></div>
+      <div class="paste">Link: <span>tiktok.com/@…/video/…</span><br>What is it: <span>that cliff beach in Lagos</span></div>
+      <div class="pc"><div class="ph t1">🏖️</div><div class="tx"><b>Praia do Camilo</b><small>Lagos, Algarve, Portugal · Free · 2–3 hours</small><br><span class="tag">Go before 10am</span><span class="tag">200 steps down</span></div></div>
+      <div class="pc"><div class="ph t2">🍽️</div><div class="tx"><b>Time Out Market</b><small>Lisbon, Portugal · $$ · 1–2 hours</small></div></div>
+      <div class="draft"><b>Found it.</b> Checking prices and opening hours…</div>
+    </div>
+  </header>
+
+  <section id="how">
+    <h2>From a video to a plan in three steps</h2>
+    <p class="sub">No more screenshots piling up in your camera roll and forgotten.</p>
+    <div class="steps">
+      <div class="step"><h3>Paste the link</h3><p>Copy the link to any post, video or article. If it's a TikTok or Instagram post, add a few words about what it is, or a screenshot of the caption.</p></div>
+      <div class="step"><h3>Next Stop fills it in</h3><p>A first draft in seconds, then a version checked against real sources: the exact place, the price, the hours, what to book ahead, and a good photo.</p></div>
+      <div class="step"><h3>Plan the trip</h3><p>Make a trip, drag your ideas into its days, and let Claude group what's near what. On the day, follow your stops one at a time with directions.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Made for people who save too many places</h2>
+    <p class="sub">The things that make it better than a notes app or a folder of saved posts.</p>
+    <div class="grid">
+      <div class="feat"><div class="ic">🗺️</div><h3>Your ideas by country</h3><p>See everything you've saved for Japan, or every beach, or everything you haven't been to yet.</p></div>
+      <div class="feat"><div class="ic">✨</div><h3>Sort into days</h3><p>Claude groups the places in your trip by what's close together, with sensible start times. You approve the plan before anything moves.</p></div>
+      <div class="feat"><div class="ic">🎒</div><h3>Packing list</h3><p>A list made for where you're going, the season and what you've planned, which everyone on the trip can tick off.</p></div>
+      <div class="feat"><div class="ic">📍</div><h3>On the day</h3><p>One stop at a time, with tips, booking notes and directions, and a screen that stays on.</p></div>
+      <div class="feat"><div class="ic">🎟️</div><h3>Don't miss the booking</h3><p>Places that need tickets or a reservation are flagged, so you book before the trip, not at the door.</p></div>
+      <div class="feat"><div class="ic">👫</div><h3>Plan together</h3><p>Invite your travel crew. Everyone saves ideas into the same board and sees the plan change live.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="band">
+      <div><h2>Your trips stay yours</h2><p class="sub" style="margin-bottom:0">Each person signs in with their own account. Your trip book is private to you and the people you invite, and you decide who can add and plan and who can only look.</p></div>
+      <div><ul>
+        <li><b>Contributors</b> can save places and plan trips.</li>
+        <li><b>Viewers</b> can see the plan, nothing more. Good for the grandparents.</li>
+        <li><b>Invite links</b> expire and you can turn them off any time.</li>
+        <li>Already use Savor? The same login works here.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Add it to your home screen</h2>
+    <p class="sub">Next Stop runs in your browser, so there's nothing to download. Pinning it gives it its own icon, like an app.</p>
+    <div class="grid" style="grid-template-columns:repeat(2,1fr)">
+      <div class="feat"><h3>iPhone</h3><p>Open Next Stop in <b>Safari</b>, tap <b>Share</b>, then <b>Add to Home Screen</b>. You'll need to sign in once more inside the new icon.</p></div>
+      <div class="feat"><h3>Android</h3><p>Open Next Stop in <b>Chrome</b>, tap the <b>⋮ menu</b>, then <b>Install app</b> or <b>Add to Home screen</b>.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Good to know while we're testing</h2>
+    <div class="note">
+      <p style="margin-top:0"><b>This is an early test, and your feedback is the point.</b> If something is confusing, slow or broken, tell the person who sent you this link.</p>
+      <ul style="margin-bottom:0">
+        <li>Each free account can import up to <b>10 places a week</b> with Claude, from a link or screenshots. It resets every Monday. Typing places in yourself is always free and unlimited.</li>
+        <li>TikTok, Instagram and Facebook don't let outsiders read their posts, so Next Stop works from what you type and your screenshots, then looks the place up. Give it a quick check, especially prices and opening hours, before you go.</li>
+        <li>Next Stop is run by one person as a small test. Your places aren't shown to anyone else in the app, but the person running it can technically reach the database, so please don't store anything sensitive like passport numbers.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section>
+    <h2>Questions</h2>
+    <details><summary>Does it cost anything?</summary><p>Not during this test. Every account gets <b>10 place imports a week</b>. An import is one place added with Claude, and the draft, the checked version and the photo all count as one. Sorting a trip into days and packing lists use a separate daily allowance. Typing places in, planning and sharing are unlimited.</p></details>
+    <details><summary>Which sign-in options are there?</summary><p>Email and password, Google, or Apple. If you already use Savor, sign in with the same account.</p></details>
+    <details><summary>How do I get my travel crew in?</summary><p>Tap <b>Share</b>, choose Contributor or Viewer, and send the invite link. They create their own free account and join your trip book.</p></details>
+    <details><summary>Does it book anything for me?</summary><p>No. It tells you what needs booking and links to the official site, and you book it yourself.</p></details>
+    <details><summary>How do I remove my account or places?</summary><p>Delete any place or trip from its page. To have your whole account removed, tell the person who invited you.</p></details>
+  </section>
+
+  <section>
+    <div class="cta">
+      <h2>Where to next?</h2>
+      <p>It takes a minute to make an account. Paste the first place you've been meaning to go and see what you get.</p>
+      <a class="btn" href="app/?signup=1">Create your free account</a>
+    </div>
+  </section>
+  <footer>Next Stop · an early test, made with care · <a href="app/">Sign in</a> · <a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a> · a sibling of <a href="../savor/">Savor</a></footer>
+</div>
+</body>
+</html>
