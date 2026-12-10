@@ -717,3 +717,17 @@ label.row:has(> input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}la
 .dachips .chip{min-width:46px;min-height:44px;justify-content:center;font-size:1rem;font-weight:700}
 .dachips .chip.sugg{border-color:var(--accent);color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
 .daysask p{margin:0}
+
+/* when can I go? */
+.gocard h3{margin:0 0 4px}
+.gorow{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}.gorow .f{margin:0}.gorow .grow{flex:1 1 140px;min-width:0}.gorow .sm{flex:0 0 90px}
+.goform{display:grid;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.goans{font-family:Fraunces,Georgia,serif;font-size:1.45rem;line-height:1.25;margin:4px 0 8px}
+.gobar{height:10px;border-radius:99px;background:var(--sunk);overflow:hidden;margin:6px 0}.gobar span{display:block;height:100%;background:var(--sea);border-radius:99px}
+.gocost{display:grid;gap:2px;margin:6px 0}.gocost b{font-family:Fraunces,Georgia,serif;font-size:1.6rem;line-height:1.15}.gocost small{color:var(--muted)}
+.gocost.small{margin:14px 0 4px;padding-top:12px;border-top:1px solid var(--line)}.gocost.small b{font-size:1.1rem}
+.gobreak summary{cursor:pointer;color:var(--sea);font-weight:600;font-size:.92rem;padding:4px 0}
+.gobreak ul{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:8px}
+.gobreak li{display:grid;grid-template-columns:1fr auto;gap:0 10px}.gobreak li small{grid-column:1;color:var(--muted);font-size:.8rem}.gobreak li b{grid-row:1/3;grid-column:2;align-self:center}
+.gomini{color:var(--sea);font-weight:600}
+.duebox h3{margin:0}.duebox .costrow .btn{margin-left:6px}

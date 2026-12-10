@@ -1182,8 +1182,10 @@ function planCard(t){
   const need = tripNeeds(t), cov = tripCover(t), days = dayKeys(t).length;
   return `<a class="tripcard plancard" href="#/t/${esc(t.id)}"><div class="band" style="--h:${hue(t.destination || t.name)}">${cov ? `<img src="/_blob/${esc(cov)}" alt="">` : ''}<b>${esc(t.name || 'Plan')}</b></div>
     <div class="tb"><span>${esc(t.destination && t.destination !== t.name ? t.destination : '')}</span><span class="muted small">${need.places ? `${need.places} idea${need.places === 1 ? '' : 's'} · about ${esc(fmtM(Math.max(30, Math.round(need.mins / 30) * 30)))}` : 'No ideas yet'}</span>
-    <span class="row small" style="justify-content:space-between"><span class="muted">${days ? `${days} day${days === 1 ? '' : 's'} planned` : need.days ? `Roughly ${need.days} day${need.days === 1 ? '' : 's'}` : ''}</span><span class="muted">${t.start ? esc(fmt(t.start, { month: 'short', day: 'numeric' })) : ''}</span></span></div></a>`;
+    <span class="row small" style="justify-content:space-between"><span class="muted">${days ? `${days} day${days === 1 ? '' : 's'} planned` : need.days ? `Roughly ${need.days} day${need.days === 1 ? '' : 's'}` : ''}</span><span class="muted">${t.start ? esc(fmt(t.start, { month: 'short', day: 'numeric' })) : ''}</span></span>${goMini(t)}</div></a>`;
 }
+const goMini = t => { const C = costOf(t, null); if(!C) return ''; const P = goPlan(t);
+  return `<span class="small gomini">💰 About ${esc(money(round10(C.share), C.cur))}${C.people > 1 ? ' each' : ''}${P && P.first && !P.by ? ` · go from ${esc(goMonth(P.first))}` : ''}</span>`; };
 function placeNames(){
   const seen = new Map(), add = (x, n) => { x = String(x || '').trim(); if(x.length > 1) seen.set(x, (seen.get(x) || 0) + n); };
   const reg = regionsById(state.places);
@@ -1246,7 +1248,7 @@ function renderTrips(){
    stays out of the menu, on a plan: it's the one thing to do there. */
 function tripHead(t, sub){
   const cd = countdown(t), npack = Object.values(t.packing || {}).filter(Boolean), done = npack.filter(x => x.checked).length;
-  const spentList = costList(t).filter(c => !c.settle), nCost = spentList.length, spentOn = spentList.reduce((a, c) => a + c.amount, 0), nJournal = journalList(t).length;
+  const spentList = costList(t).filter(c => !c.settle && !c.unpaid), nCost = spentList.length, spentOn = spentList.reduce((a, c) => a + c.amount, 0), nJournal = journalList(t).length;
   const w = canWrite(), maybe = isMaybe(t), keys = dayKeys(t), nPlaced = Object.values(t.items || {}).filter(it => it && it.placeId && keys.includes(it.day)).length;
   const acts = [
     w ? `<button type="button" role="menuitem" data-sharetrip="${esc(t.id)}">🔗 Share a link</button>` : '',
@@ -1261,9 +1263,9 @@ function tripHead(t, sub){
   return `<div class="triptop"><a class="back" href="${maybe ? '#/plan' : '#/trips'}" aria-label="Back to Trips">←</a>
     <div class="tt">${maybe ? '<span class="maybetag">Planning · not a trip yet</span>' : ''}<h1>${esc(t.name || 'Trip')}</h1><div class="muted small">${esc([t.destination, tripDates(t)].filter(Boolean).join(' · '))}${cd ? ` · <span class="countdown">${esc(cd)}</span>` : ''}</div></div>
     ${acts.length ? `<div class="menuwrap"><button class="more" type="button" data-menu aria-haspopup="menu" aria-expanded="false" aria-label="Trip options" title="Trip options">⋯</button><div class="popmenu" role="menu" hidden>${acts.join('')}</div></div>` : ''}</div>
-  ${maybe && w ? `<div class="row" style="margin:-4px 0 10px"><button class="btn small primary" type="button" data-official="${esc(t.id)}">✈️ Make it a trip</button></div>` : ''}
+  ${maybe && w ? (gp => `<div class="row" style="margin:-4px 0 10px"><button class="btn small primary" type="button" data-official="${esc(t.id)}"${gp && gp.first ? ` data-go="${esc(iso(gp.first))}"` : ''}>✈️ Make it a trip${gp && gp.first && iso(gp.first) !== todayIso() ? ` from ${esc(goMonth(gp.first))}` : ''}</button></div>`)(t.start ? null : goPlan(t)) : ''}
   ${sub !== 'go' && !maybe ? liveStrip(t) : ''}${sub !== 'journal' && !maybe ? recapStrip(t) : ''}
-  <nav class="subtabs" aria-label="Trip sections">${tab('plan', `#/t/${esc(t.id)}`, maybe && noDays(t) ? 'Ideas' : 'Plan')}${maybe && noDays(t) ? '' : tab('go', `#/t/${esc(t.id)}/go`, 'On the day')}${maybe && !npack.length ? '' : tab('pack', `#/t/${esc(t.id)}/pack`, `Packing${npack.length ? ' ' + done + '/' + npack.length : ''}${sub !== 'pack' && w && !tripStarted(t) && packHints(t).list.some(h => h.why.some(y => /^(Rain|Snow|Highs|Lows|Below)/.test(y))) ? '<span class="newdot" title="Suggestions for the weather"></span>' : ''}`)}${maybe && !nCost ? '' : tab('costs', `#/t/${esc(t.id)}/costs`, `Costs${nCost ? ' ' + esc(money(spentOn, t.currency || guessCurrency(t))) : ''}`)}${tab('map', `#/t/${esc(t.id)}/map`, 'Map')}${maybe ? '' : tab('journal', `#/t/${esc(t.id)}/journal`, `Journal${nJournal ? ' ' + nJournal : ''}`)}</nav>`;
+  <nav class="subtabs" aria-label="Trip sections">${tab('plan', `#/t/${esc(t.id)}`, maybe && noDays(t) ? 'Ideas' : 'Plan')}${maybe && noDays(t) ? '' : tab('go', `#/t/${esc(t.id)}/go`, 'On the day')}${maybe && !npack.length ? '' : tab('pack', `#/t/${esc(t.id)}/pack`, `Packing${npack.length ? ' ' + done + '/' + npack.length : ''}${sub !== 'pack' && w && !tripStarted(t) && packHints(t).list.some(h => h.why.some(y => /^(Rain|Snow|Highs|Lows|Below)/.test(y))) ? '<span class="newdot" title="Suggestions for the weather"></span>' : ''}`)}${tab('costs', `#/t/${esc(t.id)}/costs`, `Costs${nCost ? ' ' + esc(money(spentOn, tripCur(t))) : ''}`)}${tab('map', `#/t/${esc(t.id)}/map`, 'Map')}${maybe ? '' : tab('journal', `#/t/${esc(t.id)}/journal`, `Journal${nJournal ? ' ' + nJournal : ''}`)}</nav>`;
 }
 const notFoundTrip = () => { view.innerHTML = '<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div><p class="status">This trip isn’t here anymore.</p>'; };
 function matchesDest(t, p){
@@ -2042,6 +2044,8 @@ function renderCompare(arg){
     ${row('Getting around', S.map(st => !st.keys.length ? later : st.travel ? `~${esc(fmtM(st.travel < 60 ? st.travel : Math.round(st.travel / 15) * 15))} in all${st.longest ? `<br><small>Longest: ${esc(fmtM(st.longest.tr.mins))} ${st.longest.tr.mode === 'walk' ? 'walk' : 'drive'} on Day ${st.longest.day}</small>` : ''}` : '–'))}
     ${row('To book', S.map(st => st.needBook || st.booked ? [st.needBook ? `${st.needBook} to book ahead` : '', st.booked ? `${st.booked} booked` : ''].filter(Boolean).join('<br>') : 'Nothing to book'))}
     ${row('Spend', S.map(st => st.priced ? `${st.hi ? `≈ ${usd(st.lo)}–${usd(st.hi)}` : 'Free'} per person<br><small>for ${st.priced} place${st.priced === 1 ? '' : 's'} with a price</small>` : '–'))}
+    ${trips.some(t => t.budget) ? row('💰 Cost', trips.map(t => { const C = costOf(t, t.start ? fromIso(t.start).getMonth() : null), P = goPlan(t);
+      return C ? `About ${esc(money(round10(C.total), C.cur))}${C.people > 1 ? `<br><small>${esc(money(round10(C.share), C.cur))} each</small>` : ''}${P && P.by ? `<br><small>${P.by.ok ? 'You’ll have it in time' : 'Short at your rate'}</small>` : P && P.first ? `<br><small>You can go from ${esc(goMonth(P.first))}</small>` : ''}` : '–<br><small>No estimate yet: see Costs</small>'; })) : ''}
     ${row('Hotels', S.map(st => !st.keys.length ? later : `${st.nights} of ${st.keys.length} night${st.keys.length === 1 ? '' : 's'} set`))}
     ${row('Timing problems', S.map(st => !st.keys.length ? later : st.warns ? `⚠️ ${st.warns}` : 'None'))}
     ${ai ? row('✨ Good for', trips.map(t => esc((ai.trips[t.id] || {}).goodFor || '–')), 'ai') + row('✨ Watch out', trips.map(t => esc((ai.trips[t.id] || {}).watchOut || '–')), 'ai') + row('✨ Timing', trips.map(t => esc((ai.trips[t.id] || {}).timing || '–')), 'ai') : ''}
@@ -2075,14 +2079,16 @@ Return ONLY JSON: {"trips": {"<trip id>": {"goodFor": "under 20 words", "watchOu
 function renderTripEdit(id){
   const t = tripById(id); if(!t) return notFoundTrip();
   if(!canWrite()){ location.hash = '#/t/' + id; return; }
+  const goP = !t.start && /official=1/.test(location.hash) ? (/[?&]go=(\d{4}-\d{2}-\d{2})/.exec(location.hash) || [])[1] || '' : '';
+  const goEnd = goP ? (d => { d.setDate(d.getDate() + tripLen(t).days - 1); return iso(d); })(fromIso(goP)) : '';
   view.innerHTML = `<div class="backbar"><a class="btn small" href="#/t/${esc(id)}">← Back to the trip</a></div>
   <form class="box newtrip editor" id="te" novalidate><h1>${isMaybe(t) ? 'Edit plan' : 'Edit trip'}</h1>
     <div class="formgrid"><label class="f"><span>Trip name</span><input class="inp" id="tName" value="${esc(t.name || '')}" maxlength="80"></label>
       <label class="f"><span>Where to</span><input class="inp" id="tDest" value="${esc(t.destination || '')}" maxlength="120"></label></div>
-    <div class="formgrid"><label class="f"><span>First day</span><input class="inp" id="tStart" type="date" value="${esc(t.start || '')}"></label><label class="f"><span>Last day</span><input class="inp" id="tEnd" type="date" value="${esc(t.end || '')}"></label>
+    <div class="formgrid"><label class="f"><span>First day</span><input class="inp" id="tStart" type="date" value="${esc(t.start || goP)}"></label><label class="f"><span>Last day</span><input class="inp" id="tEnd" type="date" value="${esc(t.end || goEnd)}"></label>
       <label class="f"><span>No dates? Number of days (empty for none yet)</span><input class="inp" id="tDays" type="number" min="1" max="30" placeholder="No days yet" value="${t.nDays === 0 || t.nDays === '0' ? '' : esc(t.nDays || 3)}"></label></div>
     <label class="row small" style="gap:8px"><input type="checkbox" id="tMaybe" ${isMaybe(t) && !/official=1/.test(location.hash) ? 'checked' : ''}> Keep it in Planning: not a trip yet (no countdown or calendar)</label>
-    ${/official=1/.test(location.hash) ? '<p class="note" style="margin:0">Add the dates if you know them, then Save to make it a trip. You can also save without dates.</p>' : ''}
+    ${/official=1/.test(location.hash) ? `<p class="note" style="margin:0">${goP ? 'These are the first dates you’ll have the money for. Change them if you like, then Save to make it a trip.' : 'Add the dates if you know them, then Save to make it a trip. You can also save without dates.'}</p>` : ''}
     <label class="f"><span>Trip notes (shown at the top of the plan)</span><textarea class="inp" id="tNotes" placeholder="Flights, where you’re staying, confirmation numbers…">${esc(t.notes || '')}</textarea></label>
     <p class="muted small">If you change the dates, each day’s plans move with it: what was on Day 1 stays on Day 1.</p>
     <div class="row"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" id="tDup">Make a copy</button><button class="btn danger" type="button" id="tDel" style="margin-left:auto">Delete trip</button></div>
@@ -2184,7 +2190,7 @@ function recapHTML(t){
     r.km >= 1 ? stat('~' + (r.km < 10 ? r.km.toFixed(1) : Math.round(r.km).toLocaleString()) + ' km', 'getting around') : '',
     r.countries.size > 1 ? stat(String(r.countries.size), 'countries') : r.towns.size > 1 ? stat(String(r.towns.size), 'towns & cities') : '',
     r.photos ? stat(String(r.photos), r.photos === 1 ? 'photo' : 'photos') : '',
-    r.spent ? stat(money(r.spent, t.currency || guessCurrency(t)), 'spent') : ''].filter(Boolean);
+    r.spent ? stat(money(r.spent, tripCur(t)), 'spent') : ''].filter(Boolean);
   const cut = (x, n) => { x = String(x).replace(/\s+/g, ' ').trim(); return x.length > n ? x.slice(0, n).replace(/\s+\S*$/, '') + '…' : x; };
   const rows = r.days.filter(d => d.places.length || d.nEnt).map(d => {
     const pic = d.photo ? `<img src="/_blob/${esc(d.photo)}" alt="" loading="lazy">` : d.places[0] ? miniHTML(d.places[0]) : '<i aria-hidden="true">📔</i>';
@@ -2488,7 +2494,7 @@ Return ONLY JSON: {"items": [{"text": "short item name", "cat": one of ${PACK_CA
    says who paid and who it's for (everyone, unless you pick). The page works out each person's share, and the fewest
    payments that settle everything; "Settle up" records a payment, which evens the balances. Costs are private to the
    book: they aren't in a trip's share link or in copies. */
-const COST_CATS = [['Stay', '🛏️'], ['Transport', '🚆'], ['Food & drink', '🍽️'], ['Activities', '🎟️'], ['Shopping', '🛍️'], ['Other', '💳']];
+const COST_CATS = [['Flights', '✈️'], ['Stay', '🛏️'], ['Transport', '🚆'], ['Food & drink', '🍽️'], ['Activities', '🎟️'], ['Shopping', '🛍️'], ['Other', '💳']];
 const CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'NZD', 'JPY', 'MXN', 'CHF', 'SEK', 'NOK', 'DKK', 'ISK', 'CZK', 'PLN', 'HUF', 'TRY', 'MAD', 'AED', 'THB', 'INR', 'SGD', 'HKD', 'KRW', 'CNY', 'ZAR', 'BRL', 'ARS', 'COP', 'PEN'];
 const EURO = /\b(portugal|spain|france|italy|germany|austria|belgium|netherlands|ireland|greece|finland|croatia|slovenia|slovakia|estonia|latvia|lithuania|luxembourg|malta|cyprus|montenegro|kosovo)\b/i;
 function guessCurrency(t){
@@ -2498,13 +2504,15 @@ function guessCurrency(t){
   const hit = by.find(([re]) => re.test(where)); if(hit) return hit[1];
   return /-US$/i.test(navigator.language || '') ? 'USD' : /-GB$/i.test(navigator.language || '') ? 'GBP' : 'USD';
 }
+/* a trip's costs are in one currency: the one picked, or the estimate's, or a guess from where it is */
+const tripCur = t => t.currency || (t.budget && t.budget.cur) || guessCurrency(t);
 const costList = t => Object.entries(t.costs || {}).filter(([, c]) => c && isFinite(c.amount) && c.amount > 0).map(([cid, c]) => ({ cid, ...c }));
 /* who a cost is for: the people it names who are still on the trip, or everyone */
 const costFor = (t, c) => { const all = Object.keys(t.people || {}); const s = (c.split || []).filter(p => all.includes(p)); return s.length ? s : all; };
 /* each person's balance in cents: what they paid, less their share (shares split to the cent, the odd cents to the first people) */
 function balances(t){
   const bal = {}; for(const p of Object.keys(t.people || {})) bal[p] = { paid: 0, share: 0 };
-  for(const c of costList(t)){ const cents = Math.round(c.amount * 100), who = costFor(t, c); if(!who.length) continue;
+  for(const c of costList(t)){ if(c.unpaid) continue; const cents = Math.round(c.amount * 100), who = costFor(t, c); if(!who.length) continue;
     if(bal[c.paidBy]) bal[c.paidBy].paid += cents;
     const each = Math.floor(cents / who.length); let odd = cents - each * who.length;
     for(const p of who){ bal[p].share += each + (odd > 0 ? 1 : 0); odd--; } }
@@ -2527,18 +2535,22 @@ async function bookMembers(){
 const myName = () => { const me = window.NextStopWeb.signedInAs ? window.NextStopWeb.signedInAs() : {}; return (me && me.name) || state.names[state.me] || 'Me'; };
 function renderCosts(id){
   const t = tripById(id); if(!t) return notFoundTrip();
-  const w = canWrite(), cur = t.currency || guessCurrency(t), people = Object.keys(t.people || {}), list = costList(t);
-  const spent = list.filter(c => !c.settle), total = spent.reduce((a, c) => a + c.amount, 0);
+  const w = canWrite(), cur = tripCur(t), people = Object.keys(t.people || {}), list = costList(t);
+  const spent = list.filter(c => !c.settle && !c.unpaid), total = spent.reduce((a, c) => a + c.amount, 0), maybe = isMaybe(t);
   const bal = balances(t), owes = settlements(bal), keys = dayKeys(t);
   const catOf = c => COST_CATS.find(([k]) => k === c.cat) || COST_CATS[COST_CATS.length - 1];
   const dayOf = c => keys.includes(c.day) ? c.day : '';
-  const groups = ['', ...keys].map(k => [k, list.filter(c => dayOf(c) === k).sort((a, b) => (a.at || 0) - (b.at || 0))]).filter(([, l]) => l.length);
+  const groups = ['', ...keys].map(k => [k, list.filter(c => !c.unpaid && dayOf(c) === k).sort((a, b) => (a.at || 0) - (b.at || 0))]).filter(([, l]) => l.length);
   const byCat = COST_CATS.map(([k, ic]) => [k, ic, spent.filter(c => catOf(c)[0] === k).reduce((a, c) => a + c.amount, 0)]).filter(x => x[2] > 0);
   const forText = c => { const who = costFor(t, c); return c.settle ? 'to ' + personName(t, who[0]) : who.length === people.length ? (people.length > 1 ? `split ${people.length} ways` : '') : 'for ' + who.map(p => personName(t, p)).join(' & '); };
   const row = c => `<li class="costrow${c.settle ? ' settle' : ''}"><span class="cico" aria-hidden="true">${c.settle ? '🤝' : catOf(c)[1]}</span><div class="cwhat"><b>${esc(c.what || catOf(c)[0])}</b><small>${esc(c.settle ? 'Settle-up payment' : [personName(t, c.paidBy) + ' paid', forText(c)].filter(Boolean).join(' · '))}</small></div>
     <span class="camt">${esc(money(c.amount, cur))}</span>${w ? `<button class="x" type="button" data-cedit="${esc(c.cid)}" aria-label="Edit ${esc(c.what || 'cost')}">✎</button>` : ''}</li>`;
-  view.innerHTML = tripHead(t, 'costs') + `<div class="costwrap">
-    ${!people.length ? (w ? `<section class="box"><h3>Who’s sharing costs on this trip?</h3><p class="muted small" style="margin:4px 0 10px">Add everyone who pays or is paid for. You can add more later.</p><div id="whoSetup"><p class="muted small">Loading…</p></div></section>`
+  const due = list.filter(c => c.unpaid).sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
+  const dueBox = due.length ? `<section class="box duebox"><h3>Still to pay · ${esc(money(due.reduce((a, c) => a + c.amount, 0), cur))}</h3><ul class="costs">${due.map(c => `<li class="costrow"><span class="cico" aria-hidden="true">${catOf(c)[1]}</span><div class="cwhat"><b>${esc(c.what || catOf(c)[0])}</b><small>${esc([c.due ? (c.due < todayIso() ? 'Was due ' : 'Due ') + fmt(c.due, { day: 'numeric', month: 'short' }) : 'Not paid yet', personName(t, c.paidBy) + (c.paidBy === state.me ? ' pay' : ' pays')].join(' · '))}</small></div>
+    <span class="camt">${esc(money(c.amount, cur))}</span>${w ? `<button class="btn small" type="button" data-cpaid="${esc(c.cid)}">Paid</button><button class="x" type="button" data-cedit="${esc(c.cid)}" aria-label="Edit ${esc(c.what || 'cost')}">✎</button>` : ''}</li>`).join('')}</ul></section>` : '';
+  const kept = render.same ? [...view.querySelectorAll('#gocard input:not([type=checkbox]), #gocard select')].map(i => [i.id, i.value]) : [], foc = document.activeElement && document.activeElement.closest && document.activeElement.closest('#gocard') ? document.activeElement.id : '';
+  view.innerHTML = tripHead(t, 'costs') + `<div class="costwrap">${goCard(t)}${dueBox}
+    ${!people.length ? maybe && state.costsOpen !== t.id ? (w ? '<p style="margin:0"><button class="btn" type="button" id="startCosts">＋ Add a booking or cost</button></p>' : '') : (w ? `<section class="box"><h3>Who’s sharing costs on this trip?</h3><p class="muted small" style="margin:4px 0 10px">Add everyone who pays or is paid for. You can add more later.</p><div id="whoSetup"><p class="muted small">Loading…</p></div></section>`
       : '<div class="empty"><h2>No costs yet</h2><p>Someone who can edit this book can add what the trip costs and who paid.</p></div>') : `
     <section class="box costsum"><div class="ctotal"><small>Spent so far</small><b>${esc(money(total, cur))}</b>${people.length > 1 && total ? `<small>${esc(money(total / people.length, cur))} a person on average</small>` : ''}</div>
       ${w ? '<button class="btn primary" type="button" id="addCost">＋ Add a cost</button>' : ''}</section>
@@ -2552,8 +2564,13 @@ function renderCosts(id){
     <section class="box whobox"><div class="row" style="justify-content:space-between"><h3>Sharing costs</h3>${w ? '<button class="linkbtn" type="button" id="editWho">Change</button>' : ''}</div>
       <p class="muted small" style="margin:4px 0 0">${people.map(p => esc(personName(t, p))).join(', ')} · amounts in ${esc(cur)}</p></section>`}
   </div>`;
+  for(const [k, v] of kept){ const i = k && document.getElementById(k); if(i && i.closest('#gocard')) i.value = v; }
+  if(foc){ const i = document.getElementById(foc); if(i) i.focus(); }
+  wireGoCard(t);
   if(!w) return;
-  if(!people.length){ whoSetup(t, $('#whoSetup')); return; }
+  view.querySelectorAll('[data-cpaid]').forEach(b => b.onclick = () => { b.disabled = true; bdoc('trips/' + id).update({ costs: { [b.dataset.cpaid]: { unpaid: false } } }).then(() => toast('Marked paid')).catch(() => toast('Couldn’t save')); });
+  if(!people.length){ const sc = $('#startCosts'); if(sc) sc.onclick = () => { state.costsOpen = t.id; render(); }; const ws = $('#whoSetup'); if(ws) whoSetup(t, ws); return; }
+  view.querySelectorAll('.duebox [data-cedit]').forEach(b => b.onclick = () => costEditor(t, b.dataset.cedit));
   $('#addCost').onclick = () => costEditor(t, null);
   $('#editWho').onclick = () => { const m = document.createElement('div'); m.className = 'modal'; m.innerHTML = '<div class="panel" role="dialog" aria-modal="true" aria-label="Sharing costs"><h3>Sharing costs</h3><div id="whoSetup"></div></div>'; document.body.append(m);
     m.onclick = e => { if(e.target === m) m.remove(); }; whoSetup(t, m.querySelector('#whoSetup'), () => m.remove()); };
@@ -2565,7 +2582,7 @@ function renderCosts(id){
 }
 /* who's sharing: people in the book (ticked) and anyone else, by name */
 async function whoSetup(t, host, done){
-  const cur = t.currency || guessCurrency(t), have = t.people || {};
+  const cur = tripCur(t), have = t.people || {};
   const mem = await bookMembers(); if(!mem.some(m => m.id === state.me)) mem.unshift({ id: state.me, name: myName() });
   const extra = Object.entries(have).filter(([p]) => !mem.some(m => m.id === p)).map(([p, v]) => ({ id: p, name: v.name, guest: true }));
   const used = new Set(costList(t).flatMap(c => [c.paidBy, ...(c.split || [])]));
@@ -2586,7 +2603,7 @@ async function whoSetup(t, host, done){
   draw();
 }
 function costEditor(t, cid){
-  const c = cid ? (t.costs || {})[cid] : null, people = Object.keys(t.people || {}), keys = dayKeys(t), cur = t.currency || guessCurrency(t);
+  const c = cid ? (t.costs || {})[cid] : null, people = Object.keys(t.people || {}), keys = dayKeys(t), cur = tripCur(t);
   const today = todayIso(), defDay = c ? (keys.includes(c.day) ? c.day : '') : keys.includes(today) ? today : '';
   const split = new Set(c && c.split && c.split.length ? c.split.filter(p => people.includes(p)) : people);
   const m = document.createElement('div'); m.className = 'modal';
@@ -2596,6 +2613,8 @@ function costEditor(t, cid){
     <div class="formgrid"><label class="f"><span>Paid by</span><select class="inp" id="cBy">${people.map(p => `<option value="${esc(p)}"${(c ? c.paidBy : state.me) === p ? ' selected' : ''}>${esc(personName(t, p))}</option>`).join('')}</select></label>
       <label class="f"><span>Kind</span><select class="inp" id="cCat">${COST_CATS.map(([k, ic]) => `<option value="${esc(k)}"${(c ? c.cat : 'Food & drink') === k ? ' selected' : ''}>${ic} ${esc(k)}</option>`).join('')}</select></label></div>
     ${people.length > 1 ? `<fieldset class="f splitf"><legend>For</legend><div class="chips">${people.map(p => `<button type="button" class="chip" data-sp="${esc(p)}" aria-pressed="${split.has(p)}">${esc(personName(t, p))}</button>`).join('')}</div><small class="muted" id="cEach"></small></fieldset>` : ''}
+    ${c && c.settle ? '' : `<label class="row small" style="gap:8px"><input type="checkbox" id="cUnpaid"${c && c.unpaid ? ' checked' : ''}> Not paid yet: it’s due later</label>
+    <label class="f" id="cDueF"${c && c.unpaid ? '' : ' hidden'}><span>Due by</span><input class="inp" id="cDue" type="date" value="${esc((c && c.due) || '')}"></label>`}
     ${keys.length ? `<label class="f"><span>Day</span><select class="inp" id="cDay"><option value="">Before the trip, or no day</option>${keys.map(k => `<option value="${esc(k)}"${k === defDay ? ' selected' : ''}>${esc(dayLabel(t, k))}</option>`).join('')}</select></label>` : ''}
     <div class="row"><button class="btn primary" type="submit">${c ? 'Save' : 'Add'}</button>${c ? '<button class="btn ghost danger" type="button" id="cDel">Remove</button>' : ''}<button class="btn" type="button" data-n>Cancel</button></div></form>`;
   document.body.append(m);
@@ -2605,6 +2624,7 @@ function costEditor(t, cid){
   const each = () => { const el = m.querySelector('#cEach'), a = parseFloat(m.querySelector('#cAmt').value); if(el) el.textContent = split.size && a > 0 ? `${money(a / split.size, cur)} each` + (split.size === people.length ? ', split between everyone' : '') : ''; };
   m.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => { const p = b.dataset.sp; if(split.has(p)){ if(split.size === 1) return; split.delete(p); } else split.add(p); b.setAttribute('aria-pressed', split.has(p)); each(); });
   m.querySelector('#cAmt').addEventListener('input', each); each();
+  const up = m.querySelector('#cUnpaid'); if(up) up.onchange = () => { m.querySelector('#cDueF').hidden = !up.checked; if(up.checked) m.querySelector('#cDue').focus(); };
   (c ? m.querySelector('#cAmt') : m.querySelector('#cWhat')).focus();
   const del = m.querySelector('#cDel'); if(del) del.onclick = () => { bdoc('trips/' + t.id).update({ costs: { [cid]: { __delete__: true } } }).catch(() => toast('Couldn’t remove it')); close(); };
   m.querySelector('form').onsubmit = async e => { e.preventDefault();
@@ -2612,8 +2632,239 @@ function costEditor(t, cid){
     if(!(amount > 0) || amount > 1e7){ toast('Enter the amount'); m.querySelector('#cAmt').focus(); return; }
     const all = split.size === people.length;
     const val = { what: m.querySelector('#cWhat').value.trim().slice(0, 80), amount, paidBy: m.querySelector('#cBy').value, split: all ? [] : [...split], cat: m.querySelector('#cCat').value, day: m.querySelector('#cDay') ? m.querySelector('#cDay').value : '' };
+    if(up){ val.unpaid = up.checked; val.due = up.checked ? m.querySelector('#cDue').value : ''; }
     try{ await bdoc('trips/' + t.id).update({ costs: { [cid || newId('c')]: c ? val : { ...val, at: Date.now(), addedBy: state.me } }, ...(t.currency ? {} : { currency: cur }) }); close(); if(!c) toast('Added ' + money(amount, cur)); }
     catch{ toast('Couldn’t save'); } };
+}
+/* ---------- when can I go? ----------
+   Not "can I afford it" but "when". The trip keeps a rough cost (t.budget: Claude's estimate or your own numbers,
+   shared with the book). You keep, privately, what you can put aside and what you've saved: users/<you>/money/<book>,
+   a document only you can read. From the two it works out the first date you'll have your share, month by month,
+   since flights and hotels cost more in some months. Bookings you've added replace the guesses for their kind, and
+   costs marked "not paid yet" are checked against what you'll have put aside by their due date. */
+const BLINES = [['flights', '✈️', 'Flights', 'trip'], ['night', '🛏️', 'Stay', 'night'], ['food', '🍽️', 'Food & drink', 'day'], ['around', '🚆', 'Getting around', 'day'], ['fun', '🎟️', 'Things to do', 'day'], ['other', '💳', 'Other', 'trip']];
+const LINE_CAT = { flights: ['Flights'], night: ['Stay'], food: ['Food & drink'], around: ['Transport'], fun: ['Activities'], other: ['Shopping', 'Other'] };
+const EVERY = { week: ['a week', 7], '2weeks': ['every 2 weeks', 14], month: ['a month', 0] };
+function homeCur(){
+  const r = ((navigator.language || '').split('-')[1] || '').toUpperCase();
+  if(/^(DE|FR|ES|IT|PT|NL|BE|AT|IE|FI|GR|SK|SI|EE|LV|LT|LU|MT|CY|HR)$/.test(r)) return 'EUR';
+  return { GB: 'GBP', CA: 'CAD', AU: 'AUD', NZ: 'NZD', JP: 'JPY', MX: 'MXN', CH: 'CHF', IN: 'INR', SE: 'SEK', NO: 'NOK', DK: 'DKK', SG: 'SGD', ZA: 'ZAR', BR: 'BRL' }[r] || 'USD';
+}
+const round10 = n => n >= 100 ? Math.round(n / 10) * 10 : Math.round(n);
+const tripLen = t => { const d = dayKeys(t).length || +t.nDays || tripNeeds(t).days || 3; return { days: d, nights: Math.max(1, d - 1) }; };
+const myMoney = t => ((state.money || {}).trips || {})[t.id] || null;
+const savedOf = S => Object.values((S && S.log) || {}).reduce((a, x) => a + (x && +x.amt > 0 ? +x.amt : 0), 0);
+const goFmt = d => d.toLocaleDateString(undefined, { day: 'numeric', month: 'long', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
+const goMonth = d => d.toLocaleDateString(undefined, { month: 'short', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
+/* what the trip costs, for a month (0-11) or an average one: each line is the guess, or what's booked if that's more */
+function costOf(t, month){
+  const B = t.budget; if(!B) return null;
+  const { days, nights } = tripLen(t), f = month == null || !Array.isArray(B.months) ? 1 : (+B.months[month] || 1);
+  const booked = {};
+  if(!t.currency || t.currency === B.cur) for(const c of costList(t)) if(!c.settle){ const k = Object.keys(LINE_CAT).find(x => LINE_CAT[x].includes(c.cat)) || 'other'; booked[k] = (booked[k] || 0) + c.amount; }
+  const lines = BLINES.map(([k, ic, label, per]) => { const v = +B[k] || 0, base = per === 'night' ? v * nights : per === 'day' ? v * days : v;
+    const guess = k === 'flights' || k === 'night' ? base * f : base, b = booked[k] || 0;
+    return { k, ic, label, per, v, guess, booked: b, total: Math.max(guess, b) }; });
+  const total = lines.reduce((a, l) => a + l.total, 0), people = Math.max(1, +B.people || 1);
+  return { lines, total, share: total / people, people, days, nights, cur: B.cur || 'USD' };
+}
+function addPeriod(d, every, n){
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  if(every === 'month'){ const day = x.getDate(); x.setDate(1); x.setMonth(x.getMonth() + n); x.setDate(Math.min(day, new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate())); }
+  else x.setDate(x.getDate() + n * (EVERY[every] || EVERY.week)[1]);
+  return x;
+}
+/* paydays from today until a date; today's counts unless you've already put something aside today */
+function paydays(S, until){
+  const base = fromIso(S.next) || fromIso(todayIso()), today = fromIso(todayIso()), out = [];
+  const putToday = Object.values(S.log || {}).some(x => x && x.day === todayIso() && !x.base);
+  let n = 0; while(addPeriod(base, S.every, n) < today && n < 5000) n++;
+  for(let i = n; out.length < 600; i++){ const d = addPeriod(base, S.every, i); if(d > until) break; if(!(putToday && iso(d) === todayIso())) out.push(d); }
+  return out;
+}
+function goPlan(t){
+  const S = myMoney(t), C = costOf(t, null); if(!C || !S || !(+S.amt > 0)) return null;
+  const today = fromIso(todayIso()), until = new Date(today.getFullYear() + 4, today.getMonth(), today.getDate());
+  const pays = paydays(S, until), saved = savedOf(S), covered = saved;   /* bookings are paid from what you put aside, so they don't add to it */
+  const have = d => { let n = 0; for(const p of pays){ if(p > d) break; n++; } return covered + S.amt * n; };
+  const byMonth = [...Array(12)].map((_, m) => costOf(t, m).share);
+  const cands = [today, ...pays]; for(let i = 1; i <= 48; i++) cands.push(new Date(today.getFullYear(), today.getMonth() + i, 1));
+  cands.sort((a, b) => a - b);
+  const ok = d => have(d) >= byMonth[d.getMonth()] - 0.5;
+  const first = cands.find(ok) || null;
+  /* a cheaper month within the year after, if it's worth waiting for */
+  let alt = null;
+  if(first && Array.isArray(t.budget.months)){
+    for(const d of cands){ if(d <= first || d > new Date(first.getFullYear() + 1, first.getMonth(), first.getDate())) continue;
+      const save = byMonth[first.getMonth()] - byMonth[d.getMonth()];
+      if(ok(d) && save >= Math.max(50, byMonth[first.getMonth()] * 0.1) && (!alt || byMonth[d.getMonth()] < byMonth[alt.getMonth()])) alt = d; } }
+  /* a dated trip: will you have it by the first day? */
+  let by = null;
+  if(t.start && !isMaybe(t)){ const s = fromIso(t.start), need = byMonth[s.getMonth()], n = pays.filter(p => p <= s).length, h = have(s);
+    by = { date: s, need, have: h, ok: h >= need - 0.5, per: n ? Math.ceil(Math.max(0, need - covered) / n) : 0 }; }
+  /* bills due later that you're paying: will what you've put aside cover each one when it's due? */
+  let short = null, cum = 0;
+  for(const c of costList(t).filter(c => c.unpaid && c.due && c.due >= todayIso() && c.paidBy === state.me).sort((a, b) => a.due.localeCompare(b.due))){
+    cum += c.amount; const d = fromIso(c.due), n = pays.filter(p => p <= d).length, h = saved + S.amt * n;
+    if(h < cum - 0.5){ short = { c, have: h, need: cum, more: Math.ceil((cum - h) / Math.max(1, n)) }; break; } }
+  return { S, C, saved, covered, first, alt, by, short, need: first ? byMonth[first.getMonth()] : C.share, byMonth, pays };
+}
+function goCard(t){
+  if(tripStarted(t)) return '';
+  const w = canWrite(), B = t.budget, S = myMoney(t), C = costOf(t, null), maybe = isMaybe(t);
+  const nm = esc(t.destination || t.name || 'this trip');
+  if(!B) return `<section class="box gocard" id="gocard"><h3>💰 When can I go?</h3>
+    <p class="muted small" style="margin:2px 0 10px">See what ${nm} costs and the date you’ll have it.</p>
+    ${w ? `<div class="gorow"><label class="f grow"><span>Flying from</span><input class="inp" id="goFrom" maxlength="60" placeholder="Your city or airport" value="${esc(localStorage.getItem('ns:homeCity') || '')}"></label>
+      <label class="f sm"><span>People</span><input class="inp" id="goPpl" type="number" inputmode="numeric" min="1" max="20" value="${Math.max(1, Object.keys(t.people || {}).length)}"></label></div>
+      <div class="row" style="margin-top:10px">${state.sample ? '<button class="btn sea" type="button" id="goAI">✨ Estimate the cost</button>' : ''}<button class="linkbtn" type="button" id="goOwn">${state.sample ? 'or type your own numbers' : 'Type in what it costs'}</button></div>
+      ${state.sample ? `<p class="muted small" style="margin:8px 0 0">Claude checks current prices for ${tripLen(t).days} days and your places. Uses an import.</p>` : ''}`
+      : '<p class="muted small" style="margin:0">Someone who can edit this book can add what it costs.</p>'}</section>`;
+  const cur = C.cur, P = goPlan(t), edit = state.goEdit === t.id || !S || !(+S.amt > 0);
+  const cost = `<div class="gocost"><b>About ${esc(money(round10(C.total), cur))}</b><small>${C.people > 1 ? `for ${C.people} · ${esc(money(round10(C.share), cur))} each · ` : ''}${C.days} day${C.days === 1 ? '' : 's'}</small></div>`;
+  const mo = Array.isArray(B.months) ? B.months.map((f, m) => [m, +f]) : null;
+  const lo = mo && mo.slice().sort((a, b) => a[1] - b[1])[0], hi = mo && mo.slice().sort((a, b) => b[1] - a[1])[0];
+  const mname = m => new Date(2026, m, 1).toLocaleDateString(undefined, { month: 'long' });
+  const breakdown = `<details class="gobreak"${edit && S ? ' open' : ''}><summary>What it costs</summary><ul>${C.lines.filter(l => l.total || l.v).map(l => `<li><span>${l.ic} ${esc(l.label)}</span><small>${l.per === 'night' ? `${esc(money(l.v, cur))} a night × ${C.nights}` : l.per === 'day' ? `${esc(money(l.v, cur))} a day × ${C.days}` : ''}${l.booked >= l.guess && l.booked ? `${l.per === 'trip' ? '' : ' · '}booked` : l.booked ? `${l.per === 'trip' ? '' : ' · '}${esc(money(l.booked, cur))} booked so far` : ''}</small><b>${esc(money(round10(l.total), cur))}</b></li>`).join('')}</ul>
+    <p class="muted small" style="margin:6px 0 0">${B.note ? esc(B.note) + ' ' : ''}${lo && hi && hi[1] - lo[1] >= 0.1 ? `Flights and hotels cost least in ${esc(mname(lo[0]))} and most in ${esc(mname(hi[0]))}. ` : ''}${B.est ? 'Estimated by Claude: rough, so check before you book.' : ''}</p>
+    ${w ? '<button class="linkbtn" type="button" id="goNums" style="margin-top:6px">Change the numbers</button>' : ''}</details>`;
+  if(edit){ const S0 = S || {};
+    return `<section class="box gocard" id="gocard"><h3>💰 When can I go?</h3>${cost}${breakdown}
+    <form id="goSave" class="goform" novalidate><b>What can you put aside?</b>
+      <div class="gorow"><label class="f grow"><span>Amount (${esc(cur)})</span><input class="inp" id="goAmt" type="number" inputmode="decimal" min="1" step="1" placeholder="e.g. 50" value="${S0.amt ? esc(String(S0.amt)) : ''}"></label>
+        <label class="f grow"><span>How often</span><select class="inp" id="goEvery">${Object.entries(EVERY).map(([k, [l]]) => `<option value="${k}"${(S0.every || 'week') === k ? ' selected' : ''}>${esc(l[0].toUpperCase() + l.slice(1))}</option>`).join('')}</select></label></div>
+      <div class="gorow"><label class="f grow"><span>Next payday</span><input class="inp" id="goNext" type="date" value="${esc(S0.next && S0.next >= todayIso() ? S0.next : todayIso())}"></label>
+        <label class="f grow"><span>Saved so far</span><input class="inp" id="goHave" type="number" inputmode="decimal" min="0" step="1" placeholder="0" value="${S ? esc(String(Math.round(savedOf(S)))) : ''}"></label></div>
+      <div class="row"><button class="btn primary" type="submit">Show me when</button>${S && S.amt ? '<button class="btn ghost" type="button" id="goX">Cancel</button>' : ''}</div>
+      <p class="muted small" style="margin:0">Only you see what you put aside.</p></form></section>`; }
+  const S1 = P.S, every = EVERY[S1.every] || EVERY.week, nextPay = P.pays[0];
+  let ans, sub = '';
+  if(P.by){ ans = P.by.ok ? `You’ll have it by <b>${esc(goFmt(P.by.date))}</b> ✓` : `<b>${esc(money(round10(P.by.need - P.by.have), cur))} short</b> by ${esc(goFmt(P.by.date))}`;
+    if(!P.by.ok) sub = P.by.per ? `Put aside ${esc(money(P.by.per, cur))} ${esc(every[0])} to be ready in time.` : 'The trip is too soon to save the rest from paydays.'; }
+  else if(!P.first) ans = 'More than 4 years at this rate: try putting more aside';
+  else if(iso(P.first) === todayIso()) ans = 'You have enough now. <b>You can go!</b>';
+  else ans = `You can go from <b>${esc(goFmt(P.first))}</b>`;
+  const target = P.by ? P.by.need : P.need, pct = Math.max(2, Math.min(100, Math.round(P.covered / Math.max(1, target) * 100)));
+  const lines = [];
+  if(!P.by && P.first && S1.first && S1.first !== iso(P.first)){ const wk = Math.round((fromIso(S1.first) - P.first) / 6048e5);
+    if(wk >= 1) lines.push(`🎉 Ahead of plan: that’s ${wk} week${wk === 1 ? '' : 's'} earlier than when you started.`);
+    else if(wk <= -1) lines.push(`Behind plan by ${-wk} week${wk === -1 ? '' : 's'}. Add what you’ve put aside to catch up.`); }
+  if(!P.by && P.alt) lines.push(`Or wait until ${esc(goMonth(P.alt))}: about ${esc(money(round10(P.need - P.byMonth[P.alt.getMonth()]), cur))} less${C.people > 1 ? ' each' : ''}.`);
+  if(P.short) lines.push(`⚠️ ${esc(P.short.c.what || 'A payment')} is due ${esc(fmt(P.short.c.due, { day: 'numeric', month: 'short' }))}, and you’ll have ${esc(money(Math.round(P.short.have), cur))} put aside by then. Add ${esc(money(P.short.more, cur))} ${esc(every[0])} to cover it.`);
+  return `<section class="box gocard" id="gocard"><h3>💰 ${P.by ? 'Saving for it' : 'When can I go?'}</h3>
+    <p class="goans">${ans}</p>${sub ? `<p class="muted small" style="margin:0">${sub}</p>` : ''}
+    <div class="gobar" role="img" aria-label="${pct}% saved"><span style="width:${pct}%"></span></div>
+    <small class="muted">${esc(money(Math.round(P.covered), cur))} of ${esc(money(round10(target), cur))}${C.people > 1 ? ' (your share)' : ''} · ${esc(money(S1.amt, cur))} ${esc(every[0])}${nextPay ? iso(nextPay) === todayIso() ? ' · payday today' : ` · next ${esc(fmt(iso(nextPay), { weekday: 'short', day: 'numeric', month: 'short' }))}` : ''}</small>
+    ${lines.map(l => `<p class="small" style="margin:6px 0 0">${l}</p>`).join('')}
+    <div class="row" style="margin-top:12px"><button class="btn primary" type="button" id="goAdd">＋ Add to savings</button></div>
+    ${cost.replace('gocost', 'gocost small')}${breakdown}
+    <p class="small" style="margin:8px 0 0"><button class="linkbtn" type="button" id="goChange">Change what I put aside</button>${state.push === 'on' ? ` · <label class="row small" style="display:inline-flex;gap:6px"><input type="checkbox" id="goRemind"${S1.remind ? ' checked' : ''}> 🔔 Remind me on payday</label>` : ''}</p></section>`;
+}
+async function saveMoney(tid, val){
+  const all = { ...(state.money || {}), trips: { ...((state.money || {}).trips || {}) } };
+  if(val === null) delete all.trips[tid]; else all.trips[tid] = val;
+  state.money = all; schedule();
+  await state.db.doc('users/' + state.me + '/money/' + state.book).set(all);
+}
+function wireGoCard(t){
+  const card = $('#gocard'); if(!card) return;
+  const ai = $('#goAI'), own = $('#goOwn');
+  const people = () => Math.max(1, Math.min(20, +($('#goPpl') || {}).value || 1));
+  const from = () => { const v = (($('#goFrom') || {}).value || '').trim().slice(0, 60); try{ localStorage.setItem('ns:homeCity', v); }catch{} return v; };
+  if(ai) ai.onclick = () => estimateCost(t, from(), people(), ai);
+  if(own) own.onclick = () => costNumbers(t, { people: people(), from: from() });
+  const nums = $('#goNums'); if(nums) nums.onclick = () => costNumbers(t);
+  const form = $('#goSave');
+  if(form){ const x = $('#goX'); if(x) x.onclick = () => { state.goEdit = null; render(); };
+    form.onsubmit = async e => { e.preventDefault();
+      const amt = Math.round(parseFloat($('#goAmt').value) * 100) / 100; if(!(amt > 0) || amt > 1e6){ toast('Enter how much you can put aside'); $('#goAmt').focus(); return; }
+      const have = Math.max(0, Math.round((parseFloat($('#goHave').value) || 0) * 100) / 100), S = myMoney(t) || {};
+      const log = Math.abs(have - savedOf(S)) < 0.005 && S.log ? S.log : have ? { base: { amt: have, day: todayIso(), base: true } } : {};
+      const val = { every: $('#goEvery').value, amt, next: $('#goNext').value || todayIso(), log, remind: !!S.remind };
+      state.goEdit = null;
+      const tmp = { ...(state.money || {}), trips: { ...((state.money || {}).trips || {}), [t.id]: val } }, keep = state.money; state.money = tmp;
+      const plan = goPlan(t); state.money = keep;
+      if(plan && plan.first) val.first = iso(plan.first);
+      try{ await saveMoney(t.id, val); }catch{ toast('Couldn’t save'); } }; }
+  const ch = $('#goChange'); if(ch) ch.onclick = () => { state.goEdit = t.id; render(); requestAnimationFrame(() => { const a = $('#goAmt'); if(a) a.focus(); }); };
+  const rm = $('#goRemind'); if(rm) rm.onchange = () => { const S = myMoney(t); if(S) saveMoney(t.id, { ...S, remind: rm.checked }).then(() => toast(rm.checked ? 'We’ll remind you on payday' : 'Payday reminders off')).catch(() => toast('Couldn’t save')); };
+  const add = $('#goAdd'); if(add) add.onclick = () => {
+    const S = myMoney(t); if(!S) return; const cur = (t.budget || {}).cur || 'USD';
+    const m = document.createElement('div'); m.className = 'modal';
+    m.innerHTML = `<form class="panel" role="dialog" aria-modal="true" aria-label="Add to savings" novalidate><h3>＋ Add to savings</h3>
+      <label class="f"><span>How much did you put aside? (${esc(cur)})</span><input class="inp" id="gaAmt" type="number" inputmode="decimal" min="0" step="1" value="${esc(String(S.amt))}"></label>
+      <p class="muted small" style="margin:0">Saved so far: ${esc(money(Math.round(savedOf(S)), cur))}</p>
+      <div class="row"><button class="btn primary" type="submit">Add</button><button class="btn" type="button" data-n>Cancel</button></div></form>`;
+    document.body.append(m);
+    const close = () => m.remove(); m.onclick = e => { if(e.target === m || e.target.closest('[data-n]')) close(); };
+    const inp = m.querySelector('#gaAmt'); inp.focus(); inp.select();
+    m.querySelector('form').onsubmit = async e => { e.preventDefault(); const a = Math.round(parseFloat(inp.value) * 100) / 100;
+      if(!(a > 0) || a > 1e6){ toast('Enter the amount'); return; }
+      const id = newId('s'), before = goPlan(t);
+      close();
+      try{ await saveMoney(t.id, { ...S, log: { ...(S.log || {}), [id]: { amt: a, day: todayIso() } } }); }catch{ toast('Couldn’t save'); return; }
+      const after = goPlan(t), moved = before && after && before.first && after.first && after.first < before.first;
+      toast(`Added ${money(a, cur)}${moved ? ' · you can go from ' + goFmt(after.first) : ''}`, { label: 'Undo', fn: () => { const S2 = myMoney(t); if(!S2) return; const log = { ...(S2.log || {}) }; delete log[id]; saveMoney(t.id, { ...S2, log }); } }); }; };
+}
+/* Claude's estimate: current prices from the web where it helps, in your home currency, for the whole group */
+async function estimateCost(t, from, people, btn){
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Estimating…';
+  const { days, nights } = tripLen(t), cur = t.currency || homeCur();
+  const places = [...new Set(Object.values(t.items || {}).map(it => it && it.placeId).filter(Boolean))].map(byId).filter(Boolean).slice(0, 40);
+  const prompt = `Estimate what this trip will cost, for someone saving up for it in a travel app.
+Trip: ${t.name || ''}${t.destination ? ' to ' + t.destination : ''}. ${days} days, ${nights} nights. ${people} ${people === 1 ? 'person' : 'people'} travelling together. ${from ? 'Flying from: ' + from + '.' : 'No home city given: set flights to 0.'}
+${t.start ? 'Dates: ' + t.start + ' to ' + (t.end || t.start) + '.' : 'No dates yet.'}
+Places they want to see: ${places.map(p => `${p.title} (${kindOf(p)}${p.city ? ', ' + p.city : ''}${p.cost ? ', ' + p.cost : ''})`).join('; ') || 'none listed yet'}.
+Assume mid-range choices: a well-reviewed 3-star hotel or apartment for the group, a mix of casual and sit-down meals, public transport (or a rental car if the places are far apart), and tickets for the places listed. Search the web for current prices where it helps, above all round-trip economy flights from the home city and hotel prices.
+All amounts in ${cur}, whole numbers, for the whole group of ${people}.
+Return ONLY JSON: {"flights": round-trip flights for everyone, "night": one night's stay for the group, "food": food and drink a day for the group, "around": getting around a day for the group, "fun": tickets and activities a day for the group, "other": anything else for the whole trip (travel insurance, visas, airport transfers), "months": [12 numbers for January to December: how flight and hotel prices that month compare with the yearly average, where 1 is average, like 0.85 or 1.3], "note": "one short sentence on what you assumed"}`;
+  let out; try{ out = await state.sample.json(prompt, { web: true, maxSearch: 3, maxFetch: 1, effort: 'low' }); }
+  catch(e){ btn.disabled = false; btn.textContent = '✨ Estimate the cost'; toast(claudeErr(e)); return; }
+  const num = x => { const n = Math.round(+x); return isFinite(n) && n >= 0 && n < 1e7 ? n : 0; };
+  const B = { cur, people, from, est: true, at: Date.now() };
+  for(const [k] of BLINES) B[k] = num(out && out[k]);
+  const mo = out && Array.isArray(out.months) && out.months.length === 12 ? out.months.map(Number) : null;
+  if(mo && mo.every(f => isFinite(f) && f >= 0.4 && f <= 3)){ const avg = mo.reduce((a, f) => a + f, 0) / 12; B.months = mo.map(f => Math.round(f / avg * 100) / 100); }
+  B.note = String((out && out.note) || '').trim().slice(0, 200);
+  if(!BLINES.some(([k]) => B[k])){ btn.disabled = false; btn.textContent = '✨ Estimate the cost'; toast('Claude’s estimate couldn’t be used. Try again, or type your own numbers.'); return; }
+  try{ await bdoc('trips/' + t.id).update({ budget: B }); toast('Estimated. Now, what can you put aside?'); requestAnimationFrame(() => { const a = $('#goAmt'); if(a) a.focus(); }); }
+  catch{ btn.disabled = false; btn.textContent = '✨ Estimate the cost'; toast('Couldn’t save'); }
+}
+/* your own numbers, or Claude's changed */
+function costNumbers(t, first){
+  const B = t.budget || { cur: t.currency || homeCur(), ...(first || {}) }, { days, nights } = tripLen(t);
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<form class="panel" role="dialog" aria-modal="true" aria-label="What it costs" novalidate><h3>What it costs</h3>
+    <p class="muted small" style="margin:0">For everyone going, in ${days} day${days === 1 ? '' : 's'} and ${nights} night${nights === 1 ? '' : 's'}. Leave out what you don’t need.</p>
+    <div class="formgrid">${BLINES.map(([k, ic, label, per]) => `<label class="f"><span>${ic} ${esc(label)}${per === 'night' ? ' a night' : per === 'day' ? ' a day' : ''}</span><input class="inp" data-bl="${k}" type="number" inputmode="decimal" min="0" step="1" placeholder="0" value="${B[k] ? esc(String(B[k])) : ''}"></label>`).join('')}</div>
+    <div class="formgrid"><label class="f"><span>People going</span><input class="inp" id="bnP" type="number" inputmode="numeric" min="1" max="20" value="${Math.max(1, +B.people || 1)}"></label>
+      <label class="f"><span>Currency</span><select class="inp" id="bnC">${[...new Set([B.cur || 'USD', ...CURRENCIES])].map(c => `<option${c === (B.cur || 'USD') ? ' selected' : ''}>${c}</option>`).join('')}</select></label></div>
+    <div class="row"><button class="btn primary" type="submit">Save</button>${t.budget ? '<button class="btn ghost danger" type="button" id="bnDel">Remove</button>' : ''}<button class="btn" type="button" data-n>Cancel</button></div></form>`;
+  document.body.append(m);
+  const close = () => m.remove(); m.onclick = e => { if(e.target === m || e.target.closest('[data-n]')) close(); };
+  m.querySelector('[data-bl]').focus();
+  const del = m.querySelector('#bnDel'); if(del) del.onclick = () => { close(); bdoc('trips/' + t.id).update({ budget: { __delete__: true } }).catch(() => toast('Couldn’t remove it')); };
+  m.querySelector('form').onsubmit = async e => { e.preventDefault();
+    const val = { cur: m.querySelector('#bnC').value, people: Math.max(1, Math.min(20, +m.querySelector('#bnP').value || 1)) };
+    for(const i of m.querySelectorAll('[data-bl]')){ const n = Math.round(parseFloat(i.value) || 0); val[i.dataset.bl] = n > 0 && n < 1e7 ? n : 0; }
+    if(!BLINES.some(([k]) => val[k])){ toast('Add at least one cost'); return; }
+    close();
+    try{ await bdoc('trips/' + t.id).update({ budget: t.budget ? { ...val, est: false } : { ...val, from: (first || {}).from || '', at: Date.now() } }); }catch{ toast('Couldn’t save'); } };
+}
+/* payday reminders and bills due, for the alerts on this phone */
+function moneyAlerts(t, until){
+  const out = [], now = Date.now(), at9 = d => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9, 0); return x; };
+  const S = myMoney(t), P = S && S.remind && !tripStarted(t) ? goPlan(t) : null;
+  if(P && !(P.by ? P.by.ok && P.covered >= P.by.need : P.first && iso(P.first) === todayIso())){ const cur = P.C.cur;
+    for(const d of P.pays){ const at = at9(d); if(at.getTime() > until) break; if(at.getTime() < now - 60000) continue;
+      out.push({ at: at.toISOString(), tag: ('pay-' + t.id + '-' + iso(d)).slice(0, 80), url: `#/t/${t.id}/costs`, title: `💰 Payday: ${money(S.amt, cur)} towards ${t.name || 'your trip'}`,
+        body: P.by ? `Put it aside and tap “Add to savings” to stay on track for ${goFmt(P.by.date)}.` : P.first ? `Put it aside and tap “Add to savings”. You’re on track to go from ${goFmt(P.first)}.` : 'Put it aside and tap “Add to savings”.' }); } }
+  for(const c of costList(t)){ if(!c.unpaid || !c.due || c.paidBy !== state.me) continue;
+    const d = fromIso(c.due); if(!d) continue; let at = at9(new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1)), when = 'tomorrow';
+    if(at.getTime() < now - 60000){ at = at9(d); when = 'today'; } if(at.getTime() < now - 60000 || at.getTime() > until) continue;
+    out.push({ at: at.toISOString(), tag: ('due-' + t.id + '-' + c.cid).slice(0, 80), url: `#/t/${t.id}/costs`, title: `${c.what || 'A payment'} is due ${when}`,
+      body: `${money(c.amount, tripCur(t))} for ${t.name || 'your trip'}. Tap “Paid” on Costs once it’s paid.` }); }
+  return out;
 }
 /* ---------- on the day: one stop at a time ---------- */
 let wake = null;
@@ -3129,7 +3380,7 @@ function syncAlerts(soon){
   clearTimeout(pushTimer);
   pushTimer = setTimeout(async () => {
     const lead = pushLead(), until = Date.now() + 14 * 864e5;
-    const list = state.trips.flatMap(t => [...tripAlerts(t, lead, until), ...tripBriefs(t, until)]).sort((a, b) => a.at.localeCompare(b.at)).slice(0, 150);
+    const list = state.trips.flatMap(t => [...tripAlerts(t, lead, until), ...tripBriefs(t, until), ...moneyAlerts(t, until)]).sort((a, b) => a.at.localeCompare(b.at)).slice(0, 150);
     const api = window.NextStopWeb.push, key = 'ns:pushSent:' + api.book(), sig = JSON.stringify(list);
     try{ if(localStorage.getItem(key) === sig) return; }catch{}
     try{ await api.schedule(list); try{ localStorage.setItem(key, sig); }catch{} }catch{ /* offline: the next change, or the next time the app opens, tries again */ }
@@ -3237,6 +3488,7 @@ async function start(){
   state.db.collection('books/' + state.book + '/places').onSnapshot(s => { state.places = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(p => p && p.createdAt); state.loadedP = true; schedule(); }, err);
   state.db.collection('books/' + state.book + '/imports').onSnapshot(s => { state.imports = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(m => m && m.createdAt); schedule(); }, () => {});
   state.db.collection('books/' + state.book + '/trips').onSnapshot(s => { state.trips = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => t && t.createdAt); state.loadedT = true; schedule(); syncAlerts(); }, err);
+  state.db.doc('users/' + state.me + '/money/' + state.book).onSnapshot(s => { state.money = (s && s.exists && s.data()) || {}; schedule(); syncAlerts(); }, () => {});
   checkPush();
   state.sampleReady = window.claude.use('sample').then(s => { state.sample = s || null; state.claude = s ? 'on' : 'off'; schedule(); }).catch(() => { state.claude = 'off'; });
   /* Offline: everything saved on this device still opens and can be changed (it syncs when the connection is back),
@@ -3262,7 +3514,7 @@ async function start(){
     const busy = document.createElement('button'); toast('✨ Claude is sorting your places into days…'); sortIntoDays(t, busy); });
   view.addEventListener('click', e => { const b = e.target.closest('[data-sharetrip]'); if(b){ const t = tripById(b.dataset.sharetrip); if(t) shareTrip(t); } });
   view.addEventListener('click', async e => { const b = e.target.closest('[data-official]'); if(!b) return; const t = tripById(b.dataset.official); if(!t) return;
-    if(!t.start){ location.hash = '#/t/' + t.id + '/edit?official=1'; return; }
+    if(!t.start){ location.hash = '#/t/' + t.id + '/edit?official=1' + (/^\d{4}-\d{2}-\d{2}$/.test(b.dataset.go || '') ? '&go=' + b.dataset.go : ''); return; }
     const ok = await confirmPanel('Make it a trip?', `<p style="margin:0">${esc(t.name || 'This plan')} moves from Planning to <b>Coming up</b>, with its countdown, and you can add it to your calendar.</p><p class="muted small" style="margin:0">${esc(tripDates(t))}. Need different dates? Change them on Edit trip.</p>`, '✈️ Make it a trip');
     if(ok) bdoc('trips/' + t.id).update({ maybe: false }).then(() => toast('It’s a trip now. Enjoy the countdown!')).catch(() => toast('Couldn’t save')); });
   view.addEventListener('click', async e => { const b = e.target.closest('[data-wxmove]'); if(!b) return; const t = tripById(route()[1]); if(!t) return; b.disabled = true;
