@@ -93,11 +93,16 @@ function tripDates(t){
   return noDays(t) ? 'No dates or days yet' : dayKeys(t).length + (dayKeys(t).length === 1 ? ' day' : ' days') + ' · dates not set';
 }
 /* A maybe trip is one you're still deciding on. You plan it like any trip (days, Sort into days, Plan day, notes),
-   but it stays out of Coming up, has no countdown and no calendar file until you make it official. */
+   but it stays out of Booked, has no countdown and no calendar file until you move it there. */
 const isMaybe = t => !!(t && t.maybe);
+/* a booked trip can be cancelled: it keeps everything and goes into the travel history, marked cancelled */
+const isCancelled = t => !!(t && t.cancelled);
+/* a plan becomes a booked trip once something on it is booked: a stop with booking details, or a booking cost */
+const BOOKING_CATS = ['Flights', 'Stay', 'Transport', 'Activities'];
+const hasBooking = t => Object.values(t.items || {}).some(it => it && it.booked) || Object.values(t.costs || {}).some(c => c && !c.settle && c.amount > 0 && BOOKING_CATS.includes(c.cat));
 function countdown(t){
   const today = todayIso();
-  if(!t.start || isMaybe(t)) return '';
+  if(!t.start || isMaybe(t) || isCancelled(t)) return '';
   if(t.end && today > t.end) return 'Back home';
   if(today >= t.start){ const keys = dayKeys(t); const i = keys.indexOf(today); return i >= 0 ? 'Happening now · Day ' + (i + 1) + ' of ' + keys.length : 'Happening now'; }
   const n = daysBetween(today, t.start); return n === 1 ? 'Tomorrow!' : 'In ' + n + ' days';
@@ -489,7 +494,7 @@ function planTripHere(places, name){
     <label class="f"><span>Trip name</span><input class="inp" id="ptName" value="${esc(name)}" maxlength="80"></label>
     <div class="formgrid"><label class="f"><span>How many days (optional)</span><input class="inp" id="ptDays" type="number" min="1" max="30" placeholder="Not sure yet"></label>
       <label class="f"><span>First day (optional)</span><input class="inp" id="ptStart" type="date"></label></div>
-    <label class="row small" style="gap:8px"><input type="checkbox" id="ptMaybe" checked> Start it in Planning. Make it a trip when you decide to go.</label>
+    <label class="row small" style="gap:8px"><input type="checkbox" id="ptMaybe" checked> Start it in Planning. Move it to Booked once you’ve booked.</label>
     <div class="row"><button class="btn primary" type="submit">Plan it</button><button class="btn" type="button" data-n>Cancel</button></div></form>`;
   document.body.append(m);
   const close = () => m.remove();
@@ -501,7 +506,7 @@ function planTripHere(places, name){
     const start = m.querySelector('#ptStart').value, nDays = pd.value ? Math.max(1, Math.min(30, +pd.value)) : start ? days : 0;
     const end = start ? iso(new Date(fromIso(start).getTime() + (nDays - 1) * 864e5 + 3600e3)) : '';
     const id = newId('t'), items = {}; places.forEach((p, i) => { items[newId('i')] = { day: '', order: i, placeId: p.id, time: '' }; });
-    try{ await bdoc('trips/' + id).set({ name: m.querySelector('#ptName').value.trim() || name, destination: name, start: start || '', end, nDays, items, packing: {}, notes: '', ...(m.querySelector('#ptMaybe').checked ? { maybe: true } : {}), addedBy: state.me, createdAt: Date.now() });
+    try{ await bdoc('trips/' + id).set({ name: m.querySelector('#ptName').value.trim() || name, destination: name, start: start || '', end, nDays, items, packing: {}, notes: '', ...(m.querySelector('#ptMaybe').checked ? { maybe: true } : { bookedAt: Date.now() }), addedBy: state.me, createdAt: Date.now() });
       close(); if(state.sample && n >= 2 && nDays) state.autoSort = id; location.hash = '#/t/' + id; }
     catch(err){ toast('Couldn’t create it: ' + (err.message || 'try again')); b.disabled = false; } };
 }
@@ -1053,7 +1058,7 @@ function renderPlace(id){
       <div class="row"><a class="btn sea" href="${esc(mapsUrl(p))}" target="_blank" rel="noopener">Open in Maps ↗</a>${p.website ? `<a class="btn" href="${esc(p.website)}" target="_blank" rel="noopener">Website ↗</a>` : ''}${p.sourceUrl && !p.bookUrl ? `<a class="btn" href="${esc(p.sourceUrl)}" target="_blank" rel="noopener">Original post ↗</a>` : ''}</div>
       ${safeTourUrl(p.bookUrl) ? `<div class="bookbar"><a class="btn primary" href="${esc(safeTourUrl(p.bookUrl))}" target="_blank" rel="noopener sponsored">Book on Viator ↗</a><span class="small">${esc([p.tourPrice != null ? 'From ' + money(p.tourPrice, p.tourCurrency) : '', tourLine({ rating: p.tourRating, reviews: p.tourReviews, freeCancel: p.tourFreeCancel })].filter(Boolean).join(' · '))}</span></div>` : ''}
       ${w ? `<div class="addtrip" style="margin-top:16px">${tlist.length ? `<b>Add to a trip</b><div class="row"><select class="inp" id="atTrip" aria-label="Trip">${tlist.map(t => `<option value="${esc(t.id)}">${esc(t.name)}${isMaybe(t) ? ' (planning)' : ''}</option>`).join('')}</select><select class="inp" id="atDay" aria-label="Day"></select><button class="btn primary small" type="button" id="atGo">Add</button></div>` : `<b>Planning a trip?</b><span class="small">Make one, then add this place to a day.</span>`}
-        <div class="row small">${planned.map(x => `<a href="#/t/${esc(x.t.id)}">In ${esc(x.t.name)}${isMaybe(x.t) ? ' (planning)' : ''}: ${esc(dayLabel(x.t, x.it.day))}</a>`).join(' · ')}<a href="#/trips?new=1" style="margin-left:auto">＋ New trip</a></div></div>` : ''}
+        <div class="row small">${planned.map(x => `<a href="#/t/${esc(x.t.id)}">In ${esc(x.t.name)}${isMaybe(x.t) ? ' (planning)' : ''}: ${esc(dayLabel(x.t, x.it.day))}</a>`).join(' · ')}<a href="#/trips?new=1" style="margin-left:auto">＋ Plan a new trip</a></div></div>` : ''}
     </div>
   </section>
   <section class="cols">
@@ -1173,7 +1178,7 @@ function tripCard(t){
   if(isMaybe(t)) return planCard(t);
   const n = Object.values(t.items || {}).filter(it => it && it.placeId).length, cd = countdown(t), cov = tripCover(t);
   return `<a class="tripcard" href="#/t/${esc(t.id)}"><div class="band" style="--h:${hue(t.destination || t.name)}">${cov ? `<img src="/_blob/${esc(cov)}" alt="">` : ''}<b>${esc(t.name || 'Trip')}</b></div>
-    <div class="tb"><span>${esc(t.destination || '')}</span><span class="muted small">${esc(tripDates(t))}</span><span class="row small" style="justify-content:space-between">${isMaybe(t) ? '<span class="maybetag">Maybe</span>' : cd ? `<span class="countdown">${esc(cd)}</span>` : '<span></span>'}<span class="muted">${n} stop${n === 1 ? '' : 's'}</span></span></div></a>`;
+    <div class="tb"><span>${esc(t.destination || '')}</span><span class="muted small">${esc(tripDates(t))}</span><span class="row small" style="justify-content:space-between">${isCancelled(t) ? '<span class="maybetag">Cancelled</span>' : isMaybe(t) ? '<span class="maybetag">Maybe</span>' : cd ? `<span class="countdown">${esc(cd)}</span>` : '<span></span>'}<span class="muted">${n} stop${n === 1 ? '' : 's'}</span></span></div></a>`;
 }
 /* ---------- Planning ----------
    A plan is a place you're thinking about (a country, region or city) with the ideas you'd like to do there:
@@ -1198,41 +1203,44 @@ function renderTrips(){
   const was = $('#tripForm'), kept = was && !was.hidden ? [...was.querySelectorAll('input')].map(i => [i.id, i.type === 'checkbox' ? i.checked : i.value]) : null;
   const plans = state.trips.filter(isMaybe).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   const real = state.trips.filter(t => !isMaybe(t));
-  const past = real.filter(t => t.end && t.end < today).sort((a, b) => b.end.localeCompare(a.end));
+  const past = real.filter(t => isCancelled(t) || (t.end && t.end < today)).sort((a, b) => (b.end || b.start || iso(new Date(b.cancelledAt || 0))).localeCompare(a.end || a.start || iso(new Date(a.cancelledAt || 0))));
+  const nCan = past.filter(isCancelled).length;
   const next = real.filter(t => !past.includes(t)).sort((a, b) => (a.start || '9999') .localeCompare(b.start || '9999') || (b.createdAt || 0) - (a.createdAt || 0));
-  const showNew = /new=1/.test(location.hash) || (!real.length && !plans.length);
+  const showNew = /booked=1/.test(location.hash);
   const names = placeNames(), planned = new Set(plans.map(t => String(t.destination || t.name).toLowerCase()));
   const sugg = names.filter(n => !planned.has(n.toLowerCase())).slice(0, 6);
-  view.innerHTML = `<div class="sechead"><h1>Trips</h1><div class="row">${w ? '<button class="btn primary" type="button" id="newT">＋ New trip</button>' : ''}</div></div>
-    <form class="box newtrip" id="tripForm" ${showNew && w ? '' : 'hidden'} novalidate>
-      <h3>Plan a new trip</h3>
+  /* every trip starts in Planning; one you've already booked can skip straight to Booked */
+  view.innerHTML = `<div class="sechead"><h1>Trips</h1></div>
+    <section id="plans" class="plansec"><div class="sechead" style="margin-top:6px"><h2>Planning</h2>${plans.length >= 2 ? `<a class="btn small" href="#/compare/${esc(plans.slice(0, 2).map(t => t.id).join(','))}">⇄ Compare</a>` : ''}</div>
+    <p class="muted small" style="margin-top:-6px">Every trip starts here. Add somewhere you’re thinking of going and collect what you’d like to do there: no dates needed. Once it’s booked, it moves to Booked.</p>
+    ${w ? `<form class="planadd" id="planAdd" novalidate><div class="row"><input class="inp" id="plWhere" list="plNames" placeholder="Where are you thinking of going?" maxlength="80" autocomplete="off" aria-label="Where are you thinking of going?" style="flex:1;min-width:0"><button class="btn primary" type="submit">＋ Plan it</button></div>
+      <datalist id="plNames">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      ${sugg.length ? `<div class="chips">${sugg.map(n => `<button class="chip" type="button" data-plwhere="${esc(n)}">＋ ${esc(n)}</button>`).join('')}</div>` : ''}</form>
+      <p class="small" style="margin:10px 0 0"${showNew ? ' hidden' : ''} id="bookedLink"><button class="linkbtn" type="button" id="newT">Already booked? Skip to Booked →</button></p>
+      <form class="box newtrip" id="tripForm" ${showNew ? '' : 'hidden'} novalidate>
+      <h3>Add a booked trip</h3>
       <div class="formgrid"><label class="f"><span>Trip name</span><input class="inp" id="tName" placeholder="e.g. Portugal in May" maxlength="80"></label>
         <label class="f"><span>Where to</span><input class="inp" id="tDest" placeholder="e.g. Lisbon & the Algarve, Portugal" maxlength="120"></label></div>
       <div class="formgrid"><label class="f"><span>First day</span><input class="inp" id="tStart" type="date"></label><label class="f"><span>Last day</span><input class="inp" id="tEnd" type="date"></label>
         <label class="f"><span>No dates yet? Number of days (optional)</span><input class="inp" id="tDays" type="number" min="1" max="30" placeholder="Not sure yet"></label></div>
-      <p class="muted small" style="margin:0">Still deciding where to go? Add it under <a href="#/plan">Planning</a> below instead: no dates needed.</p>
-      <div class="row"><button class="btn primary" type="submit">Create trip</button>${real.length || plans.length ? '<button class="btn ghost" type="button" id="tCancel">Cancel</button>' : ''}</div></form>
-    ${!real.length && !plans.length ? `<div class="empty" style="margin-top:16px"><h2>No trips yet</h2><p>Make one, then drag your saved ideas into its days. Not sure when yet? Add the place under Planning.</p></div>` : ''}
-    ${next.length ? `<div class="sechead" style="margin-top:18px"><h2>Coming up</h2></div><div class="tripgrid">${next.map(tripCard).join('')}</div>` : ''}
-    <section id="plans" class="plansec"><div class="sechead" style="margin-top:28px"><h2>Planning</h2>${plans.length >= 2 ? `<a class="btn small" href="#/compare/${esc(plans.slice(0, 2).map(t => t.id).join(','))}">⇄ Compare</a>` : ''}</div>
-    <p class="muted small" style="margin-top:-6px">Places you’re thinking about, with what you’d like to do in each. No dates needed: make one a trip when you decide to go.</p>
-    ${w ? `<form class="planadd" id="planAdd" novalidate><div class="row"><input class="inp" id="plWhere" list="plNames" placeholder="Somewhere you’re thinking about: Portugal, Kyoto…" maxlength="80" autocomplete="off" aria-label="Where are you thinking of going?" style="flex:1;min-width:0"><button class="btn" type="submit">＋ Add</button></div>
-      <datalist id="plNames">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
-      ${sugg.length ? `<div class="chips">${sugg.map(n => `<button class="chip" type="button" data-plwhere="${esc(n)}">＋ ${esc(n)}</button>`).join('')}</div>` : ''}</form>` : ''}
+      <div class="row"><button class="btn primary" type="submit">Add to Booked</button><button class="btn ghost" type="button" id="tCancel">Cancel</button></div></form>` : ''}
     ${plans.length ? `<div class="tripgrid" style="margin-top:14px">${plans.map(planCard).join('')}</div>` : ''}</section>
-    ${past.length ? `<div class="sechead" style="margin-top:28px"><h2>Past trips</h2></div><div class="tripgrid">${past.map(tripCard).join('')}</div>` : ''}`;
+    ${next.length ? `<div class="sechead" style="margin-top:28px"><h2>Booked</h2></div><div class="tripgrid">${next.map(tripCard).join('')}</div>` : ''}
+    ${past.length ? `<section id="history"><div class="sechead" style="margin-top:28px"><h2>Travel history</h2></div><p class="muted small" style="margin-top:-6px">${past.length - nCan} trip${past.length - nCan === 1 ? '' : 's'} taken${nCan ? ` · ${nCan} cancelled` : ''}</p><div class="tripgrid">${past.map(tripCard).join('')}</div></section>` : ''}`;
+  if(/new=1/.test(location.hash) && w && !render.same) requestAnimationFrame(() => { const i = $('#plWhere'); if(i) i.focus(); });
   if(route()[0] === 'plan' && !render.same) requestAnimationFrame(() => { const p = $('#plans'); if(p) window.scrollTo(0, p.getBoundingClientRect().top + window.scrollY - 70); });
   const form = $('#tripForm'), nb = $('#newT');
-  if(kept && w){ form.hidden = false; for(const [k, v] of kept){ const i = k && $('#' + k); if(i){ if(i.type === 'checkbox') i.checked = v; else i.value = v; } } }
-  if(nb) nb.onclick = () => { form.hidden = false; $('#tName').focus(); };
-  const cx = $('#tCancel'); if(cx) cx.onclick = () => { form.hidden = true; if(/new=1/.test(location.hash)) location.hash = '#/trips'; };
+  if(!form) return;
+  if(kept && w){ form.hidden = false; $('#bookedLink').hidden = true; for(const [k, v] of kept){ const i = k && $('#' + k); if(i){ if(i.type === 'checkbox') i.checked = v; else i.value = v; } } }
+  if(nb) nb.onclick = () => { form.hidden = false; $('#bookedLink').hidden = true; $('#tName').focus(); };
+  const cx = $('#tCancel'); if(cx) cx.onclick = () => { form.hidden = true; $('#bookedLink').hidden = false; if(/booked=1/.test(location.hash)) location.hash = '#/trips'; };
   form.onsubmit = async e => { e.preventDefault();
     const name = $('#tName').value.trim(), dest = $('#tDest').value.trim(); let start = $('#tStart').value, end = $('#tEnd').value;
     if(!name && !dest){ toast('Give the trip a name or a destination'); return; }
     if(start && !end) end = start; if(end && !start) start = end; if(start && end && end < start) [start, end] = [end, start];
     if(start && daysBetween(start, end) > 44){ toast('Trips can be up to 45 days long'); return; }
     const id = newId('t');
-    try{ await bdoc('trips/' + id).set({ name: name || dest, destination: dest, start: start || '', end: end || '', nDays: $('#tDays').value ? Math.max(1, Math.min(30, +$('#tDays').value)) : 0, items: {}, packing: {}, notes: '', addedBy: state.me, createdAt: Date.now() });
+    try{ await bdoc('trips/' + id).set({ name: name || dest, destination: dest, start: start || '', end: end || '', nDays: $('#tDays').value ? Math.max(1, Math.min(30, +$('#tDays').value)) : 0, items: {}, packing: {}, notes: '', addedBy: state.me, createdAt: Date.now(), bookedAt: Date.now() });
       location.hash = '#/t/' + id; }catch(err){ toast('Couldn’t create it: ' + (err.message || 'try again')); } };
   if(!w) return;
   const go = async where => { where = String(where || '').trim().slice(0, 80); if(!where){ $('#plWhere').focus(); toast('Type a place'); return; }
@@ -1244,7 +1252,7 @@ function renderTrips(){
   $$('[data-plwhere]').forEach(b => b.onclick = () => { b.disabled = true; go(b.dataset.plwhere); });
 }
 /* A trip's frame, the same on every tab: back, the name and dates on two short lines, a ⋯ menu for the trip's actions,
-   what's next while the trip is on, and the tabs on one row that scrolls sideways on a phone. Only "Make it a trip"
+   what's next while the trip is on, and the tabs on one row that scrolls sideways on a phone. Only "It’s booked"
    stays out of the menu, on a plan: it's the one thing to do there. */
 function tripHead(t, sub){
   const cd = countdown(t), npack = Object.values(t.packing || {}).filter(Boolean), done = npack.filter(x => x.checked).length;
@@ -1257,14 +1265,16 @@ function tripHead(t, sub){
     !maybe && w && state.sample ? `<button type="button" role="menuitem" data-importbk="${esc(t.id)}">📥 Import bookings</button>` : '',
     w && keys.length && state.sample && nPlaced >= 2 ? `<button type="button" role="menuitem" data-resort="${esc(t.id)}">✨ Sort into days again</button>` : '',
     FILES && (w || nDocs(t)) ? `<button type="button" role="menuitem" data-docs="${esc(t.id)}">📎 Travel documents${nDocs(t) ? ' (' + nDocs(t) + ')' : ''}</button>` : '',
+    w && !maybe && !isCancelled(t) && !(t.end && t.end < todayIso()) ? `<button type="button" role="menuitem" data-canceltrip="${esc(t.id)}">✕ Cancel trip</button>` : '',
+    w && isCancelled(t) ? `<button type="button" role="menuitem" data-restoretrip="${esc(t.id)}">↩ Restore trip</button>` : '',
     w ? `<a role="menuitem" href="#/t/${esc(t.id)}/edit">✎ ${maybe ? 'Edit plan' : 'Edit trip'}</a>` : ''].filter(Boolean);
   prefetchDocs(t);
   const tab = (key, href, label) => `<a href="${href}" ${sub === key ? 'aria-current="page"' : ''}>${label}</a>`;
   return `<div class="triptop"><a class="back" href="${maybe ? '#/plan' : '#/trips'}" aria-label="Back to Trips">←</a>
-    <div class="tt">${maybe ? '<span class="maybetag">Planning · not a trip yet</span>' : ''}<h1>${esc(t.name || 'Trip')}</h1><div class="muted small">${esc([t.destination, tripDates(t)].filter(Boolean).join(' · '))}${cd ? ` · <span class="countdown">${esc(cd)}</span>` : ''}</div></div>
+    <div class="tt">${maybe ? '<span class="maybetag">Planning</span>' : isCancelled(t) ? '<span class="maybetag">Cancelled</span>' : ''}<h1>${esc(t.name || 'Trip')}</h1><div class="muted small">${esc([t.destination, tripDates(t)].filter(Boolean).join(' · '))}${cd ? ` · <span class="countdown">${esc(cd)}</span>` : ''}</div></div>
     ${acts.length ? `<div class="menuwrap"><button class="more" type="button" data-menu aria-haspopup="menu" aria-expanded="false" aria-label="Trip options" title="Trip options">⋯</button><div class="popmenu" role="menu" hidden>${acts.join('')}</div></div>` : ''}</div>
-  ${maybe && w ? (gp => `<div class="row" style="margin:-4px 0 10px"><button class="btn small primary" type="button" data-official="${esc(t.id)}"${gp && gp.first ? ` data-go="${esc(iso(gp.first))}"` : ''}>✈️ Make it a trip${gp && gp.first && iso(gp.first) !== todayIso() ? ` from ${esc(goMonth(gp.first))}` : ''}</button></div>`)(t.start ? null : goPlan(t)) : ''}
-  ${sub !== 'go' && !maybe ? liveStrip(t) : ''}${sub !== 'journal' && !maybe ? recapStrip(t) : ''}
+  ${maybe && w ? (gp => `<p class="small" style="margin:-4px 0 10px"><button class="linkbtn" type="button" data-official="${esc(t.id)}"${gp && gp.first ? ` data-go="${esc(iso(gp.first))}"` : ''}>Already booked? Move to Booked →</button></p>`)(t.start ? null : goPlan(t)) : ''}
+  ${sub !== 'go' && !maybe && !isCancelled(t) ? liveStrip(t) : ''}${sub !== 'journal' && !maybe ? recapStrip(t) : ''}
   <nav class="subtabs" aria-label="Trip sections">${tab('plan', `#/t/${esc(t.id)}`, maybe && noDays(t) ? 'Ideas' : 'Plan')}${maybe && noDays(t) ? '' : tab('go', `#/t/${esc(t.id)}/go`, 'On the day')}${maybe && !npack.length ? '' : tab('pack', `#/t/${esc(t.id)}/pack`, `Packing${npack.length ? ' ' + done + '/' + npack.length : ''}${sub !== 'pack' && w && !tripStarted(t) && packHints(t).list.some(h => h.why.some(y => /^(Rain|Snow|Highs|Lows|Below)/.test(y))) ? '<span class="newdot" title="Suggestions for the weather"></span>' : ''}`)}${tab('costs', `#/t/${esc(t.id)}/costs`, `Costs${nCost ? ' ' + esc(money(spentOn, tripCur(t))) : ''}`)}${tab('map', `#/t/${esc(t.id)}/map`, 'Map')}${maybe ? '' : tab('journal', `#/t/${esc(t.id)}/journal`, `Journal${nJournal ? ' ' + nJournal : ''}`)}</nav>`;
 }
 const notFoundTrip = () => { view.innerHTML = '<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div><p class="status">This trip isn’t here anymore.</p>'; };
@@ -2027,13 +2037,13 @@ function renderCompare(arg){
   const order = state.trips.slice().sort((a, b) => (isMaybe(b) - isMaybe(a)) || (a.start || '9999').localeCompare(b.start || '9999'));
   const href = list => '#/compare/' + list.map(encodeURIComponent).join(',');
   const chip = t => { const on = ids.includes(t.id), next = on ? ids.filter(x => x !== t.id) : [...ids, t.id];
-    return `<a class="chip${on ? ' on' : ''}" href="${esc(href(next))}" aria-pressed="${on}"${!on && ids.length >= 3 ? ' aria-disabled="true" tabindex="-1"' : ''}>${on ? '✓ ' : ''}${esc(t.name || 'Trip')}${isMaybe(t) ? '' : ' <small>trip</small>'}</a>`; };
+    return `<a class="chip${on ? ' on' : ''}" href="${esc(href(next))}" aria-pressed="${on}"${!on && ids.length >= 3 ? ' aria-disabled="true" tabindex="-1"' : ''}>${on ? '✓ ' : ''}${esc(t.name || 'Trip')}${isMaybe(t) ? '' : ' <small>booked</small>'}</a>`; };
   const S = trips.map(tripStats), ai = state.cmpAI && state.cmpAI[ids.slice().sort().join(',')];
   const row = (label, cells, cls) => `<tr${cls ? ` class="${cls}"` : ''}><th scope="row">${label}</th>${cells.map(c => `<td>${c}</td>`).join('')}</tr>`;
   const kindsOf = st => Object.entries(st.kinds).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => `${KIND_ICON[k] || '📍'} ${esc(k)} ${n}`).join('<br>') || '–';
   const usd = n => '$' + Math.round(n / 10) * 10, later = '–<br><small>Once it has days</small>';
   const table = trips.length < 2 ? '' : `<div class="cmpwrap"><table class="cmp" style="--n:${trips.length}">
-    <thead><tr><th></th>${trips.map(t => `<th scope="col"><a href="#/t/${esc(t.id)}">${esc(t.name || 'Trip')}</a>${isMaybe(t) ? '' : '<span class="maybetag">Trip</span>'}<small>${esc(t.destination || '')}</small></th>`).join('')}</tr></thead>
+    <thead><tr><th></th>${trips.map(t => `<th scope="col"><a href="#/t/${esc(t.id)}">${esc(t.name || 'Trip')}</a>${isMaybe(t) ? '' : '<span class="maybetag">Booked</span>'}<small>${esc(t.destination || '')}</small></th>`).join('')}</tr></thead>
     <tbody>
     ${row('When', trips.map(t => esc(tripDates(t)) + (countdown(t) ? `<br><span class="countdown">${esc(countdown(t))}</span>` : '')))}
     ${row('Places', S.map(st => `${st.places.length} place${st.places.length === 1 ? '' : 's'}${st.unsched && st.keys.length ? `<br><small>${st.unsched} not on a day yet</small>` : ''}`))}
@@ -2049,14 +2059,13 @@ function renderCompare(arg){
     ${row('Hotels', S.map(st => !st.keys.length ? later : `${st.nights} of ${st.keys.length} night${st.keys.length === 1 ? '' : 's'} set`))}
     ${row('Timing problems', S.map(st => !st.keys.length ? later : st.warns ? `⚠️ ${st.warns}` : 'None'))}
     ${ai ? row('✨ Good for', trips.map(t => esc((ai.trips[t.id] || {}).goodFor || '–')), 'ai') + row('✨ Watch out', trips.map(t => esc((ai.trips[t.id] || {}).watchOut || '–')), 'ai') + row('✨ Timing', trips.map(t => esc((ai.trips[t.id] || {}).timing || '–')), 'ai') : ''}
-    ${canWrite() && trips.some(isMaybe) ? row('', trips.map(t => isMaybe(t) ? `<button class="btn small primary" type="button" data-official="${esc(t.id)}">✈️ Make it a trip</button>` : '')) : ''}
     </tbody></table></div>
     <p class="muted small">Rough figures from your saved places: travel is estimated from the map, and spend counts entries and tours only, not flights, hotels or meals.</p>
     ${ai ? `<div class="box cmpai"><h3>✨ Claude’s take</h3><p>${esc(ai.verdict)}</p></div>` : state.sample ? `<p><button class="btn sea" type="button" id="cmpAI">✨ Compare with Claude</button></p>` : ''}`;
   view.innerHTML = `<div class="backbar"><a class="btn small" href="#/plan">← Trips</a></div>
     <div class="sechead"><h1>Compare places</h1></div>
     ${state.trips.length < 2 ? `<div class="empty"><h2>Plan two places to compare them</h2><p>Add a couple of places you’re thinking about under Planning in Trips, collect ideas for each, then see them side by side. <a href="#/plan">Go to Planning</a></p></div>` : `
-    <p class="muted" style="margin-top:-6px">Pick two or three. Your plans come first; trips you’ve already made are here too.</p>
+    <p class="muted" style="margin-top:-6px">Pick two or three. Your plans come first; booked trips are here too.</p>
     <div class="chips cmpchips">${order.map(chip).join('')}</div>
     ${trips.length === 1 ? '<p class="hint">Pick one more to compare.</p>' : ''}${table}`}`;
   const b = $('#cmpAI'); if(b) b.onclick = () => compareWithClaude(trips, S, b);
@@ -2087,8 +2096,8 @@ function renderTripEdit(id){
       <label class="f"><span>Where to</span><input class="inp" id="tDest" value="${esc(t.destination || '')}" maxlength="120"></label></div>
     <div class="formgrid"><label class="f"><span>First day</span><input class="inp" id="tStart" type="date" value="${esc(t.start || goP)}"></label><label class="f"><span>Last day</span><input class="inp" id="tEnd" type="date" value="${esc(t.end || goEnd)}"></label>
       <label class="f"><span>No dates? Number of days (empty for none yet)</span><input class="inp" id="tDays" type="number" min="1" max="30" placeholder="No days yet" value="${t.nDays === 0 || t.nDays === '0' ? '' : esc(t.nDays || 3)}"></label></div>
-    <label class="row small" style="gap:8px"><input type="checkbox" id="tMaybe" ${isMaybe(t) && !/official=1/.test(location.hash) ? 'checked' : ''}> Keep it in Planning: not a trip yet (no countdown or calendar)</label>
-    ${/official=1/.test(location.hash) ? `<p class="note" style="margin:0">${goP ? 'These are the first dates you’ll have the money for. Change them if you like, then Save to make it a trip.' : 'Add the dates if you know them, then Save to make it a trip. You can also save without dates.'}</p>` : ''}
+    <label class="row small" style="gap:8px"><input type="checkbox" id="tMaybe" ${isMaybe(t) && !/official=1/.test(location.hash) ? 'checked' : ''}> Still planning: not booked yet (no countdown or calendar)</label>
+    ${/official=1/.test(location.hash) ? `<p class="note" style="margin:0">${goP ? 'These are the first dates you’ll have the money for. Change them to your booking’s dates, then Save to move it to Booked.' : 'Add your booking’s dates, then Save to move it to Booked. You can also save without dates.'}</p>` : ''}
     <label class="f"><span>Trip notes (shown at the top of the plan)</span><textarea class="inp" id="tNotes" placeholder="Flights, where you’re staying, confirmation numbers…">${esc(t.notes || '')}</textarea></label>
     <p class="muted small">If you change the dates, each day’s plans move with it: what was on Day 1 stays on Day 1.</p>
     <div class="row"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" id="tDup">Make a copy</button><button class="btn danger" type="button" id="tDel" style="margin-left:auto">Delete trip</button></div>
@@ -2103,8 +2112,8 @@ function renderTripEdit(id){
     for(const [iid, it] of Object.entries(t.items || {})){ if(!it) continue; const i = oldK.indexOf(it.day); const nd = i >= 0 && i < newK.length ? newK[i] : ''; if(nd !== it.day) items[iid] = { day: nd }; }
     const moved = {}; oldK.forEach((k, i) => { const pid = (t.stays || {})[k]; if(pid && i < newK.length) moved[newK[i]] = pid; });
     const stays = {}; for(const k of Object.keys(t.stays || {})) if(!(k in moved)) stays[k] = { __delete__: true }; Object.assign(stays, moved);
-    try{ await bdoc('trips/' + id).update({ name: $('#tName').value.trim() || t.name, destination: $('#tDest').value.trim(), start, end, nDays: next.nDays, notes: $('#tNotes').value.trim().slice(0, 2000), maybe: $('#tMaybe').checked, ...(Object.keys(items).length ? { items } : {}), ...(Object.keys(stays).length ? { stays } : {}) });
-      location.hash = '#/t/' + id; toast(isMaybe(t) && !$('#tMaybe').checked ? 'It’s a trip now. Find it in Trips.' : 'Saved'); }catch(err){ toast('Couldn’t save: ' + (err.message || 'try again')); } };
+    try{ await bdoc('trips/' + id).update({ name: $('#tName').value.trim() || t.name, destination: $('#tDest').value.trim(), start, end, nDays: next.nDays, notes: $('#tNotes').value.trim().slice(0, 2000), maybe: $('#tMaybe').checked, ...(isMaybe(t) && !$('#tMaybe').checked ? { bookedAt: Date.now(), keepPlanning: false } : !isMaybe(t) && $('#tMaybe').checked ? { keepPlanning: true } : {}), ...(Object.keys(items).length ? { items } : {}), ...(Object.keys(stays).length ? { stays } : {}) });
+      location.hash = '#/t/' + id; toast(isMaybe(t) && !$('#tMaybe').checked ? 'Moved to Booked. Enjoy the countdown!' : 'Saved'); }catch(err){ toast('Couldn’t save: ' + (err.message || 'try again')); } };
   $('#tDup').onclick = async e => { e.target.disabled = true; const nid = newId('t'), packing = {};
     for(const [k, x] of Object.entries(t.packing || {})) if(x && x.text) packing[k] = { ...x, checked: false };
     const items = {}; for(const [k, x] of Object.entries(t.items || {})) if(x){ const { done, booked, conf, link, ...rest } = x; items[k] = rest; }   /* bookings belong to the old trip */
@@ -2633,7 +2642,7 @@ function costEditor(t, cid){
     const all = split.size === people.length;
     const val = { what: m.querySelector('#cWhat').value.trim().slice(0, 80), amount, paidBy: m.querySelector('#cBy').value, split: all ? [] : [...split], cat: m.querySelector('#cCat').value, day: m.querySelector('#cDay') ? m.querySelector('#cDay').value : '' };
     if(up){ val.unpaid = up.checked; val.due = up.checked ? m.querySelector('#cDue').value : ''; }
-    try{ await bdoc('trips/' + t.id).update({ costs: { [cid || newId('c')]: c ? val : { ...val, at: Date.now(), addedBy: state.me } }, ...(t.currency ? {} : { currency: cur }) }); close(); if(!c) toast('Added ' + money(amount, cur)); }
+    try{ await bdoc('trips/' + t.id).update({ costs: { [cid || newId('c')]: c ? val : { ...val, at: Date.now(), addedBy: state.me } }, ...(t.currency ? {} : { currency: cur }) }); close(); if(!c && !(isMaybe(t) && !t.keepPlanning && !hasBooking(t) && BOOKING_CATS.includes(val.cat))) toast('Added ' + money(amount, cur)); }   /* else the move to Booked says so */
     catch{ toast('Couldn’t save'); } };
 }
 /* ---------- when can I go? ----------
@@ -2710,7 +2719,7 @@ function goPlan(t){
   return { S, C, saved, covered, first, alt, by, short, need: first ? byMonth[first.getMonth()] : C.share, byMonth, pays };
 }
 function goCard(t){
-  if(tripStarted(t)) return '';
+  if(tripStarted(t) || isCancelled(t)) return '';
   const w = canWrite(), B = t.budget, S = myMoney(t), C = costOf(t, null), maybe = isMaybe(t);
   const nm = esc(t.destination || t.name || 'this trip');
   if(!B) return `<section class="box gocard" id="gocard"><h3>💰 When can I go?</h3>
@@ -2718,7 +2727,7 @@ function goCard(t){
     ${w ? `<div class="gorow"><label class="f grow"><span>Flying from</span><input class="inp" id="goFrom" maxlength="60" placeholder="Your city or airport" value="${esc(localStorage.getItem('ns:homeCity') || '')}"></label>
       <label class="f sm"><span>People</span><input class="inp" id="goPpl" type="number" inputmode="numeric" min="1" max="20" value="${Math.max(1, Object.keys(t.people || {}).length)}"></label></div>
       <div class="row" style="margin-top:10px">${state.sample ? '<button class="btn sea" type="button" id="goAI">✨ Estimate the cost</button>' : ''}<button class="linkbtn" type="button" id="goOwn">${state.sample ? 'or type your own numbers' : 'Type in what it costs'}</button></div>
-      ${state.sample ? `<p class="muted small" style="margin:8px 0 0">Claude checks current prices for ${tripLen(t).days} days and your places. Uses an import.</p>` : ''}`
+      ${state.sample ? `<p class="muted small" style="margin:8px 0 0">Claude checks current prices for ${tripLen(t).days} day${tripLen(t).days === 1 ? '' : 's'} and your places. Uses an import.</p>` : ''}`
       : '<p class="muted small" style="margin:0">Someone who can edit this book can add what it costs.</p>'}</section>`;
   const cur = C.cur, P = goPlan(t), edit = state.goEdit === t.id || !S || !(+S.amt > 0);
   const cost = `<div class="gocost"><b>About ${esc(money(round10(C.total), cur))}</b><small>${C.people > 1 ? `for ${C.people} · ${esc(money(round10(C.share), cur))} each · ` : ''}${C.days} day${C.days === 1 ? '' : 's'}</small></div>`;
@@ -2854,6 +2863,7 @@ function costNumbers(t, first){
 /* payday reminders and bills due, for the alerts on this phone */
 function moneyAlerts(t, until){
   const out = [], now = Date.now(), at9 = d => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9, 0); return x; };
+  if(isCancelled(t)) return out;
   const S = myMoney(t), P = S && S.remind && !tripStarted(t) ? goPlan(t) : null;
   if(P && !(P.by ? P.by.ok && P.covered >= P.by.need : P.first && iso(P.first) === todayIso())){ const cur = P.C.cur;
     for(const d of P.pays){ const at = at9(d); if(at.getTime() > until) break; if(at.getTime() < now - 60000) continue;
@@ -3319,7 +3329,7 @@ function leaveFor(plan, r){
 }
 function tripAlerts(t, lead, until){
   const out = [], now = Date.now();
-  if(isMaybe(t)) return out;
+  if(isMaybe(t) || isCancelled(t)) return out;
   for(const day of dayKeys(t)){
     const d0 = fromIso(day); if(!d0 || day < todayIso() || d0.getTime() > until) continue;
     const plan = dayPlan(t, day);
@@ -3349,7 +3359,7 @@ const dayWhere = (t, day) => { const n = new Map();
 const wxWords = (w, fromH) => { if(!w || w.max == null) return ''; const h = rainFrom(w, fromH);
   return `${wxIcon(w)} ${wxName(w)}, ${deg(w.max)}/${deg(w.min)}${w.pop != null && w.pop >= 30 ? `, ${w.pop}% chance of rain` : ''}${h != null ? `, rain likely from ${hhmm(h * 60)}` : ''}`; };
 function tripBriefs(t, until){
-  const out = [], set = briefAt(); if(set === 'off' || isMaybe(t)) return out;
+  const out = [], set = briefAt(); if(set === 'off' || isMaybe(t) || isCancelled(t)) return out;
   const keys = dayKeys(t), now = Date.now();
   keys.forEach((day, i) => {
     const d0 = fromIso(day); if(!d0 || day < todayIso() || d0.getTime() > until) return;
@@ -3392,7 +3402,7 @@ const ALERT_HIDE = 'ns:alertsHide';
 /* the switch, on On the day: only for trips still to come or happening, and only where a phone can show notifications */
 function alertsBox(t){
   const st = state.push;
-  if(!st || st === 'unsupported' || isMaybe(t) || !t.end || t.end < todayIso() || !dayKeys(t).some(fromIso)) return '';
+  if(!st || st === 'unsupported' || isMaybe(t) || isCancelled(t) || !t.end || t.end < todayIso() || !dayKeys(t).some(fromIso)) return '';
   const n = tripAlerts(t, pushLead(), Infinity).length, b = briefAt(), nb = tripBriefs(t, Infinity).length;
   const bt = x => x === 'off' ? 'Off' : x.replace(/^0/, '');
   if(st === 'on') return `<details class="alertbox on"${state.alertsOpen ? ' open' : ''}><summary>🔔 Alerts are on · ${pushLead()} min before you leave${b !== 'off' ? ` · morning brief ${bt(b)}` : ''}</summary>
@@ -3476,6 +3486,16 @@ function renderGo(id, dayArg){
   const dc = $('#doneCk'); if(dc) dc.onchange = async () => { await bdoc('trips/' + id).update({ items: { [it.iid]: { done: dc.checked } } }).catch(() => toast('Couldn’t save')); if(dc.checked && i < stops.length - 1) go(i + 1); };
 }
 
+/* As things get booked, a plan moves to Booked by itself (once: Undo, or "Still planning" on Edit, keeps it in Planning) */
+const autoMoved = new Set();
+function autoBook(){
+  if(!canWrite()) return;
+  for(const t of state.trips){ if(!isMaybe(t) || t.keepPlanning || isCancelled(t) || autoMoved.has(t.id) || !hasBooking(t)) continue;
+    autoMoved.add(t.id);
+    bdoc('trips/' + t.id).update({ maybe: false, bookedAt: Date.now() })
+      .then(() => toast(`Your first booking is in: ${t.name || 'this plan'} moved to Booked`, { label: 'Undo', fn: () => bdoc('trips/' + t.id).update({ maybe: true, keepPlanning: true }).catch(() => {}) }))
+      .catch(() => autoMoved.delete(t.id)); }
+}
 /* ---------- start ---------- */
 async function start(){
   try{
@@ -3487,7 +3507,7 @@ async function start(){
   const err = () => { view.innerHTML = '<p class="status">Couldn’t load your trip book. Check your connection and refresh.</p>'; };
   state.db.collection('books/' + state.book + '/places').onSnapshot(s => { state.places = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(p => p && p.createdAt); state.loadedP = true; schedule(); }, err);
   state.db.collection('books/' + state.book + '/imports').onSnapshot(s => { state.imports = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(m => m && m.createdAt); schedule(); }, () => {});
-  state.db.collection('books/' + state.book + '/trips').onSnapshot(s => { state.trips = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => t && t.createdAt); state.loadedT = true; schedule(); syncAlerts(); }, err);
+  state.db.collection('books/' + state.book + '/trips').onSnapshot(s => { state.trips = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => t && t.createdAt); state.loadedT = true; autoBook(); schedule(); syncAlerts(); }, err);
   state.db.doc('users/' + state.me + '/money/' + state.book).onSnapshot(s => { state.money = (s && s.exists && s.data()) || {}; schedule(); syncAlerts(); }, () => {});
   checkPush();
   state.sampleReady = window.claude.use('sample').then(s => { state.sample = s || null; state.claude = s ? 'on' : 'off'; schedule(); }).catch(() => { state.claude = 'off'; });
@@ -3512,11 +3532,16 @@ async function start(){
   window.addEventListener('hashchange', () => closeMenus());
   view.addEventListener('click', e => { const b = e.target.closest('[data-resort]'); if(!b) return; const t = tripById(b.dataset.resort); if(!t) return;
     const busy = document.createElement('button'); toast('✨ Claude is sorting your places into days…'); sortIntoDays(t, busy); });
+  view.addEventListener('click', async e => { const b = e.target.closest('[data-canceltrip]'); if(!b) return; const t = tripById(b.dataset.canceltrip); if(!t) return;
+    const ok = await confirmPanel('Cancel this trip?', `<p style="margin:0">${esc(t.name || 'This trip')} moves to <b>Travel history</b>, marked cancelled. Its places, bookings, costs and notes are kept, and its alerts stop.</p><p class="muted small" style="margin:0">Changed your mind? Restore it from its ⋯ menu.</p>`, 'Cancel the trip');
+    if(ok) bdoc('trips/' + t.id).update({ cancelled: true, cancelledAt: Date.now() }).then(() => toast('Cancelled. It’s in your travel history.', { label: 'Undo', fn: () => bdoc('trips/' + t.id).update({ cancelled: false }).catch(() => {}) })).catch(() => toast('Couldn’t save')); });
+  view.addEventListener('click', e => { const b = e.target.closest('[data-restoretrip]'); if(!b) return; const t = tripById(b.dataset.restoretrip); if(!t) return;
+    bdoc('trips/' + t.id).update({ cancelled: false }).then(() => toast('Restored. It’s back in Booked.')).catch(() => toast('Couldn’t save')); });
   view.addEventListener('click', e => { const b = e.target.closest('[data-sharetrip]'); if(b){ const t = tripById(b.dataset.sharetrip); if(t) shareTrip(t); } });
   view.addEventListener('click', async e => { const b = e.target.closest('[data-official]'); if(!b) return; const t = tripById(b.dataset.official); if(!t) return;
     if(!t.start){ location.hash = '#/t/' + t.id + '/edit?official=1' + (/^\d{4}-\d{2}-\d{2}$/.test(b.dataset.go || '') ? '&go=' + b.dataset.go : ''); return; }
-    const ok = await confirmPanel('Make it a trip?', `<p style="margin:0">${esc(t.name || 'This plan')} moves from Planning to <b>Coming up</b>, with its countdown, and you can add it to your calendar.</p><p class="muted small" style="margin:0">${esc(tripDates(t))}. Need different dates? Change them on Edit trip.</p>`, '✈️ Make it a trip');
-    if(ok) bdoc('trips/' + t.id).update({ maybe: false }).then(() => toast('It’s a trip now. Enjoy the countdown!')).catch(() => toast('Couldn’t save')); });
+    const ok = await confirmPanel('Booked it?', `<p style="margin:0">${esc(t.name || 'This plan')} moves from Planning to <b>Booked</b>, with its countdown, and you can add it to your calendar.</p><p class="muted small" style="margin:0">${esc(tripDates(t))}. Booked different dates? Change them on Edit trip.</p>`, '✈️ Move to Booked');
+    if(ok) bdoc('trips/' + t.id).update({ maybe: false, bookedAt: Date.now(), keepPlanning: false }).then(() => toast('Moved to Booked. Enjoy the countdown!')).catch(() => toast('Couldn’t save')); });
   view.addEventListener('click', async e => { const b = e.target.closest('[data-wxmove]'); if(!b) return; const t = tripById(route()[1]); if(!t) return; b.disabled = true;
     const from = (t.items[b.dataset.wxmove.split(',')[0]] || {}).day, ids = b.dataset.wxmove.split(','), to = b.dataset.to;
     for(const iid of ids){ const cur = tripById(t.id); await moveItem(cur, iid, to); }
