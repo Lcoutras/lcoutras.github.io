@@ -703,3 +703,9 @@ label.row:has(> input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}la
 .geonone{margin:0;padding:10px 14px;color:var(--muted);font-size:.9rem}
 .geocredit{margin:0;padding:6px 14px 8px;font-size:.72rem;color:var(--muted);border-top:1px solid var(--line)}
 .geocredit a{color:inherit}
+
+/* the one box: your own ideas first in the drop-down */
+.geodrop .georow.mine .ga{color:var(--muted)}
+.geodrop .georow.more .gt b{color:var(--sea)}
+.notebtn{display:block;margin:8px 2px 0;font-size:.85rem;color:var(--muted)}
+.item span.tm{min-width:8px;padding:0}
