@@ -766,7 +766,7 @@ function renderIdeas(){
       if(!R && r[2]){                                  /* the filters leave nothing in this region */
         body = crumbs([['All countries', '#/'], [C.name, cHref(C)], [r[2], '']]) + `<div class="lvhead"><h1>${esc(r[2])}</h1></div>` + tools + '<p class="status">Nothing here matches. Tap “All kinds” or clear the search.</p>';
       } else if(!R){                                   /* a country: its states or regions */
-        const word = isUS(C.name) ? 'states' : 'regions';
+        const word = (isUS(C.name) ? 'state' : 'region') + (C.regions.length === 1 ? '' : 's');
         body = crumbs([['All countries', '#/'], [C.name, '']]) + `<div class="lvhead"><h1>${flagOf(C.name)}${esc(C.name)}</h1><span class="muted">${C.n} place${C.n === 1 ? '' : 's'} in ${C.regions.length} ${word}</span></div>`
           + tools + (searching ? sites([C]) : `<div class="tiles">${C.regions.map(R => tileHTML(R.name, R.items.map(x => x.p), rHref(C, R), cityLine(R))).join('')}</div>`);
       } else {                                         /* a region: its cities; a city: its sites */
