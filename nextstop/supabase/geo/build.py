@@ -105,12 +105,14 @@ def nearest(lat, lng):
                 if d < bd: bestc, bd = c, d
     return bestc if bd < 0.5 ** 2 else None
 for r in best.values():
-    if not r['cc'] or not r['region'] or not r['city']:
-        c = nearest(r['lat'], r['lng'])
-        if c:
-            if not r['cc']: r['cc'], r['country'] = c['cc'], c['country']
-            if not r['region']: r['region'] = c['region']
-            if not r['city']: r['city'] = c['name']
+    # the region is always the GeoNames first-level division of the nearest town (Lazio, not "Metropolitan Rome");
+    # Wikivoyage's travel regions stay searchable through 'within'
+    c = nearest(r['lat'], r['lng'])
+    if c and (not r['cc'] or c['cc'] == r['cc']): r['region'] = c['region']
+    elif r['cc']: r['region'] = ''
+    if c:
+        if not r['cc']: r['cc'], r['country'] = c['cc'], c['country']
+        if not r['city']: r['city'] = c['name']
 def finish(r):
     w = []
     for v in r.pop('within', []) + [r['city'], r['region'], r['country']]:

@@ -99,13 +99,13 @@ end $$;
 revoke execute on function public.ns_geo_search(text, real, real, int) from public, anon;
 grant execute on function public.ns_geo_search(text, real, real, int) to authenticated;
 
--- loading: rows as JSON, from the ns-geo-load function only
+-- loading: rows as JSON, from the ns-geo-load function only. Region names go through ns_region_label (regions.sql).
 create or replace function public.ns_geo_load(rows jsonb) returns int
 language plpgsql security definer set search_path = public as $$
 declare n int;
 begin
   insert into ns_geo (id, kind, name, alt, city, region, cc, country, lat, lng, approx, wd, url, about, address, hours, price, src, img, rank, within)
-  select r.id, r.kind, r.name, coalesce(r.alt, ''), coalesce(r.city, ''), coalesce(r.region, ''), coalesce(r.cc, ''), coalesce(r.country, ''), r.lat, r.lng,
+  select r.id, r.kind, case when r.kind = 'region' then ns_region_label(r.cc, r.name) else r.name end, coalesce(r.alt, ''), coalesce(r.city, ''), ns_region_label(coalesce(r.cc, ''), r.region), coalesce(r.cc, ''), coalesce(r.country, ''), r.lat, r.lng,
          coalesce(r.approx, false), coalesce(r.wd, ''), coalesce(r.url, ''), coalesce(r.about, ''), coalesce(r.address, ''), coalesce(r.hours, ''), coalesce(r.price, ''),
          coalesce(r.src, ''), coalesce(r.img, ''), coalesce(r.rank, 0), coalesce(r.within, '{}')
   from jsonb_to_recordset(rows) as r(id text, kind text, name text, alt text, city text, region text, cc text, country text, lat real, lng real, approx boolean,
