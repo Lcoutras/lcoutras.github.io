@@ -273,7 +273,23 @@ async function savePlace(fields){
    A post like "12 hidden beaches in the Algarve" holds many places. Reading a link makes an import
    (books/<id>/imports/<id>): Claude finds every place in it, you tick the ones you want, and each becomes
    its own idea. The whole link counts as one import, however many places it has. */
-const alreadySaved = f => state.places.find(p => titleKey(p.title) === titleKey(f.title) && (!f.country || !p.country || titleKey(p.country) === titleKey(f.country)));
+/* the same place saved under another name: "Janiculum Hill" and "Gianicolo Hill (Janiculum)", or "St. Peter's Basilica" and
+   "Basilica di San Pietro (St. Peter's Basilica)". Same Wikidata id, the same name in brackets, or within 150 m with
+   mostly the same words (not counting the town or country, so "Trastevere" and a church in Trastevere stay apart). */
+const aliasKeys = t => [t, ...String(t || '').split(/[()\/–—]/)].map(titleKey).filter(Boolean);
+const placeWords = (x, skip) => new Set(titleKey(x.title).split(' ').filter(w => w.length > 3 && !skip.has(w)).map(w => w.length > 4 ? w.replace(/s$/, '') : w));
+const nearM = (a, b, m) => a.lat != null && b.lat != null && a.lng != null && b.lng != null && Math.hypot(a.lat - b.lat, (a.lng - b.lng) * Math.cos(a.lat * Math.PI / 180)) * 111000 < m;
+const samePlace = (p, f) => {
+  if(p.wikidata && f.wikidata) return p.wikidata === f.wikidata;
+  const sameCountry = !f.country || !p.country || titleKey(p.country) === titleKey(f.country);
+  const ka = aliasKeys(p.title), kb = aliasKeys(f.title);
+  if(sameCountry && ka.some(k => kb.includes(k))) return true;
+  if(!nearM(p, f, 150)) return false;
+  const skip = new Set([p.city, f.city, p.country, f.country].flatMap(x => titleKey(x).split(' ')));
+  const a = placeWords(p, skip), b = placeWords(f, skip), both = [...a].filter(w => b.has(w)).length;
+  return both > 0 && both / (a.size + b.size - both) >= 0.5;
+};
+const alreadySaved = f => state.places.find(p => samePlace(p, f));
 const LIST_WORDS = /\b(best|top|things?|what|where|ideas?|places|spots|food|eat|eating|restaurants?|bars?|cafes?|beach(es)?|hikes?|hiking|museums?|near|around|in|to do|visit|guide|day trips?|must|hidden|cheap|romantic|family|kids|nightlife|shopping|markets?)\b/i;
 const oneThing = q => { q = String(q || '').trim(); return !!q && q.split(/\s+/).length <= 5 && !LIST_WORDS.test(q); };
 const askSearch = (query, imp, exclude, kinds) => {
