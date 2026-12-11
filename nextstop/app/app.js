@@ -734,8 +734,13 @@ function renderIdeas(){
   const listHref = where.length ? '#/c/' + where.map(encodeURIComponent).join('/') : '#/', mapHref = '#/map' + where.map(x => '/' + encodeURIComponent(x)).join('');
   const hereActs = r[0] === 'all' ? '' : `<div class="hereacts">${r[0] === 'map' ? `<a class="btn small" href="${listHref}">☰ List</a>` : `<a class="btn small" href="${mapHref}">🗺️ Map</a>`}${w ? `<button class="btn small" type="button" id="planHere">✈️ Plan a trip here</button>` : ''}</div>`;
   /* writers search from the one box at the top; "See all" there leaves its words here as a chip to clear */
-  const qBox = !w ? `<input class="inp search" id="q" type="search" placeholder="Search: food naples, museums, beaches…" value="${esc(f.q)}" aria-label="Search">`
+  const inLevel = r[0] === 'c' || r[0] === 'map' || r[0] === 'all', hereName = where.length ? where[where.length - 1] : '';
+  const qBox = !w || inLevel ? `<input class="inp search" id="q" type="search" placeholder="${hereName ? 'Search your places in ' + esc(hereName) + '…' : 'Search your places: rome, food naples, museums…'}" value="${esc(f.q)}" aria-label="Search your places">`
     : f.q.trim() ? `<button class="chip" type="button" id="qClear" aria-pressed="true" aria-label="Clear the search for ${esc(f.q.trim())}">🔍 “${esc(f.q.trim())}” ✕</button>` : '';
+  /* search results: every matching site straight away, under its city (with its region and country) */
+  const encs = x => encodeURIComponent(x), searching = !!f.q.trim();
+  const sites = Cs => Cs.length ? Cs.map(C => C.regions.map(R => cityGroups(R).map(x => `<h3 class="rhead"><a href="#/c/${encs(C.name)}/${encs(R.name)}/${encs(x.name)}">${esc(x.name)}</a> <small>${esc([R.name !== x.name ? R.name : '', C.name !== x.name ? C.name : ''].filter(Boolean).join(', '))} · ${x.items.length}</small></h3><div class="grid">${x.items.map(i => cardHTML(i.p)).join('')}</div>`).join('')).join('')).join('')
+    : '<p class="status">None of your places match. Try a different search.</p>';
   const tools = `<div class="tools">${qBox}
       <select class="inp" id="fStatus" aria-label="Show"><option value="">Everything</option><option value="want"${f.status === 'want' ? ' selected' : ''}>Haven’t been yet</option><option value="been"${f.status === 'been' ? ' selected' : ''}>Been there</option><option value="fav"${f.status === 'fav' ? ' selected' : ''}>Favorites</option><option value="unplanned"${f.status === 'unplanned' ? ' selected' : ''}>Not in a trip yet</option></select></div>` + kindChips + qNote + hereActs;
   const hint = w && state.sample && noPhoto().length ? `<p class="photohint"><span>${noPhoto().length} idea${noPhoto().length === 1 ? ' has' : 's have'} no photo yet.</span><button class="btn small" type="button" id="findPh">Find photos</button></p>` : '';
@@ -757,27 +762,36 @@ function renderIdeas(){
     const C = findC(r[1]);
     if(!C) body = crumbs([['All countries', '#/'], [r[1], '']]) + tools + '<p class="status">Nothing here matches. Try clearing the search or filter.</p>';
     else {
-      const R = r[2] ? C.regions.find(x => titleKey(x.name) === titleKey(r[2])) : C.regions.length === 1 ? C.regions[0] : null;
+      const R = r[2] ? C.regions.find(x => titleKey(x.name) === titleKey(r[2])) : C.regions.length === 1 && !searching ? C.regions[0] : null;   /* a search stays on the page it started from */
       if(!R && r[2]){                                  /* the filters leave nothing in this region */
         body = crumbs([['All countries', '#/'], [C.name, cHref(C)], [r[2], '']]) + `<div class="lvhead"><h1>${esc(r[2])}</h1></div>` + tools + '<p class="status">Nothing here matches. Tap “All kinds” or clear the search.</p>';
       } else if(!R){                                   /* a country: its states or regions */
         const word = isUS(C.name) ? 'states' : 'regions';
         body = crumbs([['All countries', '#/'], [C.name, '']]) + `<div class="lvhead"><h1>${flagOf(C.name)}${esc(C.name)}</h1><span class="muted">${C.n} place${C.n === 1 ? '' : 's'} in ${C.regions.length} ${word}</span></div>`
-          + tools + `<div class="tiles">${C.regions.map(R => tileHTML(R.name, R.items.map(x => x.p), rHref(C, R), cityLine(R))).join('')}</div>`;
-      } else {                                         /* a state or region: places under each city */
+          + tools + (searching ? sites([C]) : `<div class="tiles">${C.regions.map(R => tileHTML(R.name, R.items.map(x => x.p), rHref(C, R), cityLine(R))).join('')}</div>`);
+      } else {                                         /* a region: its cities; a city: its sites */
         const cities = cityGroups(R);
-        const pick = r[3] ? cities.find(x => titleKey(x.name) === titleKey(r[3])) : null;
-        const show = pick ? [pick] : cities;
-        const trail = [['All countries', '#/'], [C.name, C.regions.length > 1 ? cHref(C) : ''], [R.name, pick ? rHref(C, R) : '']];
-        if(C.regions.length === 1) trail.splice(1, 2, [C.name + ' · ' + R.name, pick ? rHref(C, R) : '']);
-        if(pick) trail.push([pick.name, '']);
-        body = crumbs(trail.filter(x => x[0])) + `<div class="lvhead"><h1>${esc(pick ? pick.name : R.name)}</h1><span class="muted">${pick ? esc(R.name) + ', ' : ''}${flagOf(C.name)}${esc(C.name)} · ${(pick ? pick.items : R.items).length} place${(pick ? pick.items : R.items).length === 1 ? '' : 's'}</span></div>`
-          + tools + (cities.length > 1 ? `<div class="chips">${[['All cities', rHref(C, R), !pick], ...cities.map(x => [x.name + ' · ' + x.items.length, rHref(C, R) + '/' + encodeURIComponent(x.name), pick === x])].map(([t, h, on]) => `<a class="chip" href="${h}" aria-pressed="${on}">${esc(t)}</a>`).join('')}</div>` : '')
-          + show.map(x => `${show.length > 1 ? `<h3 class="rhead"><a href="${rHref(C, R)}/${encodeURIComponent(x.name)}">${esc(x.name)}</a> <small>${x.items.length}</small></h3>` : ''}<div class="grid">${x.items.map(i => cardHTML(i.p)).join('')}</div>`).join('');
+        const pick = r[3] ? cities.find(x => titleKey(x.name) === titleKey(r[3])) : cities.length === 1 && !searching ? cities[0] : null;
+        const tHref = x => rHref(C, R) + '/' + encodeURIComponent(x.name), many = cities.length > 1;
+        const trail = [['All countries', '#/']];
+        if(C.regions.length > 1) trail.push([C.name, cHref(C)], [R.name, pick && many ? rHref(C, R) : '']);
+        else trail.push([C.name + (titleKey(R.name) !== titleKey(C.name) ? ' · ' + R.name : ''), pick && many ? rHref(C, R) : '']);
+        if(pick && (many || titleKey(pick.name) !== titleKey(R.name))) trail.push([pick.name, '']);
+        if(r[3] && !pick){
+          body = crumbs(trail.concat([[r[3], '']])) + `<div class="lvhead"><h1>${esc(r[3])}</h1></div>` + tools + '<p class="status">Nothing here matches. Tap “All kinds” or clear the search.</p>';
+        } else if(pick){
+          const sub = [titleKey(R.name) !== titleKey(pick.name) ? R.name : '', titleKey(C.name) !== titleKey(pick.name) ? flagOf(C.name) + C.name : ''].filter(Boolean).join(', ');
+          body = crumbs(trail) + `<div class="lvhead"><h1>${esc(pick.name)}</h1><span class="muted">${esc(sub)}${sub ? ' · ' : ''}${pick.items.length} place${pick.items.length === 1 ? '' : 's'}</span></div>`
+            + tools + `<div class="grid">${pick.items.map(i => cardHTML(i.p)).join('')}</div>`;
+        } else {
+          body = crumbs(trail) + `<div class="lvhead"><h1>${esc(R.name)}</h1><span class="muted">${flagOf(C.name)}${esc(C.name)} · ${R.items.length} place${R.items.length === 1 ? '' : 's'} in ${cities.length} ${cities.length === 1 ? 'city' : 'cities and towns'}</span></div>`
+            + tools + (searching ? sites([{ name: C.name, regions: [R] }]) : `<div class="tiles">${cities.map(x => tileHTML(x.name, x.items.map(i => i.p), tHref(x), kindLine(x.items.map(i => i.p)))).join('')}</div>`);
+        }
       }
     }
   } else if(f.q.trim()){                               /* searching from home: results by country and region */
-    body = tools + (groups.length ? groups.map(C => `<section class="cgroup"><h2 class="chead"><a href="${cHref(C)}">${flagOf(C.name)}${esc(C.name)}</a> <small>${C.n}</small></h2>${C.regions.map(R => `<h3 class="rhead"><a href="${rHref(C, R)}">${esc(R.name)}</a> <small>${R.items.length}</small></h3><div class="grid">${R.items.map(x => cardHTML(x.p)).join('')}</div>`).join('')}</section>`).join('') : '<p class="status">Nothing matches. Try a different search.</p>');
+    body = `<div class="lvhead"><h1>🔍 “${esc(f.q.trim())}”</h1><span class="muted">${list.length} of your place${list.length === 1 ? '' : 's'}</span></div>` + tools
+      + (groups.length ? groups.map(C => `<section class="cgroup"><h2 class="chead"><a href="${cHref(C)}">${flagOf(C.name)}${esc(C.name)}</a> <small>${C.n}</small></h2>${sites([C])}</section>`).join('') : '<p class="status">None of your places match. Try a different search.</p>');
   } else {                                             /* home: one tile per country */
     body = `<div class="sechead"><h2>Where you want to go</h2><a class="muted small" href="#/all">Newest first →</a></div>` + tools + hint
       + (groups.length ? `<div class="tiles big">${groups.map(C => tileHTML(flagOf(C.name) + C.name, C.regions.flatMap(R => R.items.map(x => x.p)), cHref(C), C.regions.length + (isUS(C.name) ? (C.regions.length === 1 ? ' state' : ' states') : (C.regions.length === 1 ? ' region' : ' regions')))).join('')}</div>` : '<p class="status">Nothing matches that filter.</p>');
@@ -801,6 +815,8 @@ function tileHTML(name, places, href, sub){
   const n = places.length;
   return `<a class="tile" href="${href}" style="--h:${hue(name)}">${withPhoto ? `<img src="/_blob/${esc(withPhoto.photoId)}" alt="" loading="lazy">` : ''}<span class="tl"><b>${esc(name)}</b><small>${n} place${n === 1 ? '' : 's'}${sub ? ' · ' + esc(sub) : ''}</small></span></a>`;
 }
+const kindLine = ps => { const n = new Map(); for(const p of ps) n.set(kindOf(p), (n.get(kindOf(p)) || 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k, c]) => (KIND_ICON[k] || '') + ' ' + c).join('  '); };
 const cityLine = R => { const c = cityGroups(R).map(x => x.name); return c.length > 3 ? c.slice(0, 2).join(', ') + ' +' + (c.length - 2) : c.join(', '); };
 function cityGroups(R){
   const m = new Map();
@@ -843,6 +859,21 @@ function mineFor(q){
     const hay = titleKey([p.title, p.city, p.area, p.country, p.summary, p.kind, p.myNotes, (p.tips || []).join(' '), (p.why || []).join(' ')].join(' '));
     return pq.words.every(w => hay.includes(w)); }).sort((a, b) => score(a) - score(b) || (b.createdAt || 0) - (a.createdAt || 0));
 }
+/* the countries, regions and cities among your places whose name matches: one tap goes straight there */
+function areasFor(q){
+  const pq = parseQuery(q); if(!pq.words.length || pq.kinds.size) return [];
+  const hit = n => { const t = titleKey(n); return !!t && pq.words.every(w => t.includes(w)); }, enc = encodeURIComponent;
+  const out = new Map(), seen = new Map(), reg = regionsById(state.places);
+  const add = (key, o) => { if(!out.has(key)) out.set(key, { ...o, n: 0 }); out.get(key).n++; };
+  for(const p of state.places){ const g = reg.get(p.id); if(!g) continue;
+    const city = String(p.city || '').trim() || 'Around ' + g.region;
+    if(hit(g.country)) add('c|' + titleKey(g.country), { icon: flagOf(g.country).trim() || '🌍', name: g.country, sub: 'Country', href: '#/c/' + enc(g.country), lv: 0 });
+    if(hit(g.region)) add('r|' + g.key, { icon: '🗺️', name: g.region, sub: 'Region · ' + g.country, href: '#/c/' + enc(g.country) + '/' + enc(g.region), lv: 1 });
+    if(hit(city)) add('t|' + g.key + '|' + titleKey(city), { icon: '🏙️', name: city, sub: [titleKey(g.region) !== titleKey(city) ? g.region : '', g.country].filter(Boolean).join(', '), href: '#/c/' + enc(g.country) + '/' + enc(g.region) + '/' + enc(city), lv: 2 }); }
+  /* one row per name: the widest one (Vatican City the country holds the region and the city of the same name) */
+  for(const a of [...out.values()].sort((a, b) => a.lv - b.lv)){ const k = titleKey(a.name); if(!seen.has(k)) seen.set(k, a); }
+  return [...seen.values()].sort((a, b) => b.n - a.n || a.lv - b.lv).slice(0, 3);
+}
 function geoType(v, now){
   clearTimeout(geoTimer); const q = String(v || '').trim(), box = $('#geoDrop'), api = window.NextStopWeb && window.NextStopWeb.geo;
   if(!box || q.length < 2 || /^https?:|\.\w{2,}\//i.test(q) || q.length > 80){ if(box){ box.hidden = true; box.innerHTML = ''; } return; }
@@ -856,17 +887,18 @@ function geoDraw(q, r){
   const box = $('#geoDrop'); if(!box) return;
   const pending = r === undefined;
   if(pending && geoLast && geoLast.q === q) r = geoLast;
-  geoMine = mineFor(q);
-  const mine = geoMine.slice(0, geoMine.length > 4 ? 3 : 4), mineIds = new Set(geoMine.map(p => p.id));
+  geoMine = mineFor(q); const areas = areasFor(q);
+  const mine = geoMine.slice(0, geoMine.length > 6 ? 5 : 6), mineIds = new Set(geoMine.map(p => p.id));
   const list = ((r && r.results) || []).filter(g => { const sv = geoSaved(g); return !(sv && mineIds.has(sv.id)); }).slice(0, mine.length ? 6 : 8), area = r && r.area;
-  if(r === null && !mine.length){ box.hidden = true; return; }
+  if(r === null && !mine.length && !areas.length){ box.hidden = true; return; }
   const mineRow = p => `<button type="button" class="georow saved mine" role="option" data-mine="${esc(p.id)}"><span class="gi">${p.photoId ? `<img src="/_blob/${esc(p.photoId)}" alt="" loading="lazy">` : KIND_ICON[kindOf(p)] || '📍'}</span><span class="gt"><b>${esc(p.title || 'Untitled')}</b><span>${esc(whereOf(p) || kindOf(p))}</span></span><span class="ga">✓ Saved</span></button>`;
-  const mineHTML = mine.length ? `<div class="geohd">Your ideas</div>${mine.map(mineRow).join('')}${geoMine.length > mine.length ? `<button type="button" class="georow more" data-mineall><span class="gi">☰</span><span class="gt"><b>See all ${geoMine.length} of your ideas</b><span>for “${esc(q.length > 40 ? q.slice(0, 40) + '…' : q)}”</span></span></button>` : ''}` : '';
+  const areaRow = a => `<a class="georow saved area" role="option" href="${a.href}" data-area><span class="gi">${a.icon}</span><span class="gt"><b>${esc(a.name)}</b><span>${esc(a.sub)}</span></span><span class="ga">${a.n} place${a.n === 1 ? '' : 's'} ›</span></a>`;
+  const mineHTML = mine.length || areas.length ? `<div class="geohd">Your places</div>${areas.map(areaRow).join('')}${mine.map(mineRow).join('')}${geoMine.length > mine.length ? `<button type="button" class="georow more" data-mineall><span class="gi">☰</span><span class="gt"><b>See all ${geoMine.length} of your places</b><span>for “${esc(q.length > 40 ? q.slice(0, 40) + '…' : q)}”</span></span></button>` : ''}` : '';
   const row = (g, i) => { const saved = geoSaved(g), place = !['city', 'region', 'country'].includes(g.kind);
     return `<button type="button" class="georow${saved ? ' saved' : ''}" role="option" data-geo="${i}"><span class="gi">${g.img ? `<img src="${esc(commonsThumb(g.img, 96))}" alt="" loading="lazy" data-icon="${GEO_ICON[g.kind] || '📍'}">` : GEO_ICON[g.kind] || '📍'}</span><span class="gt"><b>${esc(g.name)}</b><span>${esc(geoWhere(g))}</span></span><span class="ga">${place ? saved ? '✓ Saved' : canWrite() ? '＋ Save' : '' : 'Things to do ›'}</span></button>`; };
-  box.innerHTML = (area ? `<div class="geohd area">${esc(area.name)}${area.country && area.country !== area.name ? ', ' + esc(area.country) : ''}</div>` : '') + mineHTML + (mine.length && list.length ? '<div class="geohd">More places</div>' : '')
+  box.innerHTML = mineHTML + (area ? `<div class="geohd area">${esc(area.name)}${area.country && area.country !== area.name ? ', ' + esc(area.country) : ''}</div>` : (mine.length || areas.length) && list.length ? '<div class="geohd">More places to save</div>' : '')
     + list.map(g => row(g, r.results.indexOf(g))).join('')
-    + (list.length || mine.length || pending ? '' : `<p class="geonone">Nothing in Next Stop’s places for “${esc(q)}” yet.</p>`)
+    + (list.length || mine.length || areas.length || pending ? '' : `<p class="geonone">Nothing in Next Stop’s places for “${esc(q)}” yet.</p>`)
     + (canWrite() ? `<button type="button" class="georow web" data-geoweb><span class="gi">✨</span><span class="gt"><b>Search the web with Claude</b><span>For “${esc(q.length > 40 ? q.slice(0, 40) + '…' : q)}”: finds more, with tips and photos. Uses an import.</span></span></button>` : '')
     + (list.some(g => g.src) ? '<p class="geocredit">Places from <a href="https://en.wikivoyage.org/" target="_blank" rel="noopener">Wikivoyage</a> (CC BY-SA) and GeoNames</p>' : '');
   box.hidden = false;
@@ -903,6 +935,7 @@ view.addEventListener('click', e => {
   const w = e.target.closest('[data-geoweb]'); if(w){ const q = $('#quick'); if(q) q.requestSubmit(); return; }
   const b = e.target.closest('[data-geo]'); if(b){ e.preventDefault(); geoPick(+b.dataset.geo, b); return; }
   const m = e.target.closest('[data-mine]'); if(m){ e.preventDefault(); location.hash = '#/p/' + m.dataset.mine; return; }
+  const ar = e.target.closest('[data-area]'); if(ar){ e.preventDefault(); state.quickVal = ''; state.f.q = ''; const box = $('#geoDrop'); if(box) box.hidden = true; location.hash = ar.getAttribute('href'); return; }
   if(e.target.closest('[data-mineall]')){ e.preventDefault(); const inp = $('#qUrl'); state.f.q = inp ? inp.value.trim() : ''; state.quickVal = '';
     if(location.hash.replace(/^#\/?/, '')) location.hash = '#/'; else renderIdeas(); return; }
   const box = $('#geoDrop'); if(box && !box.hidden && !e.target.closest('#quick')){ box.hidden = true; }
