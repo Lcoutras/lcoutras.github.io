@@ -678,6 +678,8 @@ const KIND_WORDS = { 'Food & drink': 'food foods foodie eat eats eating restaura
   'Shopping': 'shopping shop shops boutique boutiques souvenir souvenirs', 'Day trip': 'daytrip daytrips excursion excursions' };
 const KIND_OF_WORD = new Map(Object.entries(KIND_WORDS).flatMap(([k, ws]) => ws.split(' ').map(w => [w, k])));
 const STOP_WORDS = new Set('in at on near around the a an of and or for to best top good great things thing places place spots spot what where with do see visit go'.split(' '));
+/* a search word matches its singular too: "towers" finds Belém Tower, "cities" a city, "churches" a church */
+const wordIn = (hay, w) => hay.includes(w) || (w.length > 3 && /s$/.test(w) && [w.replace(/ies$/, 'y'), w.replace(/es$/, ''), w.slice(0, -1)].some(x => x !== w && x.length > 2 && (' ' + hay).includes(' ' + x)));
 function parseQuery(q){
   const words = titleKey(q).replace(/day trips?/g, 'daytrip').split(/[^a-z0-9&'-]+/).filter(w => w && !STOP_WORDS.has(w));
   const kinds = new Set(), rest = [];
@@ -695,7 +697,7 @@ function filteredNoKind(){
     if(f.status === 'unplanned' && inTrips(p.id).length) return false;
     if(pq.kinds.size && !pq.kinds.has(kindOf(p))) return false;
     if(pq.words.length){ const hay = titleKey([p.title, p.city, p.area, p.country, p.summary, p.kind, p.myNotes, (p.tips || []).join(' '), (p.why || []).join(' ')].join(' '));
-      if(!pq.words.every(w => hay.includes(w))) return false; }
+      if(!pq.words.every(w => wordIn(hay, w))) return false; }
     return true; });
 }
 function filtered(){
@@ -852,17 +854,17 @@ let geoSeq = 0, geoTimer = 0, geoLast = null, geoMine = [];
 /* your own saved places that match what's typed: same words as the old search ("food naples", "museums") */
 function mineFor(q){
   const pq = parseQuery(q); if(!pq.words.length && !pq.kinds.size) return [];
-  const score = p => { const t = titleKey(p.title || ''); return pq.words.length && pq.words.every(w => t.includes(w)) ? 0 : 1; };
+  const score = p => { const t = titleKey(p.title || ''); return pq.words.length && pq.words.every(w => wordIn(t, w)) ? 0 : 1; };
   return state.places.filter(p => {
     if(pq.kinds.size && !pq.kinds.has(kindOf(p))) return false;
     if(!pq.words.length) return true;
     const hay = titleKey([p.title, p.city, p.area, p.country, p.summary, p.kind, p.myNotes, (p.tips || []).join(' '), (p.why || []).join(' ')].join(' '));
-    return pq.words.every(w => hay.includes(w)); }).sort((a, b) => score(a) - score(b) || (b.createdAt || 0) - (a.createdAt || 0));
+    return pq.words.every(w => wordIn(hay, w)); }).sort((a, b) => score(a) - score(b) || (b.createdAt || 0) - (a.createdAt || 0));
 }
 /* the countries, regions and cities among your places whose name matches: one tap goes straight there */
 function areasFor(q){
   const pq = parseQuery(q); if(!pq.words.length || pq.kinds.size) return [];
-  const hit = n => { const t = titleKey(n); return !!t && pq.words.every(w => t.includes(w)); }, enc = encodeURIComponent;
+  const hit = n => { const t = titleKey(n); return !!t && pq.words.every(w => wordIn(t, w)); }, enc = encodeURIComponent;
   const out = new Map(), seen = new Map(), reg = regionsById(state.places);
   const add = (key, o) => { if(!out.has(key)) out.set(key, { ...o, n: 0 }); out.get(key).n++; };
   for(const p of state.places){ const g = reg.get(p.id); if(!g) continue;
