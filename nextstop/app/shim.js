@@ -298,7 +298,7 @@
   const idb = makeStore('nextstop-photos', 'p');
   let cacheGen = 0;   /* bumped when the saved photos are wiped, so a download still in flight is not saved afterwards */
   const fileCache = new Map(), fileIdb = makeStore('nextstop-files', 'f');   /* travel documents, see files below */
-  function clearPhotoCache(){ cacheGen++; photoCache.clear(); thumbCache.clear(); fileCache.clear(); fileIdb.wipe(); return idb.wipe(); }
+  function clearPhotoCache(){ cacheGen++; photoCache.clear(); thumbCache.clear(); for(const u of urlCache.values()) if(typeof u === 'string' && u.startsWith('blob:')) URL.revokeObjectURL(u); urlCache.clear(); fileCache.clear(); fileIdb.wipe(); return idb.wipe(); }
   let activeLoads = 0; const waiting = [];
   const pump = () => { while(activeLoads < 4 && waiting.length){ const job = waiting.shift(); activeLoads++; job().finally(() => { activeLoads--; pump(); }); } };
   const queued = fn => new Promise((ok, no) => { waiting.push(() => fn().then(ok, no)); pump(); });
@@ -342,17 +342,26 @@
       const full = await photo(id); if(full) await saveThumb(id, full); await sleep(250); }
   }
   const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';   /* a valid 1x1 image (the old one was broken, which made cards hide their own photo) */
-  function showPhoto(img, id){
-    Promise.resolve(img.dataset.full ? photo(id) : thumb(id)).then(d => { if(img.dataset.pid !== id) return; if(d){ img.style.visibility = ''; img.style.display = ''; img.setAttribute('src', d); } else img.style.visibility = 'hidden'; });
+  /* Pictures go into the page as small in-memory files (blob: addresses), not as long inline data: text, one per photo and size */
+  const urlCache = new Map();
+  function asUrl(key, d){
+    if(!d || !d.startsWith('data:')) return Promise.resolve(d);
+    if(urlCache.has(key)) return urlCache.get(key);
+    const p = realFetch(d).then(r => r.blob()).then(b => URL.createObjectURL(b)).catch(() => d);
+    urlCache.set(key, p); p.then(u => urlCache.set(key, u)); return p;
   }
-  const seenIO = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(e => { if(e.isIntersecting){ seenIO.unobserve(e.target); const id = e.target.dataset.pid; if(id) showPhoto(e.target, id); } }), { rootMargin: '700px 0px' }) : null;
+  function showPhoto(img, id){
+    const full = !!img.dataset.full;
+    Promise.resolve(full ? photo(id) : thumb(id)).then(d => d ? asUrl((full ? 'f:' : 't:') + id, d) : '').then(u => { if(img.dataset.pid !== id) return; if(u){ img.style.visibility = ''; img.style.display = ''; img.setAttribute('src', u); } else img.style.visibility = 'hidden'; });
+  }
+  const seenIO = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(e => { if(e.isIntersecting){ seenIO.unobserve(e.target); const id = e.target.dataset.pid; if(id) showPhoto(e.target, id); } }), { rootMargin: '400px 0px' }) : null;
   function fixImg(img){
     const src = img.getAttribute('src') || '';
     if(!src.startsWith('/_blob/')) return;
     const [id, q] = src.slice(7).split('?'), full = q === 'full';   /* /_blob/<id> is the small copy, /_blob/<id>?full the photo itself */
     img.setAttribute('src', BLANK); img.dataset.pid = id; img.decoding = 'async';
     if(full) img.dataset.full = '1'; else delete img.dataset.full;
-    const have = (full ? photoCache : thumbCache).get(id);
+    const have = urlCache.get((full ? 'f:' : 't:') + id);
     if(typeof have === 'string' && have){ img.setAttribute('src', have); return; }      /* already loaded: show it straight away */
     if(seenIO) seenIO.observe(img); else showPhoto(img, id);                             /* otherwise load it when it is near the screen */
   }

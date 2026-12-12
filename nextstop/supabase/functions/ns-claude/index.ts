@@ -111,9 +111,25 @@ const ytId = (u: URL): string | null => {
 // Wikimedia Commons. Both are free to reuse with credit, so the photographer and license are kept.
 type Found = { url: string; page: string; site: string; credit: string };
 const stripTags = (t: string) => decodeEntities(String(t || "").replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim();
+// Wikimedia's API sometimes answers "too many requests" when many places are looked up at once (a big import):
+// wait as it asks (a few seconds at most) and try again, rather than give up on the photo.
 async function getJson(u: string): Promise<any> {
-  const r = await fetchLimited(new URL(u), 1_000_000, "application/json"); if (!r) return null;
-  try { return JSON.parse(new TextDecoder().decode(r.bytes)); } catch { return null; }
+  for (let i = 0; i < 3; i++) {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 7000);
+    try {
+      const res = await fetch(u, { signal: ctl.signal, headers: { "User-Agent": "NextStop/1.0 (travel planner; +https://lcoutras.github.io/nextstop/)", Accept: "application/json" } });
+      if (res.status === 429 || res.status === 503) {
+        try { await res.body?.cancel(); } catch { /* fine */ }
+        const wait = Math.min(Math.max(Number(res.headers.get("retry-after")) || 0, 1.5 * (i + 1)), 5);
+        console.log(JSON.stringify({ wikimedia: res.status, wait })); clearTimeout(t);
+        await new Promise((r) => setTimeout(r, wait * 1000)); continue;
+      }
+      if (!res.ok) { try { await res.body?.cancel(); } catch { /* fine */ } return null; }
+      const txt = await res.text(); if (txt.length > 1_000_000) return null;
+      return JSON.parse(txt);
+    } catch { return null; } finally { clearTimeout(t); }
+  }
+  return null;
 }
 /* Map coordinates for saved places. First OpenStreetMap's place search (Nominatim), one request a second as its rules ask;
    each place tries its full name, then just the town. Nominatim often refuses requests from cloud servers, so when it
@@ -177,7 +193,7 @@ async function wikiImages(place: string): Promise<Found[]> {
   for (const pg of pages) if (pg.pageimage && !/\.svg$/i.test(pg.pageimage)) files.push("File:" + pg.pageimage);
   for (const r of (cm?.query?.search || []) as { title: string }[]) if (/\.(jpe?g|png|webp)$/i.test(r.title) && !files.includes(r.title)) files.push(r.title);
   if (!files.length) return [];
-  const info = await getJson(`https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1600&titles=${encodeURIComponent(files.slice(0, 7).join("|"))}`);
+  const info = await getJson(`https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1280&titles=${encodeURIComponent(files.slice(0, 7).join("|"))}`);
   const byTitle = new Map<string, Found>();
   for (const pg of Object.values((info?.query?.pages || {}) as Record<string, { title: string; imageinfo?: { thumburl?: string; url: string; descriptionurl: string; width: number; height: number; mime: string; extmetadata?: Record<string, { value: string }> }[] }>)) {
     const ii = pg.imageinfo?.[0]; if (!ii || !/^image\/(jpeg|png|webp)$/.test(ii.mime) || ii.width < 500) continue;
@@ -213,7 +229,8 @@ async function findPhotos(urls: string[], apiKey?: string, dish?: string, place?
   const wiki = await wikiP;
   const fromWiki = (await Promise.all(wiki.map(async (f) => {
     const u = safePage(f.url); if (!u) return null;
-    const img = await fetchLimited(u, 3_500_000, "image/*");
+    let img = await fetchLimited(u, 3_500_000, "image/*");
+    if (!img) { await new Promise((r) => setTimeout(r, 1500)); img = await fetchLimited(u, 3_500_000, "image/*"); }   // a busy moment at Wikimedia: once more
     if (!img || !/^image\/(jpeg|png|webp)$/.test(img.type)) return null;
     const sz = imageSize(img.bytes); if (!sz || sz.w < 400 || sz.h < 250) return null;
     const ratio = sz.w / sz.h;

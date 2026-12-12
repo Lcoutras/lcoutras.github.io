@@ -183,6 +183,21 @@ function usState(f){
     for(const x of parts.reverse()){ const st = asState(x, codes) || asState(x.split(/\s+/)[0], codes); if(st) return st; } }
   return '';
 }
+/* Saint Martin is one island with a Dutch and a French side: keep it as one country, with each side as its region */
+const ISLAND_SIDE = { 'sint maarten': 'Sint Maarten (Dutch side)', 'st. maarten': 'Sint Maarten (Dutch side)', 'st maarten': 'Sint Maarten (Dutch side)', 'saint maarten': 'Sint Maarten (Dutch side)',
+  'saint martin': 'Saint-Martin (French side)', 'saint-martin': 'Saint-Martin (French side)', 'st. martin': 'Saint-Martin (French side)', 'st martin': 'Saint-Martin (French side)', 'collectivity of saint martin': 'Saint-Martin (French side)' };
+function oneIsland(f){
+  const side = ISLAND_SIDE[String(f.country || '').trim().toLowerCase()]; if(!side) return f;
+  const a = String(f.area || '').trim().toLowerCase();
+  if(!a || ISLAND_SIDE[a] || a === side.toLowerCase()){ f.area = side; f.areaByHand = true; }
+  else if(/dutch/.test(a)){ f.area = 'Sint Maarten (Dutch side)'; f.areaByHand = true; }
+  else if(/french/.test(a)){ f.area = 'Saint-Martin (French side)'; f.areaByHand = true; }
+  f.country = 'Saint Martin'; return f;
+}
+/* Typing a town ("Rome") asks for ideas there: the town itself, returned as one of the places, is a placeholder, not an idea.
+   Villages and sites named like their town (Delphi, Pals) still come through from links and other searches. */
+const justTown = (f, m, n) => !!(m && m.query && !m.url) && n > 1 && f.kind !== 'Stay' && titleKey(f.title) === titleKey(String(m.query).split(',')[0])
+  && [f.city, f.area, f.country].some(x => x && titleKey(x) === titleKey(f.title));
 function fieldsFrom(out){
   const s = (v, n) => String(v == null ? '' : v).trim().slice(0, n || 300);
   const arr = (v, n) => (Array.isArray(v) ? v : []).map(x => s(x, 240)).filter(Boolean).slice(0, n);
@@ -191,6 +206,7 @@ function fieldsFrom(out){
   if(out.kind) f.kind = KINDS.includes(out.kind) ? out.kind : 'Other';
   for(const k of ['city', 'area', 'country', 'duration', 'bestTime', 'costNote', 'bookingNote', 'address', 'hours']) if(s(out[k])) f[k] = s(out[k]);
   if(isUS(f.country)){ const st = usState(f); if(st) f.area = st; }
+  oneIsland(f);
   const lat = Number(out.lat), lng = Number(out.lng);
   if(isFinite(lat) && isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat || lng)){ f.lat = Math.round(lat * 1e5) / 1e5; f.lng = Math.round(lng * 1e5) / 1e5; f.geo = 'claude'; }
   if(s(out.summary)) f.summary = s(out.summary, 700);
@@ -295,6 +311,7 @@ const oneThing = q => { q = String(q || '').trim(); return !!q && q.split(/\s+/)
 const askSearch = (query, imp, exclude, kinds) => {
   kinds = (kinds || []).filter(k => KINDS.includes(k) && k !== 'Other');
   const prompt = `Someone typed this into the search box of a travel app: "${query.slice(0, 300)}"
+If it is only the name of a town, city, region or country (for example "Rome", "Tuscany", "Japan"), treat it as asking for the best things to do there, and never return the town, region or country itself as a place.
 If it names one particular place (for example "Mount Everest", "Pena Palace", "Noma Copenhagen"), return just that place; if the name could mean several places, return the most famous one.
 If it asks for ideas (for example "best beaches in the Algarve", "things to do in Kyoto", "where to eat in Mexico City", "hikes near Denver"), use web_search to find what reputable guides and travelers recommend most, and return many distinct places, best first: 15 to 25 for a broad ask (a whole country, a big city, several places, "things to do in Rome"), 8 to 15 for a narrow one ("rooftop bars in Lisbon"). Mix famous highlights with well-loved lesser-known spots.
 If it names more than one place (for example "Rome, France" or "Paris and London"), cover each of them, with a good share of places for each.
@@ -386,7 +403,7 @@ async function runImport(id, images){
     let tour = null;
     if(m.platform === 'Viator' && window.NextStopWeb.tours){ try{ const r = await window.NextStopWeb.tours.fromLink(m.url); tour = r && r.tours && r.tours[0] || null; if(tour) await up({ tour }); }catch{} }
     const out = m.message && !m.url ? await askMessage(m.caption || '', m.imp, m.kinds) : m.query && !m.url && !(images || []).length ? await askSearch([m.query, m.caption].filter(Boolean).join('. '), m.imp, null, m.kinds) : await askList(m.url, m.caption || '', images || [], m.imp);
-    const all = (out && Array.isArray(out.places) ? out.places : []).map(fieldsFrom).filter(f => f.title);
+    const got = (out && Array.isArray(out.places) ? out.places : []).map(fieldsFrom).filter(f => f.title), all = got.filter(f => !justTown(f, m, got.length));
     const found = all.filter(f => kindWanted(m, f)).slice(0, 40);
     if(!found.length) await up({ status: 'failed', error: all.length ? 'Nothing of the kind you picked (' + m.kinds.join(', ') + ') turned up. Try other words, or pick Anything.' : (out && out.error) ? String(out.error).slice(0, 300) : (m.message ? 'No places were found in this message.' : 'No places were found in this link.') });
     else await up({ status: 'ready', source: String((out && out.source) || '').slice(0, 160), places: found });
@@ -401,7 +418,7 @@ async function findMore(id){
   try{
     const have = m.places || [], seen = new Set(have.map(f => titleKey(f.title)));
     const out = await askSearch([m.query, m.caption].filter(Boolean).join('. '), m.imp, have.map(f => f.title + (f.city ? ' (' + f.city + ')' : '')), m.kinds);
-    const extra = (out && Array.isArray(out.places) ? out.places : []).map(fieldsFrom).filter(f => f.title && kindWanted(m, f) && !seen.has(titleKey(f.title)) && seen.add(titleKey(f.title)));
+    const extra = (out && Array.isArray(out.places) ? out.places : []).map(fieldsFrom).filter(f => f.title && !justTown(f, m, 2) && kindWanted(m, f) && !seen.has(titleKey(f.title)) && seen.add(titleKey(f.title)));
     if(!extra.length) toast('No more places turned up. Try different words.');
     else { const places = [...have, ...extra].slice(0, 80); const pick = state.pick[id]; if(pick) extra.forEach((f, j) => { if(!alreadySaved(f) && have.length + j < 80) pick.add(have.length + j); });
       await bdoc('imports/' + id).update({ places }); m.places = places; toast('Found ' + extra.length + ' more'); }
@@ -945,6 +962,7 @@ async function geoPick(i, b){
     hours: g.hours || '', cost: g.price || '', address: g.address || '', website: safeUrl(g.url || ''), geoId: g.id, wikidata: g.wd || '',
     fromSource: g.src ? 'Wikivoyage' : '', creditUrl: g.src ? 'https://en.wikivoyage.org/wiki/' + encodeURIComponent(g.src.replace(/ /g, '_')).replace(/%2F/g, '/') : '' };
   if(!g.approx){ f.lat = g.lat; f.lng = g.lng; }
+  oneIsland(f);
   try{ const id = await savePlace(f); b.classList.add('saved'); b.querySelector('.ga').textContent = '✓ Saved'; if(g.img) geoPhoto(id, g.img);
     toast('Saved “' + g.name + '” to your ideas', { label: 'Open', fn: () => { location.hash = '#/p/' + id; } }); }
   catch{ b.disabled = false; toast('Couldn’t save it'); }
