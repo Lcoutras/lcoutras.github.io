@@ -657,6 +657,7 @@
       catch(e){ delGo.disabled = false; delGo.textContent = 'Delete my account and data'; toast(e && e.code === 'unavailable' ? 'Deleting your account needs a connection' : 'Couldn’t delete your account: ' + ((e && e.message) || 'try again')); return; }
       wipeDevice(); LS.set('ns:deleted', 1); location.hash = ''; location.reload(); };
   }
+  const ROLE_HINT = { contributor: 'Contributors can add, change and delete places and trips.', viewer: 'Viewers can look at everything but can’t change anything.', admin: 'Admins can do everything a contributor can, and also invite and remove people.' };
   async function openShare(){
     const role = roleOf(activeBook), canManage = role === 'owner' || role === 'admin', bk = books.find(b => b.id === activeBook) || {};
     const m = modal('<div class="svhead"><h3>Share “' + esc(bk.name || 'this book') + '”</h3><button class="svx" type="button" aria-label="Close">×</button></div><div id="shBody"><p class="svfine">Loading…</p></div>', 'Share');
@@ -667,13 +668,14 @@
     const link = c => location.origin + location.pathname + '?join=' + c;
     const draw = () => {
       body.innerHTML = (canManage ? '<h4>Invite someone</h4><p class="svfine">They tap the link, create a free account (or sign in) and join this book. Each person keeps their own account.</p>'
-        + '<div style="display:flex;gap:8px;flex-wrap:wrap"><select id="shRole" class="svinp" style="flex:1 1 150px"><option value="contributor">Contributor: can add, change and delete places and trips</option><option value="viewer">Viewer: can look only</option>' + (role === 'owner' ? '<option value="admin">Admin: can also invite and remove people</option>' : '') + '</select>'
-        + '<button class="svbtn primary small" type="button" id="shMake">Create invite link</button></div><div id="shNew"></div>'
+        + '<div style="display:flex;gap:8px;flex-wrap:wrap"><select id="shRole" class="svinp" style="flex:1 1 150px"><option value="contributor">Contributor</option><option value="viewer">Viewer</option>' + (role === 'owner' ? '<option value="admin">Admin</option>' : '') + '</select>'
+        + '<button class="svbtn primary small" type="button" id="shMake">Create invite link</button></div><p class="svfine" id="shRoleHint">' + ROLE_HINT.contributor + '</p><div id="shNew"></div>'
         + (invites.length ? '<h4>Open invite links</h4>' + invites.map(i => '<div class="svrow"><div class="grow"><span class="svchip">' + ROLE_NAME[i.role] + '</span> <small>used ' + i.uses + ' of ' + i.max_uses + ' · expires ' + new Date(i.expires_at).toLocaleDateString() + '</small></div><button class="svbtn small" type="button" data-copy="' + esc(i.code) + '">Copy link</button><button class="svbtn small danger" type="button" data-revoke="' + esc(i.code) + '">Turn off</button></div>').join('') : '') : '<p class="svfine">Only the book’s owner and admins can invite people.</p>')
         + '<h4>People in this book</h4><p class="svfine">Everyone here sees every trip and place in this book. Contributors and admins can also change or delete them; viewers can only look.</p>' + members.sort((a, b) => (a.role === 'owner' ? -1 : 1)).map(p => '<div class="svrow"><div class="grow"><b>' + esc(p.name || 'Someone') + (p.id === me.id ? ' (you)' : '') + '</b></div>'
           + (canManage && p.role !== 'owner' && p.id !== me.id && !(role === 'admin' && p.role === 'admin')
             ? '<select data-role="' + esc(p.id) + '"><option value="contributor"' + (p.role === 'contributor' ? ' selected' : '') + '>Contributor</option><option value="viewer"' + (p.role === 'viewer' ? ' selected' : '') + '>Viewer</option>' + (role === 'owner' ? '<option value="admin"' + (p.role === 'admin' ? ' selected' : '') + '>Admin</option>' : '') + '</select><button class="svbtn small danger" type="button" data-remove="' + esc(p.id) + '">Remove</button>'
             : '<span class="svchip">' + (ROLE_NAME[p.role] || p.role) + '</span>' + (p.id === me.id && p.role !== 'owner' ? '<button class="svbtn small danger" type="button" data-remove="' + esc(p.id) + '">Leave</button>' : '')) + '</div>').join('');
+      const rs = body.querySelector('#shRole'); if(rs) rs.onchange = () => { body.querySelector('#shRoleHint').textContent = ROLE_HINT[rs.value]; };
       const mk = body.querySelector('#shMake');
       if(mk) mk.onclick = async () => { mk.disabled = true; try{ const c = await rpc('ns_create_invite', { book: activeBook, as_role: body.querySelector('#shRole').value, days: 14, uses: 25 });
           const msg = 'Plan trips with me in “' + (bk.name || '') + '” on Next Stop: ' + link(c);
