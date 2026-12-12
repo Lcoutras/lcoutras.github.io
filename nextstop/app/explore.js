@@ -17,7 +17,8 @@ async function rpc(fn, args){
 const q = []; let busy = 0;
 const pump = () => { while(busy < 4 && q.length){ const img = q.shift(); busy++;
   rpc('ns_shared_photo', { c: img.dataset.code, pid: img.dataset.photo }).then(d => { if(d && /^data:image\//.test(d)){ img.src = d; img.hidden = false; } }).catch(() => {}).finally(() => { busy--; pump(); }); } };
-const io = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(e => { if(e.isIntersecting){ io.unobserve(e.target); q.push(e.target); pump(); } }), { rootMargin: '300px' }) : null;
+/* watch the card's band, not the image: a hidden image has no size, so it never comes into view */
+const io = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(e => { if(e.isIntersecting){ io.unobserve(e.target); q.push(e.target.querySelector('img[data-photo]')); pump(); } }), { rootMargin: '300px' }) : null;
 
 const card = t => `<a class="ideacard" href="idea.html?c=${encodeURIComponent(t.code)}"><div class="band" style="--h:${hue(t.destination || t.name)}"><span class="bandname">🗺️ ${esc(t.destination || (t.countries || [])[0] || '')}</span>${t.cover ? `<img data-code="${esc(t.code)}" data-photo="${esc(t.cover)}" alt="" hidden>` : ''}</div>
   <div class="tb"><b>${esc(t.name)}</b><span class="muted small">${esc([t.destination && t.destination !== t.name ? t.destination : (t.countries || []).join(', '),
@@ -35,7 +36,7 @@ async function load(){
   if(!got.length){ list.innerHTML = `<div class="box ideaempty"><h3>${w ? `No trip ideas for “${esc(w)}” yet` : 'No trip ideas yet'}</h3><p>Plan a trip on Next Stop, then publish it from the trip’s Share menu to put it here for others.</p><div class="row">${w ? '<button class="btn" type="button" id="ideaAll">See all trip ideas</button>' : ''}<a class="btn primary" href="./">Plan a trip</a></div></div>`;
     const a = $('#ideaAll'); if(a) a.onclick = () => { $('#ideaQ').value = ''; load(); }; return; }
   list.innerHTML = `<div class="ideagrid">${got.map(card).join('')}</div>`;
-  list.querySelectorAll('img[data-photo]').forEach(img => io ? io.observe(img) : (q.push(img), pump()));
+  list.querySelectorAll('img[data-photo]').forEach(img => io ? io.observe(img.parentNode) : (q.push(img), pump()));
 }
 $('#ideaForm').onsubmit = e => { e.preventDefault(); load(); };
 load();

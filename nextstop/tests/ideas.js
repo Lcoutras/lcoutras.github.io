@@ -6,7 +6,7 @@ const BASE = 'http://localhost:8765/nextstop/app/';
 const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if(!c) process.exitCode = 1; };
 (async () => { const be = makeBackend(); const B = `books/${be.BOOK}/`; const now = () => new Date().toISOString();
   for (const [k] of [...be.docs]) if (/\/(places|trips)\//.test(k)) be.docs.delete(k);
-  const place = (id, title, kind) => be.docs.set(B + 'places/' + id, { data: { title, kind: kind || 'Sight', city: 'Positano', area: 'Amalfi Coast', country: 'Italy', lat: 40.63, lng: 14.48 + Math.random() / 50, createdAt: Date.now() }, deleted: false, updated_at: now() });
+  const place = (id, title, kind) => (be.photos.set('ph' + id, 'data:image/jpeg;base64,' + require('./fixtures/photos.json')[0]), be.docs.set(B + 'places/' + id, { data: { title, kind: kind || 'Sight', photoId: 'ph' + id, city: 'Positano', area: 'Amalfi Coast', country: 'Italy', lat: 40.63, lng: 14.48 + Math.random() / 50, createdAt: Date.now() }, deleted: false, updated_at: now() }));
   place('pA', 'Path of the Gods', 'Outdoors'); place('pB', 'Spiaggia Grande', 'Beach'); place('pC', 'Villa Rufolo'); place('pH', 'Hotel Marincanto', 'Stay');
   be.docs.set(B + 'trips/tA', { data: { name: 'Luke and Mary honeymoon', destination: 'Amalfi Coast', start: '2027-05-01', end: '2027-05-03', nDays: 0,
     notes: 'Ferry confirmation ABC123', items: { i1: { day: '2027-05-01', order: 1, placeId: 'pA', time: '09:00' }, i2: { day: '2027-05-02', order: 1, placeId: 'pB' }, i3: { day: '2027-05-03', order: 1, placeId: 'pC', booked: true, conf: 'XYZ789' } },
@@ -40,6 +40,7 @@ const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if(!c) process.exitC
   await op.goto(BASE + 'explore.html'); await op.locator('.ideacard').first().waitFor({ timeout: 15000 });
   const cardTxt = await op.locator('.ideacard').first().innerText();
   ok(/Three slow days/.test(cardTxt) && /3 days/.test(cardTxt) && /3 places/.test(cardTxt), 'the Trip ideas page lists it · ' + cardTxt.replace(/\s+/g, ' '));
+  await op.locator('.ideacard img:not([hidden])').first().waitFor({ timeout: 10000 }); ok(true, 'the card shows its cover photo');
   await op.screenshot({ path: OUT + 'idea3-gallery.png', fullPage: true });
   await op.fill('#ideaQ', 'kyoto'); await op.click('#ideaForm button'); await op.getByText('No trip ideas for “kyoto” yet').waitFor();
   await op.fill('#ideaQ', 'positano'); await op.click('#ideaForm button'); await op.locator('.ideacard').first().waitFor();
