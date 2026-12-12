@@ -269,10 +269,25 @@
       return c.toDataURL('image/jpeg', 0.82);
     }catch{ return await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); }); }
   }
+  /* the small copy for cards and lists: about 640 px, WebP where the browser can make it, otherwise JPEG */
+  async function makeThumb(src){
+    const blob = typeof src === 'string' ? await (await realFetch(src)).blob() : src;
+    const bmp = await createImageBitmap(blob);
+    const scale = Math.min(1, 560 / Math.min(bmp.width, bmp.height), 900 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(bmp.width * scale)); c.height = Math.max(1, Math.round(bmp.height * scale));
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const w = c.toDataURL('image/webp', 0.74);
+    return w.startsWith('data:image/webp') ? w : c.toDataURL('image/jpeg', 0.74);
+  }
+  const canEditBook = () => !!activeBook && roleOf(activeBook) !== '' && roleOf(activeBook) !== 'viewer';
+  async function saveThumb(id, full){
+    try{ const t = await makeThumb(full); await rpc('ns_photo_thumb_put', { pid: id, pthumb: t }); thumbCache.set(id, t); idb.set('t:' + id, t); return t; }catch{ return ''; }
+  }
   const assets = Object.freeze({
     async upload(blob){ const id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
       const data = await shrink(blob);
       await rpc('ns_photo_put', { book: activeBook, pid: id, pdata: data }); photoCache.set(id, data); idb.set(id, data);
+      saveThumb(id, data);
       return { id, url: '/_blob/' + id, sizeBytes: data.length, contentType: 'image/jpeg' }; },
     async list(){ return { assets: [], usage: {} }; },
     async delete(){}
@@ -283,7 +298,7 @@
   const idb = makeStore('nextstop-photos', 'p');
   let cacheGen = 0;   /* bumped when the saved photos are wiped, so a download still in flight is not saved afterwards */
   const fileCache = new Map(), fileIdb = makeStore('nextstop-files', 'f');   /* travel documents, see files below */
-  function clearPhotoCache(){ cacheGen++; photoCache.clear(); fileCache.clear(); fileIdb.wipe(); return idb.wipe(); }
+  function clearPhotoCache(){ cacheGen++; photoCache.clear(); thumbCache.clear(); fileCache.clear(); fileIdb.wipe(); return idb.wipe(); }
   let activeLoads = 0; const waiting = [];
   const pump = () => { while(activeLoads < 4 && waiting.length){ const job = waiting.shift(); activeLoads++; job().finally(() => { activeLoads--; pump(); }); } };
   const queued = fn => new Promise((ok, no) => { waiting.push(() => fn().then(ok, no)); pump(); });
@@ -300,16 +315,44 @@
     })().then(d => { if(d && gen === cacheGen) photoCache.set(id, d); else photoCache.delete(id); return d; });
     photoCache.set(id, p); return p;
   }
+  /* Cards and lists use the small copy. A photo that doesn't have one yet shows full size this once, and if you can
+     edit the book, its small copy is made and saved so nobody downloads the big one for a card again. */
+  const thumbCache = new Map();
+  function thumb(id){
+    if(thumbCache.has(id)) return thumbCache.get(id);
+    const gen = cacheGen;
+    const p = (async () => {
+      const saved = await idb.get('t:' + id); if(saved) return saved;
+      let t = ''; try{ t = await queued(() => rpc('ns_photo_thumb', { pid: id })) || ''; }catch{}
+      if(t){ if(gen === cacheGen) idb.set('t:' + id, t); return t; }
+      const full = await photo(id); if(!full) return '';
+      if(canEditBook()) saveThumb(id, full);
+      return full;
+    })().then(d => { if(d && gen === cacheGen) thumbCache.set(id, d); else thumbCache.delete(id); return d; });
+    thumbCache.set(id, p); return p;
+  }
+  /* Older photos get their small copies in the background, one at a time, a few seconds after the book opens:
+     only on a device that can edit the book, and not when the browser asks to save data. */
+  async function backfillThumbs(){
+    const cn = navigator.connection || {};
+    if(!canEditBook() || cn.saveData || /(^|-)2g$/.test(cn.effectiveType || '')) return;
+    let ids = []; try{ ids = await rpc('ns_photo_nothumb', { book: activeBook }) || []; }catch{ return; }
+    for(const id of [].concat(ids)){ if(typeof id !== 'string') continue;
+      if(document.hidden) await new Promise(r => document.addEventListener('visibilitychange', function f(){ if(!document.hidden){ document.removeEventListener('visibilitychange', f); r(); } }));
+      const full = await photo(id); if(full) await saveThumb(id, full); await sleep(250); }
+  }
   const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';   /* a valid 1x1 image (the old one was broken, which made cards hide their own photo) */
   function showPhoto(img, id){
-    Promise.resolve(photo(id)).then(d => { if(img.dataset.pid !== id) return; if(d){ img.style.visibility = ''; img.style.display = ''; img.setAttribute('src', d); } else img.style.visibility = 'hidden'; });
+    Promise.resolve(img.dataset.full ? photo(id) : thumb(id)).then(d => { if(img.dataset.pid !== id) return; if(d){ img.style.visibility = ''; img.style.display = ''; img.setAttribute('src', d); } else img.style.visibility = 'hidden'; });
   }
   const seenIO = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(e => { if(e.isIntersecting){ seenIO.unobserve(e.target); const id = e.target.dataset.pid; if(id) showPhoto(e.target, id); } }), { rootMargin: '700px 0px' }) : null;
   function fixImg(img){
     const src = img.getAttribute('src') || '';
     if(!src.startsWith('/_blob/')) return;
-    const id = src.slice(7); img.setAttribute('src', BLANK); img.dataset.pid = id;
-    const have = photoCache.get(id);
+    const [id, q] = src.slice(7).split('?'), full = q === 'full';   /* /_blob/<id> is the small copy, /_blob/<id>?full the photo itself */
+    img.setAttribute('src', BLANK); img.dataset.pid = id; img.decoding = 'async';
+    if(full) img.dataset.full = '1'; else delete img.dataset.full;
+    const have = (full ? photoCache : thumbCache).get(id);
     if(typeof have === 'string' && have){ img.setAttribute('src', have); return; }      /* already loaded: show it straight away */
     if(seenIO) seenIO.observe(img); else showPhoto(img, id);                             /* otherwise load it when it is near the screen */
   }
@@ -319,7 +362,7 @@
     .observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] });
   window.fetch = async (input, init) => {
     const u = typeof input === 'string' ? input : (input && input.url) || '';
-    const m = u.match(/\/_blob\/([A-Za-z0-9_-]+)$/);
+    const m = u.match(/\/_blob\/([A-Za-z0-9_-]+)(?:\?full)?$/);
     if(m){ const d = await photo(m[1]); if(!d) return new Response('', { status: 404 }); return realFetch(d); }
     return realFetch(input, init);
   };
@@ -432,7 +475,7 @@
     if(code){ const ok = await offerJoin(code); LS.del('ns:join'); if(ok) { try{ applyMe(await rpc('ns_me', {})); }catch{} } }
     const cp = LS.get('ns:copy', null); LS.del('ns:copy');
     if(cp && cp.c && Date.now() - (cp.at || 0) < 864e5) await offerCopy(cp.c);
-    removeScreen(); mountAccountUI(); readyResolve(); return true;
+    removeScreen(); mountAccountUI(); readyResolve(); setTimeout(backfillThumbs, 8000); return true;
   }
   /* Copy a shared trip, and its places, into one of my books, then open it */
   async function offerCopy(code){
@@ -460,7 +503,7 @@
     let info = null; try{ info = await rpc('ns_invite_info', { c: code }); }catch{}
     if(!info) return false;
     if(info.already) return true;
-    const roleWord = { admin: 'an admin', contributor: 'a contributor (can add places and plan trips)', viewer: 'a viewer (can look, not change)' }[info.role] || info.role;
+    const roleWord = { admin: 'an admin', contributor: 'a contributor (can add, change and delete places and trips)', viewer: 'a viewer (can look, not change)' }[info.role] || info.role;
     return await new Promise(res => {
       const m = el('<div class="svpanel" role="dialog" aria-label="Join a trip book"><h3>Join “' + esc(info.book) + '”?</h3><p>' + (info.owner ? esc(info.owner) + ' invited you' : 'You were invited') + ' as ' + roleWord + '. You’ll still keep your own book too.</p>'
         + '<button class="svbtn primary" id="jy" type="button">Join this book</button><button class="svbtn" id="jn" type="button">Not now</button></div>', 'svmodal');
@@ -624,10 +667,10 @@
     const link = c => location.origin + location.pathname + '?join=' + c;
     const draw = () => {
       body.innerHTML = (canManage ? '<h4>Invite someone</h4><p class="svfine">They tap the link, create a free account (or sign in) and join this book. Each person keeps their own account.</p>'
-        + '<div style="display:flex;gap:8px;flex-wrap:wrap"><select id="shRole" class="svinp" style="flex:1 1 150px"><option value="contributor">Contributor: can add places and plan trips</option><option value="viewer">Viewer: can look only</option>' + (role === 'owner' ? '<option value="admin">Admin: can also invite people</option>' : '') + '</select>'
+        + '<div style="display:flex;gap:8px;flex-wrap:wrap"><select id="shRole" class="svinp" style="flex:1 1 150px"><option value="contributor">Contributor: can add, change and delete places and trips</option><option value="viewer">Viewer: can look only</option>' + (role === 'owner' ? '<option value="admin">Admin: can also invite and remove people</option>' : '') + '</select>'
         + '<button class="svbtn primary small" type="button" id="shMake">Create invite link</button></div><div id="shNew"></div>'
         + (invites.length ? '<h4>Open invite links</h4>' + invites.map(i => '<div class="svrow"><div class="grow"><span class="svchip">' + ROLE_NAME[i.role] + '</span> <small>used ' + i.uses + ' of ' + i.max_uses + ' · expires ' + new Date(i.expires_at).toLocaleDateString() + '</small></div><button class="svbtn small" type="button" data-copy="' + esc(i.code) + '">Copy link</button><button class="svbtn small danger" type="button" data-revoke="' + esc(i.code) + '">Turn off</button></div>').join('') : '') : '<p class="svfine">Only the book’s owner and admins can invite people.</p>')
-        + '<h4>People in this book</h4>' + members.sort((a, b) => (a.role === 'owner' ? -1 : 1)).map(p => '<div class="svrow"><div class="grow"><b>' + esc(p.name || 'Someone') + (p.id === me.id ? ' (you)' : '') + '</b></div>'
+        + '<h4>People in this book</h4><p class="svfine">Everyone here sees every trip and place in this book. Contributors and admins can also change or delete them; viewers can only look.</p>' + members.sort((a, b) => (a.role === 'owner' ? -1 : 1)).map(p => '<div class="svrow"><div class="grow"><b>' + esc(p.name || 'Someone') + (p.id === me.id ? ' (you)' : '') + '</b></div>'
           + (canManage && p.role !== 'owner' && p.id !== me.id && !(role === 'admin' && p.role === 'admin')
             ? '<select data-role="' + esc(p.id) + '"><option value="contributor"' + (p.role === 'contributor' ? ' selected' : '') + '>Contributor</option><option value="viewer"' + (p.role === 'viewer' ? ' selected' : '') + '>Viewer</option>' + (role === 'owner' ? '<option value="admin"' + (p.role === 'admin' ? ' selected' : '') + '>Admin</option>' : '') + '</select><button class="svbtn small danger" type="button" data-remove="' + esc(p.id) + '">Remove</button>'
             : '<span class="svchip">' + (ROLE_NAME[p.role] || p.role) + '</span>' + (p.id === me.id && p.role !== 'owner' ? '<button class="svbtn small danger" type="button" data-remove="' + esc(p.id) + '">Leave</button>' : '')) + '</div>').join('');

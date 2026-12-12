@@ -74,7 +74,7 @@ header.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--b
 .toast.act{border-radius:16px}
 
 /* the save-from-link banner */
-.banner{background:var(--ink);color:#f4efe6;border-radius:24px;padding:22px;display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:18px;align-items:center;margin-bottom:24px;position:relative;overflow:hidden}
+.banner{background:var(--ink);color:#f4efe6;border-radius:24px;padding:22px;display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:18px;align-items:start;margin-bottom:24px;position:relative;overflow:hidden}
 .banner::after{content:"";position:absolute;right:-60px;top:-80px;width:260px;height:260px;border-radius:50%;background:radial-gradient(circle,var(--accent),transparent 65%);opacity:.45;pointer-events:none}
 @media (prefers-color-scheme:dark){.banner{background:#1d3b4c}}
 .banner h2{font-size:1.7rem}
@@ -732,3 +732,5 @@ label.row:has(> input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}la
 .gomini{color:var(--sea);font-weight:600}
 .duebox h3{margin:0}.duebox .costrow{grid-template-columns:auto 1fr auto auto auto;gap:8px}
 a.georow{text-decoration:none;box-sizing:border-box}.georow.area .ga{color:var(--accent,#0a7);font-weight:600}
+.goerr{margin:8px 0 0;padding:8px 10px;border-radius:8px;background:#fdecea;color:#a12622;font-size:.9em}
+.sbrest>summary{cursor:pointer;margin:10px 0 4px;list-style:revert}

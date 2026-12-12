@@ -111,7 +111,7 @@ function countdown(t){
 /* ---------- pictures ---------- */
 const coverHTML = (p, big) => `<div class="cover${big ? ' big' : ''}" style="--h:${hue(p.title || p.id)}" role="img" aria-label="${esc(p.title || 'Place')}"><div><i aria-hidden="true">${KIND_ICON[kindOf(p)]}</i><span>${esc(p.title || '')}</span></div></div>`;
 const thumbHTML = (p, big) => p && p.photoId
-  ? `<div class="thumb${p.photoFit === 'whole' ? ' whole' : ''}"><img src="/_blob/${esc(p.photoId)}" alt="${esc(p.title || '')}"></div>`
+  ? `<div class="thumb${p.photoFit === 'whole' ? ' whole' : ''}"><img src="/_blob/${esc(p.photoId)}${big ? '?full' : ''}" alt="${esc(p.title || '')}"></div>`
   : `<div class="thumb">${coverHTML(p || {}, big)}</div>`;
 const miniHTML = p => p && p.photoId ? `<img src="/_blob/${esc(p.photoId)}" alt="">` : coverHTML(p || {});
 
@@ -917,7 +917,7 @@ function geoDraw(q, r){
   box.innerHTML = mineHTML + (area ? `<div class="geohd area">${esc(area.name)}${area.country && area.country !== area.name ? ', ' + esc(area.country) : ''}</div>` : (mine.length || areas.length) && list.length ? '<div class="geohd">More places to save</div>' : '')
     + list.map(g => row(g, r.results.indexOf(g))).join('')
     + (list.length || mine.length || areas.length || pending ? '' : `<p class="geonone">Nothing in Next Stop’s places for “${esc(q)}” yet.</p>`)
-    + (canWrite() ? `<button type="button" class="georow web" data-geoweb><span class="gi">✨</span><span class="gt"><b>Search the web with Claude</b><span>For “${esc(q.length > 40 ? q.slice(0, 40) + '…' : q)}”: finds more, with tips and photos. Uses an import.</span></span></button>` : '')
+    + (canWrite() ? `<button type="button" class="georow web" data-geoweb><span class="gi">✨</span><span class="gt"><b>Search the web with Claude</b><span>For “${esc(q.length > 40 ? q.slice(0, 40) + '…' : q)}”: finds more, with tips and photos. ${esc(importsNote())}</span></span></button>` : '')
     + (list.some(g => g.src) ? '<p class="geocredit">Places from <a href="https://en.wikivoyage.org/" target="_blank" rel="noopener">Wikivoyage</a> (CC BY-SA) and GeoNames</p>' : '');
   box.hidden = false;
   box.querySelectorAll('img[data-icon]').forEach(i => i.addEventListener('error', () => i.replaceWith(document.createTextNode(i.dataset.icon)), { once: true }));
@@ -1054,15 +1054,27 @@ async function saveTour(t, near){
   return pid;
 }
 const savedTour = t => state.places.find(p => p.tourCode && p.tourCode === t.code);
-function drawTours(host, q, near, act, after, doneOf){
+/* Tours have to be good and on point: at least 5 reviews and 3.5 stars, and on a place's page, the place's own name
+   in the tour's title ("Ara Pacis", not another Colosseum tour). Generic words like museum or palace don't count. */
+const TOUR_GENERIC = new Set('the and with tour tours ticket tickets entry skip line guided private small group visit museum museums gallery church basilica cathedral chapel palace castle park garden gardens national old town city square street market beach hill lake river bridge tower fountain temple monument ruins site historic center centre area'.split(' '));
+const tourGood = t => !(t.rating != null && t.rating < 3.5) && (t.reviews || 0) >= 5;
+function tourAbout(p){
+  const skip = new Set([p.city, p.area, p.country].flatMap(x => titleKey(x).split(' ')));
+  const names = aliasKeys(p.title).map(k => k.split(' ').filter(w => w.length > 2 && !TOUR_GENERIC.has(w) && !skip.has(w)));
+  const stem = w => w.length > 4 ? w.replace(/s$/, '') : w;
+  return t => { const words = new Set(titleKey(t.title).split(' ').map(stem));
+    return names.some(ws => ws.length ? ws.every(w => words.has(stem(w))) || ws.filter(w => words.has(stem(w))).length >= 2 : false)
+      || aliasKeys(p.title).some(k => k.length > 5 && (' ' + titleKey(t.title) + ' ').includes(' ' + k + ' ')); };
+}
+function drawTours(host, q, near, act, after, doneOf, about){
   doneOf = doneOf || (t => savedTour(t) ? 'Saved' : '');
   if(!host) return;
   const r = toursFor(q), head = host.closest('.panel') ? '' : '<h3>🎟️ Tours &amp; tickets</h3>';
   if(r.off || r.failed){ host.hidden = true; host.innerHTML = ''; return; }
   host.hidden = false;
   if(r.busy){ host.innerHTML = head + '<p class="muted small"><span class="spin"></span> Looking on Viator…</p>'; return; }
-  const list = r.tours.filter(t => safeTourUrl(t.url)).slice(0, 6);
-  if(!list.length){ host.innerHTML = head + '<p class="muted small">No tours on Viator for this one.</p>'; return; }
+  const list = r.tours.filter(t => safeTourUrl(t.url) && tourGood(t) && (!about || about(t))).slice(0, 6);
+  if(!list.length){ if(about){ host.hidden = true; host.innerHTML = ''; return; } host.innerHTML = head + '<p class="muted small">No well-reviewed tours on Viator for this one.</p>'; return; }
   host.innerHTML = `${head}<div class="tours">${list.map((t, i) => tourCard(t, i, act, doneOf(t))).join('')}</div>${TOUR_NOTE}`;
   host.querySelectorAll('[data-tour]').forEach(b => b.onclick = async () => { b.disabled = true; b.textContent = 'Saving…';
     try{ const t = list[+b.dataset.tour], have = savedTour(t), pid = have ? have.id : await saveTour(t, near); await (after ? after(pid) : null);
@@ -1126,7 +1138,7 @@ function renderPlace(id){
   ${p.inferred ? '<p class="note">The post didn’t name this place outright, so Claude worked out what it most likely is. Give it a quick check.</p>' : ''}
   ${(p.basedOn || []).length ? `<div class="box sources" style="margin-top:18px"><h3>Where the details came from</h3>${p.basedOn.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(hostOf(u))} · ${esc(u)}</a>`).join('')}</div>` : ''}
   ${w ? `<div class="row" style="margin-top:22px"><a class="btn" href="#/e/${esc(p.id)}">Edit</a>${state.sample && !isFilling(p) ? '<button class="btn" type="button" id="relook">Look it up again with Claude</button>' : ''}<button class="btn danger" type="button" id="del" style="margin-left:auto">Delete</button></div>` : ''}`;
-  drawTours($('#tourBox'), [p.title, p.city || p.area, p.country].filter(Boolean).join(' '), p, w ? '＋ Save' : '');
+  drawTours($('#tourBox'), [p.title, p.city || p.area, p.country].filter(Boolean).join(' '), p, w ? '＋ Save' : '', null, null, tourAbout(p));
   if(!w) return;
   const tSel = $('#atTrip'), dSel = $('#atDay');
   const fillDays = () => { const t = tripById(tSel.value); if(!t) return; dSel.innerHTML = `<option value="">${esc(listName(t))}</option>` + dayKeys(t).map(k => `<option value="${esc(k)}">${esc(dayLabel(t, k))}</option>`).join(''); };
@@ -1266,7 +1278,7 @@ function renderTrips(){
   view.innerHTML = `<div class="sechead"><h1>Trips</h1></div>
     <section id="plans" class="plansec"><div class="sechead" style="margin-top:6px"><h2>Planning</h2>${plans.length >= 2 ? `<a class="btn small" href="#/compare/${esc(plans.slice(0, 2).map(t => t.id).join(','))}">⇄ Compare</a>` : ''}</div>
     <p class="muted small" style="margin-top:-6px">Every trip starts here. Add somewhere you’re thinking of going and collect what you’d like to do there: no dates needed. Once it’s booked, it moves to Booked.</p>
-    ${w ? `<form class="planadd" id="planAdd" novalidate><div class="row"><input class="inp" id="plWhere" list="plNames" placeholder="Where are you thinking of going?" maxlength="80" autocomplete="off" aria-label="Where are you thinking of going?" style="flex:1;min-width:0"><button class="btn primary" type="submit">＋ Plan it</button></div>
+    ${w ? `<form class="planadd" id="planAdd" novalidate><div class="row"><input class="inp" id="plWhere" list="plNames" placeholder="Where to?" maxlength="80" autocomplete="off" aria-label="Where are you thinking of going?" style="flex:1;min-width:0"><button class="btn primary" type="submit">＋ Plan it</button></div>
       <datalist id="plNames">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
       ${sugg.length ? `<div class="chips">${sugg.map(n => `<button class="chip" type="button" data-plwhere="${esc(n)}">＋ ${esc(n)}</button>`).join('')}</div>` : ''}</form>
       <p class="small" style="margin:10px 0 0"${showNew ? ' hidden' : ''} id="bookedLink"><button class="linkbtn" type="button" id="newT">Already booked? Skip to Booked →</button></p>
@@ -1288,7 +1300,7 @@ function renderTrips(){
   if(nb) nb.onclick = () => { form.hidden = false; $('#bookedLink').hidden = true; $('#tName').focus(); };
   const cx = $('#tCancel'); if(cx) cx.onclick = () => { form.hidden = true; $('#bookedLink').hidden = false; if(/booked=1/.test(location.hash)) location.hash = '#/trips'; };
   form.onsubmit = async e => { e.preventDefault();
-    const name = $('#tName').value.trim(), dest = $('#tDest').value.trim(); let start = $('#tStart').value, end = $('#tEnd').value;
+    const name = $('#tName').value.trim(), dest = niceDest($('#tDest').value); let start = $('#tStart').value, end = $('#tEnd').value;
     if(!name && !dest){ toast('Give the trip a name or a destination'); return; }
     if(start && !end) end = start; if(end && !start) start = end; if(start && end && end < start) [start, end] = [end, start];
     if(start && daysBetween(start, end) > 44){ toast('Trips can be up to 45 days long'); return; }
@@ -1296,7 +1308,7 @@ function renderTrips(){
     try{ await bdoc('trips/' + id).set({ name: name || dest, destination: dest, start: start || '', end: end || '', nDays: $('#tDays').value ? Math.max(1, Math.min(30, +$('#tDays').value)) : 0, items: {}, packing: {}, notes: '', addedBy: state.me, createdAt: Date.now(), bookedAt: Date.now() });
       location.hash = '#/t/' + id; }catch(err){ toast('Couldn’t create it: ' + (err.message || 'try again')); } };
   if(!w) return;
-  const go = async where => { where = String(where || '').trim().slice(0, 80); if(!where){ $('#plWhere').focus(); toast('Type a place'); return; }
+  const go = async where => { where = niceDest(String(where || '').slice(0, 80)); if(!where){ $('#plWhere').focus(); toast('Type a place'); return; }
     const same = plans.find(t => String(t.destination || t.name).toLowerCase() === where.toLowerCase()); if(same){ location.hash = '#/t/' + same.id; return; }
     const id = newId('t');
     try{ await bdoc('trips/' + id).set({ name: where, destination: where, start: '', end: '', nDays: 0, items: {}, packing: {}, notes: '', maybe: true, addedBy: state.me, createdAt: Date.now() });
@@ -1320,7 +1332,8 @@ function tripHead(t, sub){
     FILES && (w || nDocs(t)) ? `<button type="button" role="menuitem" data-docs="${esc(t.id)}">📎 Travel documents${nDocs(t) ? ' (' + nDocs(t) + ')' : ''}</button>` : '',
     w && !maybe && !isCancelled(t) && !(t.end && t.end < todayIso()) ? `<button type="button" role="menuitem" data-canceltrip="${esc(t.id)}">✕ Cancel trip</button>` : '',
     w && isCancelled(t) ? `<button type="button" role="menuitem" data-restoretrip="${esc(t.id)}">↩ Restore trip</button>` : '',
-    w ? `<a role="menuitem" href="#/t/${esc(t.id)}/edit">✎ ${maybe ? 'Edit plan' : 'Edit trip'}</a>` : ''].filter(Boolean);
+    w ? `<a role="menuitem" href="#/t/${esc(t.id)}/edit">✎ ${maybe ? 'Edit plan' : 'Edit trip'}</a>` : '',
+    w ? `<button type="button" role="menuitem" class="danger" data-deltrip="${esc(t.id)}">🗑 Delete ${maybe ? 'plan' : 'trip'}</button>` : ''].filter(Boolean);
   prefetchDocs(t);
   const tab = (key, href, label) => `<a href="${href}" ${sub === key ? 'aria-current="page"' : ''}>${label}</a>`;
   return `<div class="triptop"><a class="back" href="${maybe ? '#/plan' : '#/trips'}" aria-label="Back to Trips">←</a>
@@ -1331,11 +1344,44 @@ function tripHead(t, sub){
   <nav class="subtabs" aria-label="Trip sections">${tab('plan', `#/t/${esc(t.id)}`, maybe && noDays(t) ? 'Ideas' : 'Plan')}${maybe && noDays(t) ? '' : tab('go', `#/t/${esc(t.id)}/go`, 'On the day')}${maybe && !npack.length ? '' : tab('pack', `#/t/${esc(t.id)}/pack`, `Packing${npack.length ? ' ' + done + '/' + npack.length : ''}${sub !== 'pack' && w && !tripStarted(t) && packHints(t).list.some(h => h.why.some(y => /^(Rain|Snow|Highs|Lows|Below)/.test(y))) ? '<span class="newdot" title="Suggestions for the weather"></span>' : ''}`)}${tab('costs', `#/t/${esc(t.id)}/costs`, `Costs${nCost ? ' ' + esc(money(spentOn, tripCur(t))) : ''}`)}${tab('map', `#/t/${esc(t.id)}/map`, 'Map')}${maybe ? '' : tab('journal', `#/t/${esc(t.id)}/journal`, `Journal${nJournal ? ' ' + nJournal : ''}`)}</nav>`;
 }
 const notFoundTrip = () => { view.innerHTML = '<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div><p class="status">This trip isn’t here anymore.</p>'; };
-function matchesDest(t, p){
-  const parts = String(t.destination || '').toLowerCase().split(/[,&/+]| and /).map(s => s.trim()).filter(s => s.length > 1);
-  const hay = [p.city, p.area, p.country, p.title].join(' ').toLowerCase();
-  return parts.some(x => hay.includes(x) || x.split(/\s+/).some(w => w.length > 3 && hay.includes(w)));
+/* A destination as people write it, tidied: names your places already use keep their spelling ("malaga" → "Málaga"),
+   other lowercase words get a capital ("rome italy" → "Rome Italy"), and small joining words stay small. */
+const SMALL_WORDS = new Set('and of the de di da do del della la le las los el y e et in on to'.split(' '));
+function niceDest(s){
+  const known = new Map(); for(const p of state.places) for(const v of [p.city, p.area, p.country]) if(v && !/\s/.test(v.trim())) known.set(titleKey(v), v.trim());
+  return String(s || '').trim().replace(/\s+/g, ' ').split(' ').map((w, i) => { const k = titleKey(w), lead = w.match(/^[^\p{L}\d]*/u)[0], tail = w.match(/[^\p{L}\d]*$/u)[0];
+    if(known.has(k) && w.toLowerCase() === w) return lead + known.get(k) + tail;
+    if(w !== w.toLowerCase() || (i && SMALL_WORDS.has(k))) return w;
+    return w.replace(/\p{L}/u, c => c.toUpperCase()); }).join(' ');
 }
+/* Which saved places belong to a trip: matched on the places' own city, region and country, never on their titles
+   or parts of words (so "TEST Portugal" doesn't pick up Mercato di Testaccio). Each part of the destination ("Lisbon
+   & Porto", "Rome, Italy") is read for the town, region or country names your places use, and the most specific one
+   wins: "Rome italy" means the city of Rome, not all of Italy. A country named alongside narrows it down. */
+const destCache = { key: '', arr: null, fn: null };
+function destRule(t){
+  const dest = String(t.destination || t.name || ''), key = dest + '|' + state.places.length;
+  if(destCache.key === key && destCache.arr === state.places) return destCache.fn;
+  const names = { city: new Set(), area: new Set(), country: new Set() };
+  for(const p of state.places) for(const lv of ['city', 'area', 'country']){ const k = titleKey(p[lv]); if(k) names[lv].add(k); }
+  const has = (part, n) => (' ' + part + ' ').includes(' ' + n + ' ');
+  const rules = dest.split(/[,&/+]| and /i).map(titleKey).filter(Boolean).map(part => {
+    const found = lv => [...names[lv]].filter(n => has(part, n));
+    const country = found('country');
+    for(const lv of ['city', 'area']){ const f = found(lv).filter(n => !country.includes(n) || lv === 'city'); if(f.length) return { lv, f, country }; }
+    return country.length ? { lv: 'country', f: country, country: [] } : null; }).filter(Boolean);
+  /* "Rome, Italy" splits into a city part and a country part: the country only narrows the city */
+  const specific = rules.filter(r => r.lv !== 'country'), cs = rules.filter(r => r.lv === 'country').flatMap(r => r.f);
+  const use = specific.length ? specific.map(r => ({ ...r, country: [...r.country, ...cs] })) : rules;
+  const hit = (r, p) => r.f.includes(titleKey(p[r.lv])) && (!r.country.length || r.country.includes(titleKey(p.country)));
+  /* a city also takes in what's right next to it, like the Vatican for Rome: anything within 10 km of its places */
+  for(const r of use) if(r.lv === 'city'){ const at = state.places.filter(p => hit(r, p) && isFinite(+p.lat) && isFinite(+p.lng) && p.lat !== '' && p.lat != null);
+    if(at.length) r.mid = { lat: at.reduce((a, p) => a + +p.lat, 0) / at.length, lng: at.reduce((a, p) => a + +p.lng, 0) / at.length }; }
+  const fn = p => use.some(r => hit(r, p) || (r.mid && p.lat != null && p.lat !== '' && nearM(r.mid, { lat: +p.lat, lng: +p.lng }, 10000)));
+  fn.label = use.length ? use.map(r => { const hit = state.places.find(p => r.f.includes(titleKey(p[r.lv]))); return hit ? hit[r.lv] : r.f[0]; }).join(' & ') : '';
+  destCache.key = key; destCache.arr = state.places; destCache.fn = fn; return fn;
+}
+function matchesDest(t, p){ return destRule(t)(p); }
 /* A stop on the Plan tab: its time (tap to set one), the place, and one ⋯ for everything else: time and booking,
    move up or down, move to another day, remove. Or drag it: press and hold on a phone, or just drag with a mouse. */
 function itemHTML(t, it, keys, pos, len){
@@ -1404,8 +1450,9 @@ function renderTrip(id){
     </section>`;
   const ideas = state.places.slice().sort((a, b) => (matchesDest(t, b) - matchesDest(t, a)) || (b.createdAt || 0) - (a.createdAt || 0));
   const near = ideas.filter(p => matchesDest(t, p)), rest = ideas.filter(p => !matchesDest(t, p));
+  if(state.ideaQFor !== id){ state.ideaQFor = id; state.ideaQ = ''; }   /* each trip starts with an empty search */
   view.innerHTML = tripHead(t, 'plan') + `
-    ${oneHint([w && isMaybe(t) ? (() => { const where = String(t.destination || t.name || '').split(/[,&/+]| and /)[0].trim(), todo = near.filter(p => !inPlan.has(p.id) && kindOf(p) !== 'Stay' && matchesDest({ destination: where }, p)); return todo.length ? `<div class="claudebar"><span>💡 ${todo.length === 1 ? `You’ve saved another idea in ${esc(where)}: ${esc(todo[0].title || 'a place')}.` : `You’ve saved ${todo.length} more ideas in ${esc(where)}. Add the ones you like with ＋, or all of them at once.`}</span><button class="btn small sea" type="button" id="addNear" data-ids="${esc(todo.map(p => p.id).join(','))}">${todo.length === 1 ? '＋ Add it' : `＋ Add all ${todo.length}`}</button></div>` : ''; })() : '',
+    ${oneHint([w && isMaybe(t) ? (() => { const where = destRule(t).label || String(t.destination || t.name || '').trim(), todo = near.filter(p => !inPlan.has(p.id) && kindOf(p) !== 'Stay'); return todo.length ? `<div class="claudebar"><span>💡 ${todo.length === 1 ? `You’ve saved another idea in ${esc(where)}: ${esc(todo[0].title || 'a place')}.` : `You’ve saved ${todo.length} more ideas in ${esc(where)}. Add the ones you like with ＋, or all of them at once.`}</span><button class="btn small sea" type="button" id="addNear" data-ids="${esc(todo.map(p => p.id).join(','))}">${todo.length === 1 ? '＋ Add it' : `＋ Add all ${todo.length}`}</button></div>` : ''; })() : '',
     w && !keys.length && nPlaces >= 2 ? daysAsk(t) : w && !keys.length && !(isMaybe(t) && !nPlaces) ? (() => { const need = tripNeeds(t); return `<div class="claudebar"><span>🗓️ No days yet: plan what you’d like to do first.${need.places ? ` That’s about ${esc(fmtM(Math.round(need.mins / 30) * 30))} of things to do, roughly ${need.days} day${need.days === 1 ? '' : 's'} at a relaxed pace.` : ''} When you know how long you’ll go, split it into days.</span><button class="btn small sea" type="button" id="splitDays">Split into days</button></div>`; })() : '',
     w && keys.length && state.sample && nPlaces >= 2 && unsched.some(it => it.placeId) ? `<div class="claudebar"><span>✨ Let Claude plan this trip’s ${nPlaces} places by region${nRegions > 1 ? ` (${nRegions} regions)` : ''}: each day stays in one region, and nearby places share a day.</span><button class="btn small sea" type="button" id="sortDays">Sort into days</button></div>` : '',
     plannerTip(t, keys)], nPlaces >= 2)}
@@ -1417,7 +1464,7 @@ function renderTrip(id){
     </div>
     ${w ? `<aside class="sidebar${chosen || (isMaybe(t) && !nPlaces) ? '' : ' folded'}" aria-label="Your saved ideas"><button class="sbtoggle" type="button" id="sbToggle" aria-expanded="${chosen}"><h3>Your saved ideas</h3><span aria-hidden="true">▾</span></button><div class="sbody">
       <div class="target-pick"><span>Tap ＋ to add to:</span><select class="inp" id="tgt" aria-label="Add to which day"><option value="_">${esc(listName(t))}</option>${keys.map(k => `<option value="${esc(k)}"${target === k ? ' selected' : ''}>${esc(dayLabel(t, k))}</option>`).join('')}</select></div>
-      <input class="inp" type="search" id="ideaQ" placeholder="Search your ideas" aria-label="Search your ideas" value="${esc(state.ideaQ || '')}">
+      <input class="inp" type="search" id="ideaQ" placeholder="Search your ideas" aria-label="Search your ideas" autocomplete="off" value="${esc(state.ideaQ || '')}">
       <div id="ideaList"></div>
       <div class="row"><a class="btn small" href="#/add">＋ Save a new place</a>${chosen && target && !toursOff() && window.NextStopWeb.tours ? `<button class="btn small" type="button" data-daytours="${esc(target)}">🎟️ Tours for ${esc(dayLabel(t, target).split(' · ')[0])}</button>` : ''}${chosen ? '<button class="btn small ghost" type="button" id="doneAdding">Done adding</button>' : ''}</div></div></aside>` : ''}</div>`;
   const drawIdeas = () => { const host = $('#ideaList'); if(!host) return; const q = (state.ideaQ || '').toLowerCase();
@@ -1426,9 +1473,12 @@ function renderTrip(id){
     const grouped = list => byCountryRegion(list).map(C => C.regions.map(R => { const ps = R.items.map(x => x.p), todo = ps.filter(p => !inPlan.has(p.id));
       return `<div class="sbreg"><b>${flagOf(C.name)}${esc(R.name)}</b><small>${esc(C.name === R.name ? '' : C.name)}</small>${todo.length > 1 ? `<button class="btn small ghost" type="button" data-addreg="${esc(todo.map(p => p.id).join(','))}" aria-label="Add all ${todo.length} places in ${esc(R.name)} to ${esc(target ? dayLabel(t, target) : listName(t))}">＋ All ${todo.length}</button>` : ''}</div>${ps.map(row).join('')}`; }).join('')).join('');
     const a = f(near), b = f(rest);
-    host.innerHTML = (a.length ? `<p class="hint" style="margin:4px 0">${esc(t.destination || 'This trip')}</p>${grouped(a)}` : '')
-      + (b.length ? `<p class="hint" style="margin:10px 0 4px">${a.length ? 'Everything else' : 'All your ideas'}</p>${grouped(b)}` : '')
-      + (!a.length && !b.length ? `<p class="hint">${state.places.length ? 'No ideas match.' : 'Save some places first, then plan them here.'}</p>` : ''); };
+    /* places elsewhere stay folded away under "Everything else" unless you search, or there's nothing here yet */
+    const openRest = !!q || !a.length || state.restOpen === id;
+    host.innerHTML = (a.length ? `<p class="hint" style="margin:4px 0">${esc(destRule(t).label || t.destination || 'This trip')}</p>${grouped(a)}` : '')
+      + (b.length ? (a.length ? `<details class="sbrest" id="sbRest"${openRest ? ' open' : ''}><summary class="hint">Everything else · ${b.length}</summary>${grouped(b)}</details>` : `<p class="hint" style="margin:10px 0 4px">All your ideas</p>${grouped(b)}`) : '')
+      + (!a.length && !b.length ? `<p class="hint">${state.places.length ? 'No ideas match.' : 'Save some places first, then plan them here.'}</p>` : '');
+    const rd = $('#sbRest'); if(rd && !q) rd.ontoggle = () => { state.restOpen = rd.open ? id : null; }; };
   drawIdeas();
   /* while the trip is on, open on today: each time you arrive here, not when the page redraws while you work */
   const td = todayIso(); if(keys.includes(td) && !render.same){ const sec = view.querySelector(`section.day[data-day="${td}"]`);
@@ -2172,8 +2222,20 @@ function renderTripEdit(id){
     const items = {}; for(const [k, x] of Object.entries(t.items || {})) if(x){ const { done, booked, conf, link, ...rest } = x; items[k] = rest; }   /* bookings belong to the old trip */
     try{ await bdoc('trips/' + nid).set({ name: ((t.name || 'Trip') + ' (copy)').slice(0, 80), destination: t.destination || '', start: t.start || '', end: t.end || '', nDays: t.nDays ?? 3, maybe: !!t.maybe, notes: t.notes || '', items, stays: { ...(t.stays || {}) }, packing, addedBy: state.me, createdAt: Date.now() });
       location.hash = '#/t/' + nid + '/edit'; toast('Copied. Change the name and dates here.'); }catch(err){ e.target.disabled = false; toast('Couldn’t copy it: ' + (err.message || 'try again')); } };
-  $('#tDel').onclick = async () => { if(!confirm('Delete the trip “' + (t.name || '') + '”? Your saved places stay on your idea board.' + (nDocs(t) ? ' Its travel documents are deleted too.' : ''))) return;
-    if(FILES && nDocs(t)) await FILES.delTrip(id); await bdoc('trips/' + id).delete().catch(() => {}); location.hash = '#/trips'; toast('Trip deleted'); };
+  $('#tDel').onclick = () => deleteTrip(t);
+}
+/* Delete a trip: asked in the app, then a few seconds to undo. Its travel documents go only once Undo has passed. */
+async function deleteTrip(t){
+  const maybe = isMaybe(t), what = maybe ? 'plan' : 'trip';
+  const ok = await confirmPanel(`Delete this ${what}?`, `<p style="margin:0"><b>${esc(t.name || 'This ' + what)}</b> and its days, notes and packing list are deleted for everyone in this book.</p><p class="muted small" style="margin:0">Your saved places stay on your idea board.${nDocs(t) ? ' Its travel documents are deleted too.' : ''}</p>`, `Delete ${what}`);
+  if(!ok) return;
+  const id = t.id, keep = { ...t }; delete keep.id;
+  try{ await bdoc('trips/' + id).delete(); }catch{ toast('Couldn’t delete it'); return; }
+  let undone = false;
+  const docsLater = FILES && nDocs(t) ? setTimeout(() => { if(!undone) FILES.delTrip(id).catch(() => {}); }, 7000) : null;
+  location.hash = maybe ? '#/plan' : '#/trips';
+  toast(maybe ? 'Plan deleted' : 'Trip deleted', { label: 'Undo', fn: async () => { undone = true; clearTimeout(docsLater);
+    try{ await bdoc('trips/' + id).set(keep); location.hash = '#/t/' + id; toast('Back again'); }catch{ toast('Couldn’t bring it back'); } } });
 }
 
 /* ---------- one trip as a read-only link ----------
@@ -2399,7 +2461,7 @@ function docsPanel(t){
 function photoViewer(ids, at){
   let i = Math.max(0, ids.indexOf(at));
   const m = document.createElement('div'); m.className = 'modal jview';
-  const draw = () => { m.innerHTML = `<div class="jvbox" role="dialog" aria-modal="true" aria-label="Photo ${i + 1} of ${ids.length}"><img src="/_blob/${esc(ids[i])}" alt="">
+  const draw = () => { m.innerHTML = `<div class="jvbox" role="dialog" aria-modal="true" aria-label="Photo ${i + 1} of ${ids.length}"><img src="/_blob/${esc(ids[i])}?full" alt="">
     <div class="row jvnav">${ids.length > 1 ? `<button class="btn small" type="button" data-v="-1" ${i ? '' : 'disabled'}>←</button><span>${i + 1} / ${ids.length}</span><button class="btn small" type="button" data-v="1" ${i < ids.length - 1 ? '' : 'disabled'}>→</button>` : ''}<button class="btn small" type="button" data-n>Close</button></div></div>`; };
   draw(); document.body.append(m);
   const close = () => { m.remove(); document.removeEventListener('keydown', k); };
@@ -2779,8 +2841,9 @@ function goCard(t){
     <p class="muted small" style="margin:2px 0 10px">See what ${nm} costs and the date you’ll have it.</p>
     ${w ? `<div class="gorow"><label class="f grow"><span>Flying from</span><input class="inp" id="goFrom" maxlength="60" placeholder="Your city or airport" value="${esc(localStorage.getItem('ns:homeCity') || '')}"></label>
       <label class="f sm"><span>People</span><input class="inp" id="goPpl" type="number" inputmode="numeric" min="1" max="20" value="${Math.max(1, Object.keys(t.people || {}).length)}"></label></div>
-      <div class="row" style="margin-top:10px">${state.sample ? '<button class="btn sea" type="button" id="goAI">✨ Estimate the cost</button>' : ''}<button class="linkbtn" type="button" id="goOwn">${state.sample ? 'or type your own numbers' : 'Type in what it costs'}</button></div>
-      ${state.sample ? `<p class="muted small" style="margin:8px 0 0">Claude checks current prices for ${tripLen(t).days} day${tripLen(t).days === 1 ? '' : 's'} and your places. Uses an import.</p>` : ''}`
+      <div class="row" style="margin-top:10px">${state.sample ? (state.goBusy === t.id ? '<button class="btn sea" type="button" id="goAI" disabled><span class="spin"></span> Estimating…</button>' : '<button class="btn sea" type="button" id="goAI">✨ Estimate the cost</button>') : ''}<button class="linkbtn" type="button" id="goOwn">${state.sample ? 'or type your own numbers' : 'Type in what it costs'}</button></div>
+      <p class="goerr" id="goErr" role="alert" ${state.goErr && state.goErr.id === t.id ? '' : 'hidden'}>${state.goErr && state.goErr.id === t.id ? esc(state.goErr.msg) : ''}</p>
+      ${state.sample ? `<p class="muted small" style="margin:8px 0 0">Claude looks up current flight and hotel prices for ${tripLen(t).days} day${tripLen(t).days === 1 ? '' : 's'} and your places. ${importsNote()}</p>` : ''}`
       : '<p class="muted small" style="margin:0">Someone who can edit this book can add what it costs.</p>'}</section>`;
   const cur = C.cur, P = goPlan(t), edit = state.goEdit === t.id || !S || !(+S.amt > 0);
   const cost = `<div class="gocost"><b>About ${esc(money(round10(C.total), cur))}</b><small>${C.people > 1 ? `for ${C.people} · ${esc(money(round10(C.share), cur))} each · ` : ''}${C.days} day${C.days === 1 ? '' : 's'}</small></div>`;
@@ -2868,29 +2931,41 @@ function wireGoCard(t){
       const after = goPlan(t), moved = before && after && before.first && after.first && after.first < before.first;
       toast(`Added ${money(a, cur)}${moved ? ' · you can go from ' + goFmt(after.first) : ''}`, { label: 'Undo', fn: () => { const S2 = myMoney(t); if(!S2) return; const log = { ...(S2.log || {}) }; delete log[id]; saveMoney(t.id, { ...S2, log }); } }); }; };
 }
+/* what a web search with Claude costs you, in words: it uses one of the week's place imports */
+function importsNote(){
+  const I = (window.NextStopWeb && window.NextStopWeb.imports && window.NextStopWeb.imports()) || {};
+  if(I.unlimited) return '';
+  return typeof I.left === 'number' ? `Uses 1 of your ${I.limit || 10} free place imports this week (${I.left} left).` : 'Uses 1 of your free place imports this week.';
+}
+/* a problem with the estimate stays in the card until the next try, so it can't be missed */
+function goErr(msg, t){ state.goErr = msg && t ? { id: t.id, msg } : null; const e = $('#goErr'); if(!e){ if(msg) toast(msg); return; } e.textContent = msg || ''; e.hidden = !msg; }
 /* Claude's estimate: current prices from the web where it helps, in your home currency, for the whole group */
 async function estimateCost(t, from, people, btn){
-  btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Estimating…';
+  goErr('');
+  if(!from){ goErr('Enter where you’re flying from, so flights can be included.', t); const f = $('#goFrom'); if(f) f.focus(); return; }
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Estimating…'; state.goBusy = t.id;
+  const reset = msg => { state.goBusy = null; btn = $('#goAI') || btn; btn.disabled = false; btn.textContent = '✨ Estimate the cost'; goErr(msg, t); };
   const { days, nights } = tripLen(t), cur = t.currency || homeCur();
   const places = [...new Set(Object.values(t.items || {}).map(it => it && it.placeId).filter(Boolean))].map(byId).filter(Boolean).slice(0, 40);
   const prompt = `Estimate what this trip will cost, for someone saving up for it in a travel app.
-Trip: ${t.name || ''}${t.destination ? ' to ' + t.destination : ''}. ${days} days, ${nights} nights. ${people} ${people === 1 ? 'person' : 'people'} travelling together. ${from ? 'Flying from: ' + from + '.' : 'No home city given: set flights to 0.'}
+Trip: ${t.name || ''}${t.destination ? ' to ' + t.destination : ''}. ${days} days, ${nights} nights. ${people} ${people === 1 ? 'person' : 'people'} travelling together. Flying from: ${from}.
 ${t.start ? 'Dates: ' + t.start + ' to ' + (t.end || t.start) + '.' : 'No dates yet.'}
 Places they want to see: ${places.map(p => `${p.title} (${kindOf(p)}${p.city ? ', ' + p.city : ''}${p.cost ? ', ' + p.cost : ''})`).join('; ') || 'none listed yet'}.
 Assume mid-range choices: a well-reviewed 3-star hotel or apartment for the group, a mix of casual and sit-down meals, public transport (or a rental car if the places are far apart), and tickets for the places listed. Search the web for current prices where it helps, above all round-trip economy flights from the home city and hotel prices.
 All amounts in ${cur}, whole numbers, for the whole group of ${people}.
 Return ONLY JSON: {"flights": round-trip flights for everyone, "night": one night's stay for the group, "food": food and drink a day for the group, "around": getting around a day for the group, "fun": tickets and activities a day for the group, "other": anything else for the whole trip (travel insurance, visas, airport transfers), "months": [12 numbers for January to December: how flight and hotel prices that month compare with the yearly average, where 1 is average, like 0.85 or 1.3], "note": "one short sentence on what you assumed"}`;
-  let out; try{ out = await state.sample.json(prompt, { web: true, maxSearch: 3, maxFetch: 1, effort: 'low' }); }
-  catch(e){ btn.disabled = false; btn.textContent = '✨ Estimate the cost'; toast(claudeErr(e)); return; }
+  let out; try{ out = await state.sample.json(prompt, { web: true, importId: newImportId(), maxSearch: 3, maxFetch: 1, effort: 'low', nudge: false }); }
+  catch(e){ reset(claudeErr(e)); return; }
   const num = x => { const n = Math.round(+x); return isFinite(n) && n >= 0 && n < 1e7 ? n : 0; };
   const B = { cur, people, from, est: true, at: Date.now() };
   for(const [k] of BLINES) B[k] = num(out && out[k]);
   const mo = out && Array.isArray(out.months) && out.months.length === 12 ? out.months.map(Number) : null;
   if(mo && mo.every(f => isFinite(f) && f >= 0.4 && f <= 3)){ const avg = mo.reduce((a, f) => a + f, 0) / 12; B.months = mo.map(f => Math.round(f / avg * 100) / 100); }
   B.note = String((out && out.note) || '').trim().slice(0, 200);
-  if(!BLINES.some(([k]) => B[k])){ btn.disabled = false; btn.textContent = '✨ Estimate the cost'; toast('Claude’s estimate couldn’t be used. Try again, or type your own numbers.'); return; }
+  if(!BLINES.some(([k]) => B[k])){ reset('Claude’s estimate couldn’t be used. Try again, or type your own numbers.'); return; }
+  state.goBusy = null;
   try{ await bdoc('trips/' + t.id).update({ budget: B }); toast('Estimated. Now, what can you put aside?'); requestAnimationFrame(() => { const a = $('#goAmt'); if(a) a.focus(); }); }
-  catch{ btn.disabled = false; btn.textContent = '✨ Estimate the cost'; toast('Couldn’t save'); }
+  catch{ reset('Couldn’t save the estimate. Check your connection and try again.'); }
 }
 /* your own numbers, or Claude's changed */
 function costNumbers(t, first){
@@ -3588,6 +3663,7 @@ async function start(){
   view.addEventListener('click', async e => { const b = e.target.closest('[data-canceltrip]'); if(!b) return; const t = tripById(b.dataset.canceltrip); if(!t) return;
     const ok = await confirmPanel('Cancel this trip?', `<p style="margin:0">${esc(t.name || 'This trip')} moves to <b>Travel history</b>, marked cancelled. Its places, bookings, costs and notes are kept, and its alerts stop.</p><p class="muted small" style="margin:0">Changed your mind? Restore it from its ⋯ menu.</p>`, 'Cancel the trip');
     if(ok) bdoc('trips/' + t.id).update({ cancelled: true, cancelledAt: Date.now() }).then(() => toast('Cancelled. It’s in your travel history.', { label: 'Undo', fn: () => bdoc('trips/' + t.id).update({ cancelled: false }).catch(() => {}) })).catch(() => toast('Couldn’t save')); });
+  view.addEventListener('click', e => { const b = e.target.closest('[data-deltrip]'); if(!b) return; const t = tripById(b.dataset.deltrip); if(t) deleteTrip(t); });
   view.addEventListener('click', e => { const b = e.target.closest('[data-restoretrip]'); if(!b) return; const t = tripById(b.dataset.restoretrip); if(!t) return;
     bdoc('trips/' + t.id).update({ cancelled: false }).then(() => toast('Restored. It’s back in Booked.')).catch(() => toast('Couldn’t save')); });
   view.addEventListener('click', e => { const b = e.target.closest('[data-sharetrip]'); if(b){ const t = tripById(b.dataset.sharetrip); if(t) shareTrip(t); } });
