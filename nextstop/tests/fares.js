@@ -33,6 +33,7 @@ const seed = be => { const B = `books/${be.BOOK}/`, now = () => new Date().toISO
   ok(F.to[0] === 'Portugal' && F.to.includes('Lisbon') && F.nights === 5 && F.cur === 'USD' && !F.depart, 'asks for the destination, then its main towns, 5 nights, no dates · ' + F.to.join(', '));
   const txt = await p.locator('#farecard').innerText();
   ok(/Boston \(BOS\) → Lisbon \(LIS\)/.test(txt) && /Cheapest month: April( \d{4})?, from \$455/.test(txt), 'shows the route and the cheapest month · ' + (txt.match(/Cheapest month[^\n]*/) || [''])[0]);
+  ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, 'on a phone the months scroll inside the card, not the page');
   ok(await p.locator('.farebars li').count() === 12 && await p.locator('.farebars .lo').count() === 1, '12 months, the cheapest marked');
   const saved = be.docs.get(B + 'trips/tP').data.fares;
   ok(saved && saved.months.length === 12 && saved.from.code === 'BOS', 'the prices are kept on the trip for everyone in the book');
