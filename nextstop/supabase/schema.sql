@@ -262,7 +262,7 @@ end $$;
 create or replace function public.ns_rename_book(book text, new_name text) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  if ns_role(book) not in ('owner', 'admin') then raise exception 'forbidden' using errcode = '42501'; end if;
+  if coalesce(ns_role(book), '') not in ('owner', 'admin') then raise exception 'forbidden' using errcode = '42501'; end if;
   update ns_books set name = left(trim(new_name), 60) where id = book;
   update ns_docs set data = jsonb_set(data, '{name}', to_jsonb(left(trim(new_name), 60))), updated_at = clock_timestamp() where path = 'books/' || book || '/meta/info';
 end $$;
@@ -287,7 +287,7 @@ create or replace function public.ns_create_invite(book text, as_role text, days
 language plpgsql security definer set search_path = public as $$
 declare u uuid := ns_uid(); c text := ns_new_id() || ns_new_id();
 begin
-  if ns_role(book) not in ('owner', 'admin') then raise exception 'forbidden' using errcode = '42501'; end if;
+  if coalesce(ns_role(book), '') not in ('owner', 'admin') then raise exception 'forbidden' using errcode = '42501'; end if;
   if as_role not in ('admin', 'contributor', 'viewer') then raise exception 'bad_role'; end if;
   insert into ns_invites (code, book_id, role, created_by, expires_at, max_uses)
     values (c, book, as_role, u, now() + make_interval(days => greatest(1, least(days, 90))), greatest(1, least(uses, 200)));
@@ -298,7 +298,7 @@ create or replace function public.ns_list_invites(book text)
 returns table (code text, role text, expires_at timestamptz, uses int, max_uses int)
 language plpgsql security definer set search_path = public as $$
 begin
-  if ns_role(book) not in ('owner', 'admin') then raise exception 'forbidden' using errcode = '42501'; end if;
+  if coalesce(ns_role(book), '') not in ('owner', 'admin') then raise exception 'forbidden' using errcode = '42501'; end if;
   return query select i.code, i.role, i.expires_at, i.uses, i.max_uses from ns_invites i where i.book_id = book and i.expires_at > now() and i.uses < i.max_uses order by i.created_at desc;
 end $$;
 
@@ -336,7 +336,7 @@ end $$;
 
 create or replace function public.ns_set_role(book text, member uuid, new_role text) returns void
 language plpgsql security definer set search_path = public as $$
-declare mine text := ns_role(book); cur text;
+declare mine text := coalesce(ns_role(book), ''); cur text;
 begin
   if mine not in ('owner', 'admin') then raise exception 'forbidden' using errcode = '42501'; end if;
   select role into cur from ns_members where book_id = book and user_id = member;
@@ -349,7 +349,7 @@ end $$;
 -- Remove someone (owner/admin) or leave a book yourself. The owner cannot be removed.
 create or replace function public.ns_remove_member(book text, member uuid) returns void
 language plpgsql security definer set search_path = public as $$
-declare mine text := ns_role(book); cur text; u uuid := ns_uid();
+declare mine text := coalesce(ns_role(book), ''); cur text; u uuid := ns_uid();
 begin
   select role into cur from ns_members where book_id = book and user_id = member;
   if cur is null then return; end if;
@@ -625,3 +625,7 @@ end $$;
 grant execute on function public.ns_shared_trip(text), public.ns_shared_photo(text, text) to anon, authenticated;
 grant execute on function public.ns_trip_share_get(text, text), public.ns_share_trip(text, text), public.ns_unshare_trip(text, text),
   public.ns_copy_trip(text, text) to authenticated;
+
+-- ns_role() is null for someone outside the book, and "null not in (...)" is null, not true,
+-- so every owner/admin check above wraps it in coalesce. Backups made while fixing data stay private.
+revoke all on public.ns_dedupe_backup, public.ns_places_area_backup from anon, authenticated;
