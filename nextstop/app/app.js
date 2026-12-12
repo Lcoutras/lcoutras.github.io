@@ -2975,7 +2975,7 @@ function goCard(t){
   const lo = mo && mo.slice().sort((a, b) => a[1] - b[1])[0], hi = mo && mo.slice().sort((a, b) => b[1] - a[1])[0];
   const mname = m => new Date(2026, m, 1).toLocaleDateString(undefined, { month: 'long' });
   const breakdown = `<details class="gobreak"${edit && S ? ' open' : ''}><summary>What it costs</summary><ul>${C.lines.filter(l => l.total || l.v).map(l => `<li><span>${l.ic} ${esc(l.label)}</span><small>${l.per === 'night' ? `${esc(money(l.v, cur))} a night × ${C.nights}` : l.per === 'day' ? `${esc(money(l.v, cur))} a day × ${C.days}` : ''}${l.booked >= l.guess && l.booked ? `${l.per === 'trip' ? '' : ' · '}booked` : l.booked ? `${l.per === 'trip' ? '' : ' · '}${esc(money(l.booked, cur))} booked so far` : ''}</small><b>${esc(money(round10(l.total), cur))}</b></li>`).join('')}</ul>
-    <p class="muted small" style="margin:6px 0 0">${B.note ? esc(B.note) + ' ' : ''}${lo && hi && hi[1] - lo[1] >= 0.1 ? `Flights and hotels cost least in ${esc(mname(lo[0]))} and most in ${esc(mname(hi[0]))}. ` : ''}${B.est ? 'Estimated by Claude: rough, so check before you book.' : ''}</p>
+    <p class="muted small" style="margin:6px 0 0">${B.note ? esc(wholeNote(B.note, 260)) + ' ' : ''}${lo && hi && hi[1] - lo[1] >= 0.1 ? `Flights and hotels cost least in ${esc(mname(lo[0]))} and most in ${esc(mname(hi[0]))}. ` : ''}${B.est ? 'Estimated by Claude: rough, so check before you book.' : ''}</p>
     ${w ? '<button class="linkbtn" type="button" id="goNums" style="margin-top:6px">Change the numbers</button>' : ''}</details>`;
   if(edit){ const S0 = S || {};
     return `<section class="box gocard" id="gocard"><h3>💰 When can I go?</h3>${cost}${breakdown}
@@ -3022,6 +3022,14 @@ function faresOnNow(){
 }
 const fareMonthName = (m, long) => { const d = new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1); return d.toLocaleDateString(undefined, { month: long ? 'long' : 'short', ...(long && d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }); };
 /* the fare for a month index (0-11), the next time that month comes round, in the budget's currency */
+/* Claude's note on an estimate, cut to whole sentences (or whole words and "…"), never mid-word. Older notes were cut at 200 characters. */
+function wholeNote(n, max){
+  n = String(n || '').replace(/\s+/g, ' ').trim(); if(!n) return '';
+  const cut = n.length > max ? n.slice(0, max) : n; if(n.length <= max && /[.!?)”"]$/.test(n)) return n;
+  const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '), /[.!?]$/.test(cut) ? cut.length - 1 : -1);
+  if(end > 30) return cut.slice(0, end + 1);
+  const sp = cut.lastIndexOf(' '); return (sp > 30 ? cut.slice(0, sp) : cut).replace(/[\s,;:–-]+$/, '') + '…';
+}
 function fareFor(t, month){
   const F = t.fares, B = t.budget; if(!F || !Array.isArray(F.months) || (B && B.cur && F.cur !== B.cur)) return null;
   const now = new Date(), y = now.getMonth() > month ? now.getFullYear() + 1 : now.getFullYear();
@@ -3186,7 +3194,7 @@ Return ONLY JSON: {"flights": round-trip flights for everyone, "night": one nigh
   for(const [k] of BLINES) B[k] = num(out && out[k]);
   const mo = out && Array.isArray(out.months) && out.months.length === 12 ? out.months.map(Number) : null;
   if(mo && mo.every(f => isFinite(f) && f >= 0.4 && f <= 3)){ const avg = mo.reduce((a, f) => a + f, 0) / 12; B.months = mo.map(f => Math.round(f / avg * 100) / 100); }
-  B.note = String((out && out.note) || '').trim().slice(0, 200);
+  B.note = wholeNote(String((out && out.note) || '').trim(), 260);
   if(!BLINES.some(([k]) => B[k])){ reset('Claude’s estimate couldn’t be used. Try again, or type your own numbers.'); return; }
   state.goBusy = null;
   try{ await bdoc('trips/' + t.id).update({ budget: B }); toast('Estimated. Now, what can you put aside?'); requestAnimationFrame(() => { const a = $('#goAmt'); if(a) a.focus(); }); }
