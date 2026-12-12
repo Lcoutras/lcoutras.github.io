@@ -4,6 +4,7 @@
 import Anthropic from "npm:@anthropic-ai/sdk@1.8.0";
 import { gmapsText, isGmaps } from "./gmaps.ts";
 import { isViator, tourText, viatorCode, viatorOn, viatorProduct, viatorSearch, type Tour, type ViatorState } from "./viator.ts";
+import { faresOn, firstPlace, findPlace, monthFares, dateFare, type FareState } from "./fares.ts";
 
 const MODEL = "claude-sonnet-5-5";
 const PICK_MODEL = "claude-haiku-5-5"; // choosing a cover photo is a quick visual judgment
@@ -302,7 +303,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return reply(405, { code: "invalid_argument", message: "POST only" });
 
-  let body: { prompt?: string; images?: { media_type: string; data: string }[]; ping?: boolean; web?: boolean; photos?: string[]; dish?: string; place?: string; effort?: string; maxSearch?: number; maxFetch?: number; nudge?: boolean; fast?: boolean; import_id?: string; link?: string; geocode?: { id?: string; q?: string[] }[]; tours?: { q?: string; url?: string } };
+  let body: { prompt?: string; images?: { media_type: string; data: string }[]; ping?: boolean; web?: boolean; photos?: string[]; dish?: string; place?: string; effort?: string; maxSearch?: number; maxFetch?: number; nudge?: boolean; fast?: boolean; import_id?: string; link?: string; geocode?: { id?: string; q?: string[] }[]; tours?: { q?: string; url?: string }; fares?: { from?: string; to?: string[]; nights?: number; cur?: string; depart?: string; ret?: string } };
   try { body = await req.json(); } catch { return reply(400, { code: "invalid_argument", message: "Bad JSON" }); }
 
   // Only a signed-in person's own token gets in.
@@ -339,6 +340,26 @@ Deno.serve(async (req: Request) => {
     if (!tours.length && st.fail === "auth") return ok200({ on: false, tours: [] });
     if (!tours.length && st.fail) return reply(503, { code: "unavailable", message: "Viator didn't answer. Try again in a minute." });
     return ok200({ on: true, tours });
+  }
+  // Flight prices (Travelpayouts): the cheapest round trip each month, and for the trip's dates. Off, and free, until the token is added.
+  if (body.fares && typeof body.fares === "object") {
+    if (!faresOn()) return ok200({ on: false });
+    if (!body.fares.from) return ok200({ on: true });   // the app asking whether prices are available: free
+    const over = await charge(); if (over) return over;   // counts against the daily guard, not imports
+    const f = body.fares, st: FareState = {};
+    const cur = /^[A-Za-z]{3}$/.test(String(f.cur || "")) ? String(f.cur).toUpperCase() : "USD";
+    const day = (x: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(x || "")) ? String(x) : "";
+    const from = await findPlace(String(f.from || "").slice(0, 60));
+    if (!from) return ok200({ on: true, error: "from" });
+    const to = await firstPlace((Array.isArray(f.to) ? f.to : []).map((x) => String(x).slice(0, 80)).filter(Boolean));
+    if (!to) return ok200({ on: true, error: "to", from });
+    if (to.code === from.code) return ok200({ on: true, error: "same", from, to });
+    const nights = Math.max(1, Math.min(30, Math.round(Number(f.nights)) || 7)), depart = day(f.depart), ret = day(f.ret);
+    const [months, dates] = await Promise.all([monthFares(from.code, to.code, nights, cur, st), depart && ret ? dateFare(from.code, to.code, depart, ret, cur, st) : Promise.resolve(null)]);
+    // A rejected token reads as "off", so the app hides prices rather than showing none.
+    if (!months.length && !dates && st.fail === "auth") return ok200({ on: false });
+    if (!months.length && !dates && st.fail) return reply(503, { code: "unavailable", message: "Flight prices didn't load. Try again in a minute." });
+    return ok200({ on: true, from, to, cur, nights, months, dates });
   }
   if (Array.isArray(body.photos)) { const over = await charge(); if (over) return over; }
   if (Array.isArray(body.photos)) return ok200({ photos: await findPhotos(body.photos.map(String), Deno.env.get("ANTHROPIC_API_KEY"), String(body.dish || "").slice(0, 120), String(body.place || "").slice(0, 200)) });

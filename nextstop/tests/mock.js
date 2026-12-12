@@ -19,7 +19,7 @@ function makeBackend(opts = {}) {
     return out; };
   const calls = [];
   const shares = new Map(); let shareN = 0;
-  const pubs = new Map();   /* published trip ideas: 'book/trip' -> { code, title } */
+  const pubs = new Map(); const fareWatch = new Map();   /* published trip ideas: 'book/trip' -> { code, title } */
   const ALLOWED = ['title', 'kind', 'city', 'area', 'country', 'address', 'lat', 'lng', 'geo', 'summary', 'why', 'tips', 'hours', 'cost', 'costNote', 'duration', 'bestTime', 'bookAhead', 'bookingNote', 'website', 'sourceUrl', 'platform', 'photoId', 'photoFit', 'photoCredit'];
   const snap = c => { const pe = [...pubs].find(([, v]) => v.code === c); if (pe) return pubSnap(pe); const e = [...shares].find(([, v]) => v === c); if (!e) return null; return snapOf(e); };
   const snapOf = e => { const [book, trip] = e[0].split('/');
@@ -80,6 +80,10 @@ function makeBackend(opts = {}) {
       case 'ns_trip_share_get': return [200, shares.get(a.book + '/' + a.trip) || null];
       case 'ns_share_trip': { const k = a.book + '/' + a.trip; if (!shares.has(k)) shares.set(k, 'sharecode' + (++shareN) + 'abcdefghijklmn'); return [200, shares.get(k)]; }
       case 'ns_unshare_trip': shares.delete(a.book + '/' + a.trip); return [200, null];
+      case 'ns_fare_watch_get': return [200, fareWatch.get(a.book + '/' + a.trip) || null];
+      case 'ns_fare_watch_set': { const w = a.w || {}; const v = { o: w.o, d: w.d, o_name: w.o_name, d_name: w.d_name, depart: w.depart, ret: w.ret, month: w.month, nights: w.nights, cur: w.cur, first: w.price, low: w.price, last: w.price, url: w.url, checked: new Date().toISOString() };
+        Object.keys(v).forEach(k => v[k] == null && delete v[k]); fareWatch.set(a.book + '/' + a.trip, v); calls.push('watch:' + (w.month || w.depart)); return [200, v]; }
+      case 'ns_fare_watch_off': fareWatch.delete(a.book + '/' + a.trip); calls.push('unwatch'); return [200, null];
       case 'ns_trip_public_get': { const v = pubs.get(a.book + '/' + a.trip); return [200, v ? { code: v.code, title: v.title, hidden: false } : null]; }
       case 'ns_publish_trip': { const k = a.book + '/' + a.trip, t = (docs.get(`books/${a.book}/trips/${a.trip}`) || {}).data || {};
         if (new Set(Object.values(t.items || {}).map(i => i && i.placeId).filter(Boolean)).size < 3) return [400, { message: 'too_small' }];
@@ -112,6 +116,15 @@ function makeBackend(opts = {}) {
     if (body.photos) { if (!body.place || /Feira/.test(body.place)) return [200, { photos: [], imports_left: 6 }];
       const P = require('./fixtures/photos.json'); let h = 0; for (const c of body.place) h = (h * 31 + c.charCodeAt(0)) >>> 0;
       (calls.photoReqs = calls.photoReqs || []).push(body.photos || []); return [200, { photos: [{ page: 'https://commons.wikimedia.org/wiki/File:' + h + '.jpg', site: 'Wikimedia Commons', credit: 'Jane Doe · CC BY-SA 4.0 · Wikimedia Commons', media_type: 'image/jpeg', data: P[h % P.length], w: 800, h: 600, fit: 'fill' }], imports_left: 6 }]; }
+    if (body.fares) { calls.push('fares:' + (body.fares.from || 'ping'));
+      if (opts.faresOff) return [200, { on: false }];
+      if (!body.fares.from) return [200, { on: true }];
+      if (/nowhere/i.test(body.fares.from)) return [200, { on: true, error: 'from' }];
+      calls.fares = body.fares;
+      const now = new Date(), months = [...Array(12)].map((_, i) => { const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + i, 1)), m = d.toISOString().slice(0, 7);
+        return { m, price: [620, 540, 498, 455, 470, 560, 690, 720, 610, 520, 480, 590][d.getUTCMonth()], depart: m + '-08', ret: m + '-15', url: 'https://www.aviasales.com/search/BOS0801LIS1501?marker=123456', transfers: 1 }; });
+      return [200, { on: true, from: { code: 'BOS', name: 'Boston', country: 'United States' }, to: { code: 'LIS', name: 'Lisbon', country: 'Portugal' }, cur: body.fares.cur || 'USD', nights: body.fares.nights || 7,
+        months, dates: body.fares.depart ? { price: 512, depart: body.fares.depart, ret: body.fares.ret, url: 'https://www.aviasales.com/search/dates?marker=123456', airline: 'TP', transfers: 0 } : null }]; }
     if (body.tours) { calls.push('tours:' + (body.tours.url ? 'link' : body.tours.q));
       if (be_toursOff()) return [200, { on: false, tours: [] }];
       const T = (code, title, price, rating, reviews, minutes, img) => ({ code, title, summary: title + ': a guided day with hotel pickup.', image: 'https://media.tours.test/' + img + '.jpg', rating, reviews, minutes, maxMinutes: null, price, currency: 'EUR', url: 'https://www.viator.com/tours/Lisbon/' + code + '/d538-' + code + '?pid=P00TEST&mcid=42383&medium=api', freeCancel: true });
@@ -190,7 +203,7 @@ function makeBackend(opts = {}) {
     if (/packing list/.test(p)) return [200, { text: JSON.stringify({ items: [{ text: 'Passport', cat: 'Documents & money' }, { text: 'Type F plug adapter', cat: 'Tech' }, { text: 'Water shoes', cat: 'Gear' }, { text: 'Sunscreen SPF 50', cat: 'Toiletries' }, { text: 'Light rain jacket', cat: 'Clothes' }] }) }];
     return [200, { text: '{}' }];
   };
-  return { docs, photos, thumbs, files, deleted: be_deleted, rpc, claude, calls, BOOK, shares, push };
+  return { docs, photos, thumbs, files, deleted: be_deleted, rpc, claude, calls, BOOK, shares, push, fareWatch };
 }
 async function install(context, be, opts = {}) {
   await context.route('**/*.supabase.co/**', async route => {

@@ -2795,8 +2795,8 @@ function renderCosts(id){
   const due = list.filter(c => c.unpaid).sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
   const dueBox = due.length ? `<section class="box duebox"><h3>Still to pay · ${esc(money(due.reduce((a, c) => a + c.amount, 0), cur))}</h3><ul class="costs">${due.map(c => `<li class="costrow"><span class="cico" aria-hidden="true">${catOf(c)[1]}</span><div class="cwhat"><b>${esc(c.what || catOf(c)[0])}</b><small>${esc([c.due ? (c.due < todayIso() ? 'Was due ' : 'Due ') + fmt(c.due, { day: 'numeric', month: 'short' }) : 'Not paid yet', personName(t, c.paidBy) + (c.paidBy === state.me ? ' pay' : ' pays')].join(' · '))}</small></div>
     <span class="camt">${esc(money(c.amount, cur))}</span>${w ? `<button class="btn small" type="button" data-cpaid="${esc(c.cid)}">Paid</button><button class="x" type="button" data-cedit="${esc(c.cid)}" aria-label="Edit ${esc(c.what || 'cost')}">✎</button>` : ''}</li>`).join('')}</ul></section>` : '';
-  const kept = render.same ? [...view.querySelectorAll('#gocard input:not([type=checkbox]), #gocard select')].map(i => [i.id, i.value]) : [], foc = document.activeElement && document.activeElement.closest && document.activeElement.closest('#gocard') ? document.activeElement.id : '';
-  view.innerHTML = tripHead(t, 'costs') + `<div class="costwrap">${goCard(t)}${dueBox}
+  const kept = render.same ? [...view.querySelectorAll('#gocard input:not([type=checkbox]), #gocard select, #farecard input')].map(i => [i.id, i.value]) : [], foc = document.activeElement && document.activeElement.closest && document.activeElement.closest('#gocard, #farecard') ? document.activeElement.id : '';
+  view.innerHTML = tripHead(t, 'costs') + `<div class="costwrap">${fareBox(t)}${goCard(t)}${dueBox}
     ${!people.length ? maybe && state.costsOpen !== t.id ? (w ? '<p style="margin:0"><button class="btn" type="button" id="startCosts">＋ Add a booking or cost</button></p>' : '') : (w ? `<section class="box"><h3>Who’s sharing costs on this trip?</h3><p class="muted small" style="margin:4px 0 10px">Add everyone who pays or is paid for. You can add more later.</p><div id="whoSetup"><p class="muted small">Loading…</p></div></section>`
       : '<div class="empty"><h2>No costs yet</h2><p>Someone who can edit this book can add what the trip costs and who paid.</p></div>') : `
     <section class="box costsum"><div class="ctotal"><small>Spent so far</small><b>${esc(money(total, cur))}</b>${people.length > 1 && total ? `<small>${esc(money(total / people.length, cur))} a person on average</small>` : ''}</div>
@@ -2811,9 +2811,9 @@ function renderCosts(id){
     <section class="box whobox"><div class="row" style="justify-content:space-between"><h3>Sharing costs</h3>${w ? '<button class="linkbtn" type="button" id="editWho">Change</button>' : ''}</div>
       <p class="muted small" style="margin:4px 0 0">${people.map(p => esc(personName(t, p))).join(', ')} · amounts in ${esc(cur)}</p></section>`}
   </div>`;
-  for(const [k, v] of kept){ const i = k && document.getElementById(k); if(i && i.closest('#gocard')) i.value = v; }
+  for(const [k, v] of kept){ const i = k && document.getElementById(k); if(i && i.closest('#gocard, #farecard')) i.value = v; }
   if(foc){ const i = document.getElementById(foc); if(i) i.focus(); }
-  wireGoCard(t);
+  wireGoCard(t); wireFares(t);
   if(!w) return;
   view.querySelectorAll('[data-cpaid]').forEach(b => b.onclick = () => { b.disabled = true; bdoc('trips/' + id).update({ costs: { [b.dataset.cpaid]: { unpaid: false } } }).then(() => toast('Marked paid')).catch(() => toast('Couldn’t save')); });
   if(!people.length){ const sc = $('#startCosts'); if(sc) sc.onclick = () => { state.costsOpen = t.id; render(); }; const ws = $('#whoSetup'); if(ws) whoSetup(t, ws); return; }
@@ -2910,7 +2910,8 @@ function costOf(t, month){
   const booked = {};
   if(!t.currency || t.currency === B.cur) for(const c of costList(t)) if(!c.settle){ const k = Object.keys(LINE_CAT).find(x => LINE_CAT[x].includes(c.cat)) || 'other'; booked[k] = (booked[k] || 0) + c.amount; }
   const lines = BLINES.map(([k, ic, label, per]) => { const v = +B[k] || 0, base = per === 'night' ? v * nights : per === 'day' ? v * days : v;
-    const guess = k === 'flights' || k === 'night' ? base * f : base, b = booked[k] || 0;
+    const fare = k === 'flights' && month != null && v > 0 ? fareFor(t, month) : null;   /* a real fare for that month beats the guess (not when flights were left out) */
+    const guess = fare ? fare * Math.max(1, +B.people || 1) : k === 'flights' || k === 'night' ? base * f : base, b = booked[k] || 0;
     return { k, ic, label, per, v, guess, booked: b, total: Math.max(guess, b) }; });
   const total = lines.reduce((a, l) => a + l.total, 0), people = Math.max(1, +B.people || 1);
   return { lines, total, share: total / people, people, days, nights, cur: B.cur || 'USD' };
@@ -3007,6 +3008,107 @@ function goCard(t){
     <div class="row" style="margin-top:12px"><button class="btn primary" type="button" id="goAdd">＋ Add to savings</button></div>
     ${cost.replace('gocost', 'gocost small')}${breakdown}
     <p class="small" style="margin:8px 0 0"><button class="linkbtn" type="button" id="goChange">Change what I put aside</button>${state.push === 'on' ? ` · <label class="row small" style="display:inline-flex;gap:6px"><input type="checkbox" id="goRemind"${S1.remind ? ' checked' : ''}> 🔔 Remind me on payday</label>` : ''}</p></section>`;
+}
+/* ---------- flight prices: the cheapest month, and an alert when the price drops ----------
+   Real round-trip fares from Aviasales (Travelpayouts), from your city to the trip's destination, per person:
+   the cheapest in each of the next 12 months, and for the trip's dates. They're kept on the trip (t.fares), so everyone
+   in the book sees them and "When can I go?" uses them for the flights. "Tell me if it drops" is yours alone: the server
+   looks the price up once a day and sends a phone alert when it falls 5% or more. Hidden until the server has the key. */
+const faresApi = () => window.NextStopWeb && window.NextStopWeb.fares;
+function faresOnNow(){
+  const api = faresApi(); if(!api) return false;
+  if(state.faresOn === undefined){ state.faresOn = null; api.on().then(on => { state.faresOn = !!on; schedule(); }).catch(() => { state.faresOn = false; }); }
+  return !!state.faresOn;
+}
+const fareMonthName = (m, long) => { const d = new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1); return d.toLocaleDateString(undefined, { month: long ? 'long' : 'short', ...(long && d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }); };
+/* the fare for a month index (0-11), the next time that month comes round, in the budget's currency */
+function fareFor(t, month){
+  const F = t.fares, B = t.budget; if(!F || !Array.isArray(F.months) || (B && B.cur && F.cur !== B.cur)) return null;
+  const now = new Date(), y = now.getMonth() > month ? now.getFullYear() + 1 : now.getFullYear();
+  const key = y + '-' + String(month + 1).padStart(2, '0'), f = F.months.find(x => x.m === key);
+  return f ? f.price : null;
+}
+const fareTo = t => { const c = new Map(); for(const it of Object.values(t.items || {})){ const p = it && it.placeId && byId(it.placeId); if(p && p.city && kindOf(p) !== 'Stay') c.set(p.city, (c.get(p.city) || 0) + 1); }
+  const cities = [...c].sort((a, b) => b[1] - a[1]).map(x => x[0]), first = (t.items && Object.values(t.items).map(it => it && it.placeId && byId(it.placeId)).find(Boolean)) || {};
+  return [...new Set([t.destination, ...cities.slice(0, 2), first.country].filter(Boolean).map(String))]; };
+const fareDates = t => !isCancelled(t) && fromIso(t.start) && fromIso(t.end) && t.end > t.start && t.start >= todayIso() ? { depart: t.start, ret: t.end } : null;
+function fareBox(t){
+  if(isCancelled(t) || tripStarted(t) || !faresOnNow()) return '';
+  const w = canWrite(), F = t.fares, D = fareDates(t), cur = (t.budget && t.budget.cur) || t.currency || homeCur();
+  const from = (F && F.from && F.from.name) || (t.budget && t.budget.from) || localStorage.getItem('ns:homeCity') || '';
+  const busy = state.fareBusy === t.id;
+  const ask = `<form class="fareask" id="fareAsk" novalidate><label class="f grow"><span>Flying from</span><input class="inp" id="fareFrom" maxlength="60" placeholder="Your city or airport" value="${esc(from)}"></label>
+    <button class="btn sea" type="submit"${busy ? ' disabled' : ''}>${busy ? '<span class="spin"></span> Looking…' : F ? 'Check again' : '✈️ Check flight prices'}</button></form>`;
+  if(!F || !Array.isArray(F.months)) return `<section class="box farecard" id="farecard"><h3>✈️ Flight prices</h3>
+    <p class="muted small" style="margin:2px 0 10px">Real round-trip fares to ${esc(t.destination || t.name || 'this trip')}: the cheapest month to go${D ? ' and the price for your dates' : ''}, and an alert if it drops.</p>
+    ${w ? ask : '<p class="muted small" style="margin:0">Someone who can edit this book can look up flight prices.</p>'}
+    <p class="goerr" id="fareErr" role="alert" ${state.fareErr && state.fareErr.id === t.id ? '' : 'hidden'}>${state.fareErr && state.fareErr.id === t.id ? esc(state.fareErr.msg) : ''}</p></section>`;
+  const months = F.months.filter(x => x.m >= todayIso().slice(0, 7)), lo = months.slice().sort((a, b) => a.price - b.price)[0];
+  const max = Math.max(...months.map(x => x.price), 1), pick = (state.fareMonth || {})[t.id] || (lo && lo.m);
+  const W = state.fareWatch && state.fareWatch[t.id], watching = W && W.o;
+  const bars = months.length ? `<ol class="farebars" aria-label="Cheapest round trip each month">${months.map(x => `<li><button type="button" data-faremonth="${esc(x.m)}" class="${x === lo ? 'lo' : ''}${x.m === pick && !D ? ' on' : ''}" aria-label="${esc(fareMonthName(x.m, true))}: ${esc(money(x.price, F.cur))}">
+      <span class="fb" style="height:${Math.max(12, Math.round(x.price / max * 100))}%"></span><b>${esc(money(x.price, F.cur).replace(/\.00$/, ''))}</b><small>${esc(fareMonthName(x.m))}</small></button></li>`).join('')}</ol>` : '<p class="muted small">No recent prices for this route by month.</p>';
+  const sel = months.find(x => x.m === pick);
+  const dl = F.dates && D && F.dates.depart === D.depart ? F.dates : null;
+  const stops = n => n == null ? '' : n === 0 ? ' · nonstop' : ` · ${n} stop${n === 1 ? '' : 's'}`;
+  const target = D ? (dl ? { what: 'for your dates', price: dl.price } : null) : sel ? { what: 'in ' + fareMonthName(sel.m, true), price: sel.price } : null;
+  const watchLine = watching ? `<div class="farewatch on"><span>🔔 <b>Watching ${W.depart ? 'your dates' : esc(fareMonthName(W.month, true))}</b>: ${esc(money(W.first, W.cur))} when you started${W.last != null && W.last !== W.first ? `, ${esc(money(W.last, W.cur))} now` : ''}${W.checked ? ` · checked ${esc(fmt(String(W.checked).slice(0, 10), { day: 'numeric', month: 'short' }))}` : ''}.${state.push === 'on' ? ' We’ll tell you on this phone if it drops 5% or more.' : ''}</span><button class="btn small ghost" type="button" id="fareUnwatch">Stop</button></div>
+      ${state.push !== 'on' ? `<p class="muted small" style="margin:4px 0 0">${state.push === 'install' ? 'To get the alert as a notification, add Next Stop to your Home Screen, then turn on alerts.' : state.push === 'denied' ? 'Notifications are blocked for Next Stop, so check back here: the price updates every day.' : state.push === 'off' ? '<button class="linkbtn" type="button" id="farePush">Turn on alerts on this phone</button> to get a notification when it drops.' : 'This browser can’t show notifications, so check back here: the price updates every day.'}</p>` : ''}`
+    : target ? `<button class="btn small" type="button" id="fareWatch">🔔 Tell me if ${D ? 'it' : esc(fareMonthName(sel.m, true))} drops</button>` : '';
+  return `<section class="box farecard" id="farecard"><h3>✈️ Flight prices</h3>
+    <p class="small" style="margin:2px 0 8px"><b>${esc(F.from.name)}</b> (${esc(F.from.code)}) → <b>${esc(F.to.name)}</b> (${esc(F.to.code)}) · round trip, per person, ${F.nights} night${F.nights === 1 ? '' : 's'}</p>
+    ${D ? `<div class="faredates">${dl ? `<span>For your dates (${esc(fmt(D.depart, { day: 'numeric', month: 'short' }))} – ${esc(fmt(D.ret, { day: 'numeric', month: 'short' }))}): <b>${esc(money(dl.price, F.cur))}</b>${esc(stops(dl.transfers))}</span>${dl.url ? `<a class="btn small primary" href="${esc(dl.url)}" target="_blank" rel="noopener sponsored">See these flights ›</a>` : ''}` : '<span class="muted">No recent prices for your exact dates. The months below show what it usually costs.</span>'}</div>` : ''}
+    ${lo ? `<p class="farelo">Cheapest month: <b>${esc(fareMonthName(lo.m, true))}</b>, from ${esc(money(lo.price, F.cur))}${lo.url ? ` · <a href="${esc(lo.url)}" target="_blank" rel="noopener sponsored">See flights ›</a>` : ''}</p>` : ''}
+    ${bars}
+    ${sel && !D && sel !== lo && sel.url ? `<p class="small" style="margin:6px 0 0">${esc(fareMonthName(sel.m, true))}: from ${esc(money(sel.price, F.cur))}${esc(stops(sel.transfers))} · <a href="${esc(sel.url)}" target="_blank" rel="noopener sponsored">See flights ›</a></p>` : ''}
+    <div class="row" style="margin-top:10px">${watchLine}</div>
+    <p class="muted small" style="margin:10px 0 0">Prices from searches on Aviasales in the last couple of days; the link shows today’s price. Looked up ${esc(fmt(iso(new Date(F.at || Date.now())), { day: 'numeric', month: 'short' }))}${F.cur !== cur ? ` in ${esc(F.cur)}` : ''}. Next Stop may earn a small commission if you book.</p>
+    ${w ? `<details class="fareagain"><summary>Change where you fly from</summary>${ask}</details>` : ''}
+    <p class="goerr" id="fareErr" role="alert" ${state.fareErr && state.fareErr.id === t.id ? '' : 'hidden'}>${state.fareErr && state.fareErr.id === t.id ? esc(state.fareErr.msg) : ''}</p></section>`;
+}
+function fareErr(msg, t){ state.fareErr = msg && t ? { id: t.id, msg } : null; const e = $('#fareErr'); if(!e){ if(msg) toast(msg); return; } e.textContent = msg || ''; e.hidden = !msg; }
+async function lookFares(t, from){
+  const api = faresApi(); if(!api) return;
+  fareErr('');
+  from = String(from || '').trim().slice(0, 60); if(!from){ fareErr('Enter the city or airport you’d fly from.', t); const f = $('#fareFrom'); if(f) f.focus(); return; }
+  try{ localStorage.setItem('ns:homeCity', from); }catch{}
+  const D = fareDates(t), cur = (t.budget && t.budget.cur) || t.currency || homeCur();
+  state.fareBusy = t.id; render();
+  let out; try{ out = await api.look({ from, to: fareTo(t), nights: tripLen(t).nights, cur, ...(D || {}) }); }
+  catch(e){ state.fareBusy = null; render(); fareErr(claudeErr(e), t); return; }
+  state.fareBusy = null;
+  if(!out || out.on === false){ state.faresOn = false; render(); toast('Flight prices aren’t available right now'); return; }
+  if(out.error){ render(); fareErr(out.error === 'from' ? `Couldn’t find an airport for “${from}”. Try the nearest big city, or its airport code.` : out.error === 'same' ? 'That’s where the trip is. Enter the city you’d fly from.' : `Couldn’t find an airport for ${t.destination || 'this trip'}. Add the trip’s main city to its destination (Edit trip) and try again.`, t); return; }
+  if(!(out.months || []).length && !out.dates){ render(); fareErr(`No recent prices from ${out.from.name} to ${out.to.name}. Try a bigger airport nearby.`, t); return; }
+  const fares = { from: out.from, to: out.to, cur: out.cur, nights: out.nights, at: Date.now(), months: (out.months || []).slice(0, 12), dates: out.dates ? { ...out.dates, depart: D ? D.depart : out.dates.depart } : null };
+  try{ await bdoc('trips/' + t.id).update({ fares }); toast(out.months.length ? 'Flight prices are in' : 'Price for your dates is in'); }
+  catch{ fareErr('Couldn’t save the prices. Check your connection and try again.', t); }
+}
+async function loadFareWatch(t){
+  const api = faresApi(); if(!api || !state.faresOn) return;
+  state.fareWatch = state.fareWatch || {};
+  if(t.id in state.fareWatch) return;
+  state.fareWatch[t.id] = null;
+  try{ state.fareWatch[t.id] = (await api.watch.get(t.id)) || null; schedule(); }catch{ delete state.fareWatch[t.id]; }
+}
+function wireFares(t){
+  const card = $('#farecard'); if(!card) return;
+  loadFareWatch(t);
+  const form = $('#fareAsk'); if(form) form.onsubmit = e => { e.preventDefault(); lookFares(t, $('#fareFrom').value); };
+  $$('[data-faremonth]').forEach(b => b.onclick = () => { state.fareMonth = { ...(state.fareMonth || {}), [t.id]: b.dataset.faremonth }; render(); });
+  const W = $('#fareWatch'); if(W) W.onclick = async () => {
+    const F = t.fares, D = fareDates(t), pick = (state.fareMonth || {})[t.id] || ((F.months || []).slice().sort((a, b) => a.price - b.price)[0] || {}).m;
+    const m = D ? null : (F.months || []).find(x => x.m === pick), dl = D && F.dates;
+    if(!m && !dl) return;
+    W.disabled = true;
+    try{ state.fareWatch[t.id] = await faresApi().watch.set(t.id, { o: F.from.code, d: F.to.code, o_name: F.from.name, d_name: F.to.name, cur: F.cur, nights: F.nights,
+        ...(D ? { depart: D.depart, ret: D.ret, price: dl.price, url: dl.url } : { month: m.m, price: m.price, url: m.url }) }); }
+    catch(e){ W.disabled = false; toast(e.message === 'too_many' ? 'You’re watching the most prices allowed. Stop one first.' : 'Couldn’t start watching: ' + (e.message || 'try again')); return; }
+    if(state.push === 'off'){ try{ await window.NextStopWeb.push.enable(); state.push = 'on'; syncAlerts(true); }catch{ state.push = await window.NextStopWeb.push.state().catch(() => 'off'); } }
+    toast(state.push === 'on' ? 'Watching. We’ll tell you if it drops.' : 'Watching. Check back here: the price updates every day.'); render(); };
+  const un = $('#fareUnwatch'); if(un) un.onclick = async () => { un.disabled = true;
+    try{ await faresApi().watch.off(t.id); state.fareWatch[t.id] = null; toast('Stopped watching'); }catch{ un.disabled = false; toast('Couldn’t stop it. Try again.'); return; } render(); };
+  const pu = $('#farePush'); if(pu) pu.onclick = async () => { try{ await window.NextStopWeb.push.enable(); state.push = 'on'; syncAlerts(true); toast('Alerts are on for this phone'); }catch(e){ state.push = await window.NextStopWeb.push.state().catch(() => 'off'); toast(e && e.code === 'denied' ? 'Notifications weren’t allowed. You can allow them in your settings.' : 'Couldn’t turn them on'); } render(); };
 }
 async function saveMoney(tid, val){
   const all = { ...(state.money || {}), trips: { ...((state.money || {}).trips || {}) } };

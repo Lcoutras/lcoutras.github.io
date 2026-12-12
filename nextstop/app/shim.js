@@ -711,6 +711,13 @@
     openBook: async id => { try{ await rpc('ns_set_home', { book: id }); }catch{} location.hash = ''; location.reload(); }, recheckClaude: () => { claudeReady = null; return claudeOn(); }, signedInAs: () => me, isOffline: () => offline };
   /* tours and tickets (Viator), through the server; { on: false } until the Viator key is added */
   window.NextStopWeb.tours = { search: q => callClaude({ tours: { q: String(q || '').slice(0, 120) } }), fromLink: u => callClaude({ tours: { url: String(u || '').slice(0, 500) } }) };
+  /* flight prices (Travelpayouts), through the server; on() is false until the server has the key.
+     look() costs no imports; watch is yours alone: the server checks it daily and alerts you when it drops */
+  let faresOnP = null;
+  window.NextStopWeb.fares = {
+    on: () => faresOnP || (faresOnP = callClaude({ fares: {} }).then(r => !!(r && r.on)).catch(() => { faresOnP = null; return false; })),
+    look: f => callClaude({ fares: f }),
+    watch: { get: trip => rpc('ns_fare_watch_get', { book: activeBook, trip }), set: (trip, w) => rpc('ns_fare_watch_set', { book: activeBook, trip, w }), off: trip => rpc('ns_fare_watch_off', { book: activeBook, trip }) } };
   /* one trip's read-only link: see it, make it, turn it off */
   window.NextStopWeb.tripLink = {
     get: trip => rpc('ns_trip_share_get', { book: activeBook, trip }),

@@ -766,3 +766,22 @@ a.georow{text-decoration:none;box-sizing:border-box}.georow.area .ga{color:var(-
 .ideaempty{max-width:560px}
 .ideacard .bandname{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:0 12px;text-align:center;color:#fff;font-weight:700;font-size:1.05rem;text-shadow:0 1px 3px rgba(0,0,0,.25)}
 .ideacard .band img{position:absolute;inset:0}
+/* flight prices on Costs */
+.farecard .fareask{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
+.farecard .fareask .f{flex:1;min-width:160px;margin:0}
+.farecard .fareask .f>span{display:block;font-size:.85rem;font-weight:600;margin-bottom:4px}
+.faredates{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:var(--sea-soft,#dcece9);border-radius:12px;padding:10px 12px;margin:0 0 10px}
+.farelo{margin:4px 0 8px}
+.farebars{list-style:none;margin:0;padding:0 0 4px;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(52px,1fr);gap:4px;overflow-x:auto;scrollbar-width:thin}
+.farebars button{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;width:100%;height:118px;padding:4px 2px;border-radius:10px;text-align:center}
+.farebars button:focus-visible{outline:2px solid var(--sea,#1d6f6a)}
+.farebars .fb{display:block;width:70%;max-height:62px;border-radius:6px 6px 2px 2px;background:#c9d6dc;margin-bottom:4px;flex:0 0 auto}
+.farebars b{font-size:.74rem;white-space:nowrap}
+.farebars small{font-size:.72rem;color:var(--muted,#6b7780)}
+.farebars .lo .fb{background:var(--sea,#1d6f6a)}
+.farebars .lo b{color:var(--sea,#1d6f6a)}
+.farebars .on{background:var(--sea-soft,#dcece9)}
+.farewatch{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;width:100%}
+.farewatch.on{background:#fff7e0;border-radius:12px;padding:8px 12px}
+.fareagain{margin-top:8px}.fareagain summary{cursor:pointer;font-size:.88rem;color:var(--muted,#6b7780)}
+.fareagain .fareask{margin-top:8px}

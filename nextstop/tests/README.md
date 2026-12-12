@@ -25,3 +25,5 @@ take go to a temporary folder (`nextstop-tests` in your system's temp directory)
 | talk | votes and comments on places, most wanted first, read-only for viewers |
 | hours | warnings for stops planned on a day the place is closed, and reading hours wording safely |
 | ideas | publishing a trip as a public trip idea, the Trip ideas page, nothing private on it, using one as a template, taking it down |
+| fares | flight prices on Costs: cheapest month, price for the dates, booking links with the partner marker, watching a price, hidden without the key |
+| fares_srv | the server's flight-price code (`ns-claude/fares.ts`) against a fake Travelpayouts, and that `ns-fares` has the same copy |
