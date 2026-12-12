@@ -7,6 +7,8 @@ const CFG = window.NEXTSTOP_CONFIG || {};
 const API = String(CFG.supabaseUrl || '').replace(/\/+$/, '') + '/rest/v1/rpc/';
 const $ = (s, r = document) => r.querySelector(s);
 const view = $('#view');
+/* idea.html: a published trip idea (no dates, notes or journal), open to search engines; it refuses a private link */
+const PUB = document.body.classList.contains('public');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const code = String(new URLSearchParams(location.search).get('c') || location.hash.replace(/^#/, '')).replace(/[^a-z0-9]/g, '').slice(0, 40);
 
@@ -71,7 +73,9 @@ function details(p){
 
 function render(data){
   const t = data.trip || {}, P = data.places || {}, keys = dayKeys(t), stays = t.stays || {};
-  document.title = (t.name || 'A trip') + ' · Next Stop';
+  document.title = (t.name || 'A trip') + (PUB ? ' · Trip idea' : '') + ' · Next Stop';
+  if(PUB){ const md = document.querySelector('meta[name="description"]'), np = Object.keys(P).length;
+    if(md) md.content = `${t.name || 'A trip'}: a ${keys.length ? keys.length + '-day ' : ''}trip plan${t.destination ? ' for ' + t.destination : ''} with ${np} places, hotels and a map. Copy it to start your own trip on Next Stop.`; }
   const items = Object.entries(t.items || {}).map(([iid, it]) => ({ iid, ...it })).filter(it => !it.placeId || P[it.placeId]);
   const byDay = k => items.filter(it => k === '' ? !keys.includes(it.day) : it.day === k).sort((a, b) => (a.order || 0) - (b.order || 0));
   /* same time column as the app: start, with the end under it when there is one */
@@ -106,9 +110,9 @@ function render(data){
   const journalHTML = jl.length ? `<div class="jwrap" id="journalView" hidden>${recapBox}${(keys.length ? keys : ['']).map((k, i) => { const l = jl.filter(e => keys.length ? jDay(e) === k : true);
       return l.length ? `<section class="jday"><div class="sechead"><h2>${k ? `Day ${i + 1}${fromIso(k) ? ` <small class="muted">${esc(fmt(k))}</small>` : ''}` : 'The trip'}</h2></div>${l.map(jEntry).join('')}</section>` : ''; }).join('')}</div>` : '';
   view.innerHTML = `
-    <div class="triphead"><div><p class="muted small sharedtag">${t.maybe ? 'A trip idea shared with you · not decided yet' : 'A trip shared with you'}</p><h1>${esc(t.name || 'A trip')}</h1>
+    <div class="triphead"><div><p class="muted small sharedtag">${PUB ? 'A trip idea on Next Stop' : t.maybe ? 'A trip idea shared with you · not decided yet' : 'A trip shared with you'}</p><h1>${esc(t.name || 'A trip')}</h1>
       <div class="muted">${esc([t.destination, tripDates(t), nPlaces ? nPlaces + ' place' + (nPlaces === 1 ? '' : 's') : ''].filter(Boolean).join(' · '))}</div></div>
-      <div class="row"><button class="btn primary" type="button" id="copyTrip">＋ Copy to my trips</button></div></div>
+      <div class="row"><button class="btn primary" type="button" id="copyTrip">${PUB ? '＋ Use this trip' : '＋ Copy to my trips'}</button></div></div>
     ${jl.length ? `<nav class="subtabs" aria-label="Trip sections"><a href="#plan" aria-current="page" data-tab="plan">Plan</a><a href="#journal" data-tab="journal">${over ? '🎞️ Recap &amp; journal' : `📔 Journal · ${jl.length}`}</a></nav>` : ''}
     ${journalHTML}<div id="planView">
     ${t.notes ? `<p class="note">${esc(t.notes)}</p>` : ''}
@@ -116,8 +120,10 @@ function render(data){
     <div class="mapbox sharedmap" id="map"></div>
     <div class="days">${keys.map(dayBox).join('')}
       ${loose.length ? `<section class="day ${keys.length ? 'unsched' : 'wish'}"><div class="dayhead"><h3>${keys.length ? 'Also on the list' : 'Things to do'}</h3></div><ul class="items">${loose.map(itemHTML).join('')}</ul></section>` : ''}</div></div>
-    <div class="box sharedfoot"><h3>Plan your own with Next Stop</h3><p>Save places from TikTok, Instagram, Google Maps or a friend’s message, then turn them into a trip like this one.</p>
-      <div class="row"><button class="btn primary" type="button" id="copyTrip2">＋ Copy this trip to my trips</button><a class="btn" href="../">What is Next Stop?</a></div></div>`;
+    ${PUB ? `<div class="box sharedfoot"><h3>Make it your trip</h3><p>Copy it to Next Stop, then set your dates, swap places in and out, and add what you find on TikTok, Instagram or Google Maps. It’s free.</p>
+      <div class="row"><button class="btn primary" type="button" id="copyTrip2">＋ Use this trip as a template</button><a class="btn" href="explore.html">More trip ideas</a><a class="btn ghost" href="../">What is Next Stop?</a></div></div>`
+    : `<div class="box sharedfoot"><h3>Plan your own with Next Stop</h3><p>Save places from TikTok, Instagram, Google Maps or a friend’s message, then turn them into a trip like this one.</p>
+      <div class="row"><button class="btn primary" type="button" id="copyTrip2">＋ Copy this trip to my trips</button><a class="btn" href="../">What is Next Stop?</a></div></div>`}`;
   photoQ.push(...view.querySelectorAll('#planView img[data-photo]')); loadPhotos();
   let jLoaded = false;
   const tab = which => { const j = which === 'journal' && jl.length; $('#planView').hidden = !!j; const jv = $('#journalView'); if(jv) jv.hidden = !j;
@@ -156,8 +162,11 @@ function drawMap(t, P, keys, byDay){
   fit(); setTimeout(() => { map.invalidateSize(); fit(); }, 150);
 }
 
-const gone = () => { view.innerHTML = `<div class="box sharedfoot" style="margin-top:24px"><h2>This trip link isn’t working</h2><p>The person who shared it may have turned the link off, or the trip was deleted. Ask them for a new link.</p><div class="row"><a class="btn primary" href="./">Open Next Stop</a><a class="btn" href="../">What is Next Stop?</a></div></div>`; document.title = 'Trip not found · Next Stop'; };
+const gone = () => { view.innerHTML = PUB
+    ? `<div class="box sharedfoot" style="margin-top:24px"><h2>This trip idea isn’t available</h2><p>The person who published it may have taken it down.</p><div class="row"><a class="btn primary" href="explore.html">See other trip ideas</a><a class="btn" href="../">What is Next Stop?</a></div></div>`
+    : `<div class="box sharedfoot" style="margin-top:24px"><h2>This trip link isn’t working</h2><p>The person who shared it may have turned the link off, or the trip was deleted. Ask them for a new link.</p><div class="row"><a class="btn primary" href="./">Open Next Stop</a><a class="btn" href="../">What is Next Stop?</a></div></div>`;
+  document.title = 'Trip not found · Next Stop'; const r = document.createElement('meta'); r.name = 'robots'; r.content = 'noindex'; document.head.append(r); };
 if(!code) gone();
-else rpc('ns_shared_trip', { c: code }).then(d => d && d.trip ? render(d) : gone())
+else rpc('ns_shared_trip', { c: code }).then(d => d && d.trip && (!PUB || d.pub) ? render(d) : gone())
   .catch(() => { view.innerHTML = '<p class="status">Couldn’t load the trip. Check your connection and refresh.</p>'; });
 })();

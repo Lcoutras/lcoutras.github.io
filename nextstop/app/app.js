@@ -1331,7 +1331,7 @@ function renderTrips(){
   /* every trip starts in Planning; one you've already booked can skip straight to Booked */
   view.innerHTML = `<div class="sechead"><h1>Trips</h1></div>
     <section id="plans" class="plansec"><div class="sechead" style="margin-top:6px"><h2>Planning</h2>${plans.length >= 2 ? `<a class="btn small" href="#/compare/${esc(plans.slice(0, 2).map(t => t.id).join(','))}">⇄ Compare</a>` : ''}</div>
-    <p class="muted small" style="margin-top:-6px">Every trip starts here. Add somewhere you’re thinking of going and collect what you’d like to do there: no dates needed. Once it’s booked, it moves to Booked.</p>
+    <p class="muted small" style="margin-top:-6px">Every trip starts here. Add somewhere you’re thinking of going and collect what you’d like to do there: no dates needed. Once it’s booked, it moves to Booked. Or start from a <a href="explore.html">trip idea</a> someone else made.</p>
     ${w ? `<form class="planadd" id="planAdd" novalidate><div class="row"><input class="inp" id="plWhere" list="plNames" placeholder="Where to?" maxlength="80" autocomplete="off" aria-label="Where are you thinking of going?" style="flex:1;min-width:0"><button class="btn primary" type="submit">＋ Plan it</button></div>
       <datalist id="plNames">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
       ${sugg.length ? `<div class="chips">${sugg.map(n => `<button class="chip" type="button" data-plwhere="${esc(n)}">＋ ${esc(n)}</button>`).join('')}</div>` : ''}</form>
@@ -2328,7 +2328,7 @@ async function deleteTrip(t){
 async function shareTrip(t){
   const api = window.NextStopWeb.tripLink;
   const m = document.createElement('div'); m.className = 'modal';
-  m.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-label="Share this trip"><h3>🔗 Share “${esc(t.name || 'this trip')}”</h3><div id="shBody"><p class="muted">Checking…</p></div><div class="row"><button class="btn" type="button" data-n>Close</button></div></div>`;
+  m.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-label="Share this trip"><h3>🔗 Share “${esc(t.name || 'this trip')}”</h3><div id="shBody"><p class="muted">Checking…</p></div><section class="shpub" id="shPub"></section><div class="row"><button class="btn" type="button" data-n>Close</button></div></div>`;
   document.body.append(m);
   const close = () => { m.remove(); document.removeEventListener('keydown', k); };
   const k = e => { if(e.key === 'Escape') close(); };
@@ -2352,6 +2352,45 @@ async function shareTrip(t){
       e.target.disabled = true; try{ await api.off(t.id); toast('Link turned off'); draw(''); }catch(err){ e.target.disabled = false; toast('Couldn’t turn it off: ' + (err.message || 'try again')); } };
   };
   try{ draw(await api.get(t.id)); }catch(err){ body.innerHTML = `<p class="status">Couldn’t check the link (${esc(err.message || 'no connection')}).</p>`; }
+  publishBox(t, m.querySelector('#shPub'));
+}
+/* ---------- publish a trip as a public trip idea ----------
+   A second, separate link, listed on the Trip ideas page for anyone to find and start their own trip from.
+   It shows less than the private link: days as Day 1, Day 2…, never the dates, trip notes, journal or bookings,
+   under a title of your choosing. Taking it down removes it from the page and stops its link. */
+const tripIdeasUrl = () => new URL('explore.html', location.href.split('#')[0].split('?')[0]).href;
+async function publishBox(t, box){
+  const api = window.NextStopWeb.tripLink; if(!box || !api.publish) return;
+  const nPlaces = new Set(Object.values(t.items || {}).map(it => it && it.placeId).filter(Boolean)).size, nd = dayKeys(t).length;
+  const dest = t.destination || t.name || '';
+  const guess = dest ? (nd ? `${nd} day${nd === 1 ? '' : 's'} in ${dest}` : dest) : '';
+  const rules = `<ul class="sharelist"><li>Anyone can find it on <a href="${esc(tripIdeasUrl())}" target="_blank" rel="noopener">Trip ideas</a> and copy it to start their own trip.</li><li>It shows the days (as Day 1, Day 2…), places, hotels and map, under the title you choose.</li><li>It never shows your dates, trip notes, journal, bookings or who’s in your book.</li></ul>`;
+  const draw = info => {
+    if(!info || !info.code){
+      if(nPlaces < 3){ box.innerHTML = `<h4>🌍 Publish as a trip idea</h4><p class="muted small">Plan at least 3 places on this trip, then you can publish it on Trip ideas for others to use.</p>`; return; }
+      box.innerHTML = `<h4>🌍 Publish as a trip idea</h4><p class="small">Help someone else plan: put this trip on Next Stop’s Trip ideas page.</p>${rules}
+        <label class="f"><span>Public title</span><input class="inp" id="pubTitle" maxlength="80" value="${esc(guess)}" placeholder="e.g. Five slow days on the Amalfi Coast"></label>
+        <p class="muted small">Leave out names and anything personal.</p>
+        <button class="btn" type="button" id="pubGo">🌍 Publish</button>`;
+      $('#pubGo', box).onclick = async e => { const title = $('#pubTitle', box).value.trim();
+        if(title.length < 3){ toast('Give it a title'); $('#pubTitle', box).focus(); return; }
+        e.target.disabled = true;
+        try{ const code = await api.publish(t.id, title); toast('Published on Trip ideas'); draw({ code, title }); }
+        catch(err){ e.target.disabled = false; toast(err.message === 'too_small' ? 'Plan at least 3 places first' : err.message === 'too_many' ? 'You’ve published the most trips allowed' : 'Couldn’t publish it: ' + (err.message || 'try again')); } };
+      return; }
+    const url = api.pubUrl(info.code);
+    box.innerHTML = `<h4>🌍 Published as a trip idea</h4>${info.hidden ? '<p class="warn small">Next Stop took this one off the Trip ideas page.</p>' : `<p class="small">It’s on <a href="${esc(tripIdeasUrl())}" target="_blank" rel="noopener">Trip ideas</a> as <b>“${esc(info.title || '')}”</b>, without your dates, notes or journal.</p>`}
+      <div class="sharelink"><input class="inp" id="pubUrl" readonly value="${esc(url)}" aria-label="The trip idea's link"><button class="btn small" type="button" id="pubCopy">Copy</button></div>
+      <label class="f"><span>Public title</span><span class="row"><input class="inp" id="pubTitle" maxlength="80" value="${esc(info.title || '')}" style="flex:1;min-width:0"><button class="btn small" type="button" id="pubRename">Save</button></span></label>
+      <div class="row"><a class="btn small" href="${esc(url)}" target="_blank" rel="noopener">See it</a><button class="btn small ghost danger" type="button" id="pubOff">Take it down</button></div>`;
+    $('#pubUrl', box).onfocus = e => e.target.select();
+    $('#pubCopy', box).onclick = async () => { try{ await navigator.clipboard.writeText(url); toast('Link copied'); }catch{ $('#pubUrl', box).select(); } };
+    $('#pubRename', box).onclick = async e => { const title = $('#pubTitle', box).value.trim(); if(title.length < 3){ toast('Give it a title'); return; }
+      e.target.disabled = true; try{ await api.publish(t.id, title); toast('Title saved'); draw({ ...info, title }); }catch(err){ e.target.disabled = false; toast('Couldn’t save: ' + (err.message || 'try again')); } };
+    $('#pubOff', box).onclick = async e => { if(!confirm('Take this trip off Trip ideas? Its public link will stop working. You can publish it again later.')) return;
+      e.target.disabled = true; try{ await api.unpublish(t.id); toast('Taken down'); draw(null); }catch(err){ e.target.disabled = false; toast('Couldn’t take it down: ' + (err.message || 'try again')); } };
+  };
+  try{ draw(await api.pubGet(t.id)); }catch{ box.innerHTML = ''; }
 }
 
 /* ---------- the trip journal ----------

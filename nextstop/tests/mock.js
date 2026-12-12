@@ -19,8 +19,10 @@ function makeBackend(opts = {}) {
     return out; };
   const calls = [];
   const shares = new Map(); let shareN = 0;
+  const pubs = new Map();   /* published trip ideas: 'book/trip' -> { code, title } */
   const ALLOWED = ['title', 'kind', 'city', 'area', 'country', 'address', 'lat', 'lng', 'geo', 'summary', 'why', 'tips', 'hours', 'cost', 'costNote', 'duration', 'bestTime', 'bookAhead', 'bookingNote', 'website', 'sourceUrl', 'platform', 'photoId', 'photoFit', 'photoCredit'];
-  const snap = c => { const e = [...shares].find(([, v]) => v === c); if (!e) return null; const [book, trip] = e[0].split('/');
+  const snap = c => { const pe = [...pubs].find(([, v]) => v.code === c); if (pe) return pubSnap(pe); const e = [...shares].find(([, v]) => v === c); if (!e) return null; return snapOf(e); };
+  const snapOf = e => { const [book, trip] = e[0].split('/');
     const d = docs.get(`books/${book}/trips/${trip}`); if (!d || d.deleted) return null; const t = d.data, places = {};
     const ids = [...Object.values(t.items || {}).map(i => i && i.placeId), ...Object.values(t.stays || {})].filter(Boolean);
     for (const id of ids) { const pd = docs.get(`books/${book}/places/${id}`); if (pd && !pd.deleted) places[id] = Object.fromEntries(Object.entries(pd.data).filter(([k]) => ALLOWED.includes(k))); }
@@ -28,6 +30,14 @@ function makeBackend(opts = {}) {
     const stays = Object.fromEntries(Object.entries(t.stays || {}).filter(([, v]) => places[v]));
     const journal = {}; if (t.journalShared === true) for (const [k, v] of Object.entries(t.journal || {})) { if (!v || typeof v !== 'object') continue; journal[k] = Object.fromEntries(Object.entries({ day: v.day, at: v.at, text: v.text, photos: Array.isArray(v.photos) ? v.photos.slice(0, 8) : undefined, placeId: places[v.placeId] ? v.placeId : undefined }).filter(([, x]) => x != null)); }
     return { book, places, trip: { name: t.name, destination: t.destination, start: t.start, end: t.end, nDays: t.nDays, notes: t.notes, items, stays, ...(Object.keys(journal).length ? { journal } : {}), ...(t.maybe === true ? { maybe: true } : {}) } }; };
+  /* like ns_share_snapshot for a published trip: dates become Day 1, Day 2…; no notes, journal or maybe; its own title */
+  const pubSnap = ([key, v]) => { const s = snapOf([key]); if (!s) return null;
+    const t = s.trip, dm = {};
+    if (/^\d{4}-\d\d-\d\d$/.test(t.start || '') && /^\d{4}-\d\d-\d\d$/.test(t.end || '') && t.end >= t.start) { const d = new Date(t.start + 'T12:00:00Z'); let n = 0;
+      while (d.toISOString().slice(0, 10) <= t.end && n < 45) { dm[d.toISOString().slice(0, 10)] = 'd' + (++n); d.setUTCDate(d.getUTCDate() + 1); }
+      t.items = Object.fromEntries(Object.entries(t.items).map(([k, it]) => [k, dm[it.day] ? { ...it, day: dm[it.day] } : it]));
+      t.stays = Object.fromEntries(Object.entries(t.stays).filter(([k]) => dm[k]).map(([k, x]) => [dm[k], x])); t.nDays = n; }
+    const { start, end, journal, notes, maybe, ...rest } = t; return { book: s.book, places: s.places, trip: { ...rest, name: v.title || t.name }, pub: true }; };
   const rpc = (fn, a) => {
     calls.push(fn);
     const w = ['ns_set', 'ns_update', 'ns_delete', 'ns_photo_put', 'ns_photo_thumb_put', 'ns_file_put', 'ns_file_delete', 'ns_file_delete_trip'].includes(fn);
@@ -70,6 +80,18 @@ function makeBackend(opts = {}) {
       case 'ns_trip_share_get': return [200, shares.get(a.book + '/' + a.trip) || null];
       case 'ns_share_trip': { const k = a.book + '/' + a.trip; if (!shares.has(k)) shares.set(k, 'sharecode' + (++shareN) + 'abcdefghijklmn'); return [200, shares.get(k)]; }
       case 'ns_unshare_trip': shares.delete(a.book + '/' + a.trip); return [200, null];
+      case 'ns_trip_public_get': { const v = pubs.get(a.book + '/' + a.trip); return [200, v ? { code: v.code, title: v.title, hidden: false } : null]; }
+      case 'ns_publish_trip': { const k = a.book + '/' + a.trip, t = (docs.get(`books/${a.book}/trips/${a.trip}`) || {}).data || {};
+        if (new Set(Object.values(t.items || {}).map(i => i && i.placeId).filter(Boolean)).size < 3) return [400, { message: 'too_small' }];
+        if (String(a.title || '').trim().length < 3) return [400, { message: 'needs_title' }];
+        const v = pubs.get(k) || { code: 'pubcode' + (++shareN) + 'abcdefghijklmn' }; v.title = String(a.title).trim().slice(0, 80); pubs.set(k, v); calls.push('publish:' + v.title); return [200, v.code]; }
+      case 'ns_unpublish_trip': pubs.delete(a.book + '/' + a.trip); calls.push('unpublish'); return [200, null];
+      case 'ns_public_trips': { const w = String(a.q || '').toLowerCase().trim(); const out = [];
+        for (const e of pubs) { const s = pubSnap(e); if (!s) continue; const P = Object.values(s.places), np = new Set(Object.values(s.trip.items).map(i => i.placeId).filter(Boolean)).size; if (np < 3) continue;
+          const ctry = [...new Set(P.map(p => p.country).filter(Boolean))];
+          if (w && ![s.trip.name, s.trip.destination, ...ctry, ...P.map(p => p.city)].join(' ').toLowerCase().includes(w)) continue;
+          out.push({ code: e[1].code, name: s.trip.name, destination: s.trip.destination, days: s.trip.nDays, places: np, countries: ctry, cover: (P.find(p => p.photoId) || {}).photoId }); }
+        return [200, out]; }
       case 'ns_push_subscribe': { push.subs = push.subs.filter(x => x.endpoint !== a.endpoint).concat([a]); return [200, null]; }
       case 'ns_push_unsubscribe': { push.subs = push.subs.filter(x => x.endpoint !== a.endpoint); if (!push.subs.length) push.alerts = []; return [200, null]; }
       case 'ns_push_schedule': { push.alerts = a.alerts; push.schedules++; return [200, a.alerts.length]; }

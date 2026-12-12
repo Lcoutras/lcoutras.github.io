@@ -716,7 +716,12 @@
     get: trip => rpc('ns_trip_share_get', { book: activeBook, trip }),
     make: trip => rpc('ns_share_trip', { book: activeBook, trip }),
     off: trip => rpc('ns_unshare_trip', { book: activeBook, trip }),
-    url: c => new URL('trip.html?c=' + encodeURIComponent(c), location.href.split('#')[0].split('?')[0]).href };
+    url: c => new URL('trip.html?c=' + encodeURIComponent(c), location.href.split('#')[0].split('?')[0]).href,
+    /* the public version on the Trip ideas page: its own link, no dates, notes or journal */
+    pubGet: trip => rpc('ns_trip_public_get', { book: activeBook, trip }),
+    publish: (trip, title) => rpc('ns_publish_trip', { book: activeBook, trip, title }),
+    unpublish: trip => rpc('ns_unpublish_trip', { book: activeBook, trip }),
+    pubUrl: c => new URL('idea.html?c=' + encodeURIComponent(c), location.href.split('#')[0].split('?')[0]).href };
   /* ---------- leave-time alerts (Web Push) ----------
      Each phone that turns alerts on gets its own subscription; the app hands the server the alerts it works out,
      and the ns-push function sends each one when it's due, even with the app closed. */
