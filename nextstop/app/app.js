@@ -259,7 +259,7 @@ async function fillPlace(id, { name, url, caption, images } = {}){
     const out = await full;
     if(!out || out.error){ if(!wrote) fail = (out && out.error) ? 'Claude couldn’t tell what place this is (' + out.error + '). Add its name, then try again.' : 'Claude couldn’t tell what place this is. Add its name, then try again.'; }
     else {
-      await up({ ...fieldsFrom(out), fillClaim: Date.now() });
+      await up({ ...fieldsFrom(out), fillClaim: Date.now(), checkedAt: Date.now() });
       const cur = byId(id) || {};
       if(!cur.photoId || cur.photoId === mine){ try{ mine = await photoFromList(id, await window.NextStopWeb.findPhotos(photoPages({ ...cur, ...fieldsFrom(out), sourceUrl: url }, true), out.title || name, imp, placeQuery({ ...cur, ...fieldsFrom(out) })), mine) || mine; }catch{} }
     }
@@ -453,7 +453,7 @@ Return ONLY JSON: {"places": [{"i": the number above, "why": [up to 3 short reas
 Keep it short.`;
     let out = null; try{ out = await state.sample.json(prompt, { web: true, importId: imp, maxSearch: 4, maxFetch: 2, nudge: false }); }catch{}
     const got = new Map(((out && out.places) || []).map(x => [Number(x && x.i), x]));
-    await Promise.all(batch.map((id, i) => { const p = byId(id) || {}, f = got.has(i) ? fieldsFrom({ title: 'x', ...got.get(i) }) : {}, patch = { detailing: false };
+    await Promise.all(batch.map((id, i) => { const p = byId(id) || {}, f = got.has(i) ? fieldsFrom({ title: 'x', ...got.get(i) }) : {}, patch = { detailing: false, ...(got.has(i) ? { checkedAt: Date.now() } : {}) };
       for(const k of DETAIL_KEYS) if(f[k] != null && !(Array.isArray(p[k]) ? p[k].length : p[k])) patch[k] = f[k];
       return bdoc('places/' + id).update(patch).catch(() => {}); }));
   };
@@ -693,13 +693,21 @@ function openSave(){
 document.addEventListener('click', e => { const b = e.target.closest('#addBtn, #bnAdd'); if(!b || e.metaKey || e.ctrlKey) return; if(openSave()) e.preventDefault(); });
 
 /* ---------- Ideas ---------- */
+/* Group votes and comments on a place. Each person's vote and each comment is its own key, so two people
+   voting or commenting at the same moment never overwrite each other. */
+const votesOf = p => { const v = (p && p.votes) || {}, up = [], down = [];
+  for(const [u, x] of Object.entries(v)) if(x === 1) up.push(u); else if(x === -1) down.push(u);
+  return { up, down, score: up.length - down.length, mine: v[state.me] || 0 }; };
+const commentsOf = p => Object.entries((p && p.comments) || {}).filter(([, c]) => c && c.text).map(([id, c]) => ({ id, ...c })).sort((a, b) => (a.at || 0) - (b.at || 0));
+const talkBadge = p => { const v = votesOf(p), n = commentsOf(p).length;
+  return v.up.length || v.down.length || n ? `<span class="talk">${v.up.length ? `<span aria-label="${v.up.length} want to go">👍 ${v.up.length}</span>` : ''}${v.down.length ? `<span aria-label="${v.down.length} would skip it">👎 ${v.down.length}</span>` : ''}${n ? `<span aria-label="${n} comment${n === 1 ? '' : 's'}">💬 ${n}</span>` : ''}</span>` : ''; };
 function cardHTML(p){
   const meta = [p.cost, p.duration].filter(Boolean).map(m => `<span>${esc(m)}</span>`).join('');
   return `<a class="card" href="#/p/${esc(p.id)}">
     ${thumbHTML(p)}<span class="kindtag">${KIND_ICON[kindOf(p)]} ${esc(kindOf(p))}</span>
     ${canWrite() ? `<button class="heart" type="button" data-fav="${esc(p.id)}" aria-label="${p.favorite ? 'Remove from favorites' : 'Add to favorites'}" aria-pressed="${!!p.favorite}">${p.favorite ? '♥' : '♡'}</button>` : ''}
     ${p.been ? '<span class="beenflag">Been ✓</span>' : ''}
-    <div class="cbody"><h3>${esc(p.title || 'Untitled')}</h3><div class="where">${esc(whereOf(p) || (p.platform ? 'From ' + p.platform : ''))}</div>${meta ? `<div class="meta">${meta}</div>` : ''}${fillNote(p)}</div></a>`;
+    <div class="cbody"><h3>${esc(p.title || 'Untitled')}</h3><div class="where">${esc(whereOf(p) || (p.platform ? 'From ' + p.platform : ''))}</div>${meta ? `<div class="meta">${meta}</div>` : ''}${talkBadge(p)}${fillNote(p)}</div></a>`;
 }
 /* Words in the search box that mean a kind of place: "food naples" shows only food & drink in Naples */
 const KIND_WORDS = { 'Food & drink': 'food foods foodie eat eats eating restaurant restaurants dinner lunch breakfast brunch cafe cafes coffee bakery bakeries pizza pizzeria pasta gelato dessert desserts drink drinks wine winery wineries tapas street-food market-food',
@@ -1116,10 +1124,35 @@ function dayTours(t, k){
   draw(); const timer = setInterval(() => { const r = toursFor('tours in ' + where); if(!r.busy){ clearInterval(timer); draw(); } }, 400);
 }
 
+/* "What everyone thinks": a vote per person (want to go / not for me) and comments, on the place page */
+/* When Claude last looked the place up on the web. Hours and prices change, so after six months it says so. */
+const checkedDate = p => new Date(p.checkedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+const staleCheck = p => !!p.checkedAt && Date.now() - p.checkedAt > 182 * 864e5;
+const checkedLine = p => p.checkedAt ? `<p class="muted small" style="margin:0 0 8px">${staleCheck(p) ? '⚠️ ' : ''}Last checked on the web ${esc(checkedDate(p))}.${staleCheck(p) ? ' That was a while ago, so hours and prices may have changed.' : ''}${canWrite() && state.sample && !isFilling(p) ? ' <button class="linkbtn" type="button" id="recheck">Check again</button>' : ''}</p>` : '';
+function talkBox(p, w){
+  const v = votesOf(p), cs = commentsOf(p);
+  const nm = u => u === state.me ? 'You' : state.names[u] || 'Someone';
+  const who = (l, one, many) => l.length ? andList(l.slice().sort((x, y) => (y === state.me) - (x === state.me)).map(nm)) + ' ' + (l.length === 1 && l[0] !== state.me ? one : many) : '';
+  const said = [who(v.up, 'wants to go', 'want to go'), who(v.down, 'would skip it', 'would skip it')].filter(Boolean).join(' · ');
+  const when = t => t ? new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+  return `<div class="box talkbox" id="talk"><h3>What everyone thinks</h3>
+    ${w ? `<div class="row votebar" role="group" aria-label="Your vote"><button class="btn small${v.mine === 1 ? ' on' : ''}" type="button" data-vote="1" aria-pressed="${v.mine === 1}">👍 Want to go${v.up.length ? ' · ' + v.up.length : ''}</button><button class="btn small${v.mine === -1 ? ' on' : ''}" type="button" data-vote="-1" aria-pressed="${v.mine === -1}">👎 Not for me${v.down.length ? ' · ' + v.down.length : ''}</button></div>` : ''}
+    <p class="muted small" style="margin:6px 0 0">${said ? esc(said) + '.' : w ? 'Vote so everyone in this book can see what you think.' : 'No votes yet.'}</p>
+    ${cs.length ? `<ul class="comments">${cs.map(c => `<li><b>${esc(nm(c.by))}</b> <small class="muted">${esc(when(c.at))}</small>${c.by === state.me && w ? ` <button class="linkbtn small" type="button" data-uncomment="${esc(c.id)}" aria-label="Delete your comment">Delete</button>` : ''}<p>${esc(c.text)}</p></li>`).join('')}</ul>` : ''}
+    ${w ? `<form class="cform" id="cForm"><textarea class="inp" id="cText" maxlength="500" rows="2" placeholder="Add a comment for everyone in this book" aria-label="Comment"></textarea><button class="btn small primary" type="submit">Post</button></form>` : ''}</div>`;
+}
+function wireTalk(p){
+  const ref = bdoc('places/' + p.id), drop = { __delete__: true };
+  $$('[data-vote]').forEach(b => b.onclick = () => { const n = +b.dataset.vote, cur = votesOf(byId(p.id) || p).mine;
+    ref.update({ votes: { [state.me]: cur === n ? drop : n } }).catch(() => toast('Couldn’t save your vote')); });
+  const f = $('#cForm'); if(f) f.onsubmit = e => { e.preventDefault(); const t = $('#cText').value.trim().slice(0, 500); if(!t) return;
+    ref.update({ comments: { [newId('m')]: { by: state.me, text: t, at: Date.now() } } }).then(() => { const x = $('#cText'); if(x) x.value = ''; }, () => toast('Couldn’t post that')); };
+  $$('[data-uncomment]').forEach(b => b.onclick = () => ref.update({ comments: { [b.dataset.uncomment]: drop } }).catch(() => toast('Couldn’t delete it')));
+}
 function renderPlace(id){
   const p = byId(id);
   if(!p){ view.innerHTML = '<div class="backbar"><a class="btn small" href="#/">← All ideas</a></div><p class="status">This place isn’t here anymore. It may have been deleted.</p>'; return; }
-  loadNames([p.addedBy]);
+  loadNames([p.addedBy, ...Object.keys(p.votes || {}), ...commentsOf(p).map(c => c.by)]);
   const facts = [['Cost', [p.cost, p.costNote].filter(Boolean).join(' · ')], ['Time needed', p.duration], ['Best time', p.bestTime]].filter(x => x[1]);
   const planned = inTrips(p.id);
   const tlist = state.trips.slice().sort((a, b) => (a.start || '9') < (b.start || '9') ? -1 : 1);
@@ -1145,16 +1178,17 @@ function renderPlace(id){
   <section class="cols">
     ${(p.why || []).length ? `<div class="box"><h3>Why go</h3><ul>${p.why.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
     ${(p.tips || []).length ? `<div class="box"><h3>Tips</h3><ul>${p.tips.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
-    ${p.address || p.hours ? `<div class="box"><h3>Good to know</h3><dl class="kv">${p.address ? `<dt>Address</dt><dd>${esc(p.address)}</dd>` : ''}${p.hours ? `<dt>Hours</dt><dd>${esc(p.hours)}</dd>` : ''}</dl></div>` : ''}
+    ${p.address || p.hours ? `<div class="box"><h3>Good to know</h3><dl class="kv">${p.address ? `<dt>Address</dt><dd>${esc(p.address)}</dd>` : ''}${p.hours ? `<dt>Hours</dt><dd>${esc(p.hours)}${p.checkedAt ? `<small class="checked${staleCheck(p) ? ' stale' : ''}"> · checked ${esc(checkedDate(p))}</small>` : ''}</dd>` : ''}</dl></div>` : ''}
     <div class="box"><h3>Your notes</h3>
       <div class="row" style="margin-bottom:8px"><label class="row small" style="gap:6px"><input type="checkbox" id="been" ${p.been ? 'checked' : ''} ${w ? '' : 'disabled'}> Been there</label>
         ${p.been ? `<span class="stars" role="group" aria-label="Rating">${[1, 2, 3, 4, 5].map(n => `<button type="button" data-star="${n}" class="${(p.rating || 0) >= n ? 'on' : ''}" aria-label="${n} star${n > 1 ? 's' : ''}" ${w ? '' : 'disabled'}>★</button>`).join('')}</span>` : ''}</div>
       ${w ? `<textarea class="inp" id="myNotes" placeholder="Who recommended it, what to order, which day it’s closed…">${esc(p.myNotes || '')}</textarea>` : `<p>${esc(p.myNotes || 'No notes yet.')}</p>`}
       <p class="muted small" style="margin:8px 0 0">Saved${state.names[p.addedBy] ? ' by ' + esc(state.names[p.addedBy]) : ''}${p.createdAt ? ' on ' + new Date(p.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : ''}</p></div>
+    ${talkBox(p, w)}
   </section>
   ${TOUR_KINDS.includes(kindOf(p)) && !p.bookUrl && p.title ? '<section class="box tourbox" id="tourBox" hidden></section>' : ''}
   ${p.inferred ? '<p class="note">The post didn’t name this place outright, so Claude worked out what it most likely is. Give it a quick check.</p>' : ''}
-  ${(p.basedOn || []).length ? `<div class="box sources" style="margin-top:18px"><h3>Where the details came from</h3>${p.basedOn.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(hostOf(u))} · ${esc(u)}</a>`).join('')}</div>` : ''}
+  ${(p.basedOn || []).length || p.checkedAt ? `<div class="box sources" style="margin-top:18px"><h3>Where the details came from</h3>${checkedLine(p)}${(p.basedOn || []).map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(hostOf(u))} · ${esc(u)}</a>`).join('')}</div>` : ''}
   ${w ? `<div class="row" style="margin-top:22px"><a class="btn" href="#/e/${esc(p.id)}">Edit</a>${state.sample && !isFilling(p) ? '<button class="btn" type="button" id="relook">Look it up again with Claude</button>' : ''}<button class="btn danger" type="button" id="del" style="margin-left:auto">Delete</button></div>` : ''}`;
   drawTours($('#tourBox'), [p.title, p.city || p.area, p.country].filter(Boolean).join(' '), p, w ? '＋ Save' : '', null, null, tourAbout(p));
   if(!w) return;
@@ -1162,11 +1196,13 @@ function renderPlace(id){
   const fillDays = () => { const t = tripById(tSel.value); if(!t) return; dSel.innerHTML = `<option value="">${esc(listName(t))}</option>` + dayKeys(t).map(k => `<option value="${esc(k)}">${esc(dayLabel(t, k))}</option>`).join(''); };
   if(tSel){ fillDays(); tSel.onchange = fillDays;
     $('#atGo').onclick = async () => { try{ await addToTrip(tSel.value, p.id, dSel.value); toast('Added to ' + (tripById(tSel.value) || {}).name); }catch{ toast('Couldn’t add it'); } }; }
+  wireTalk(p);
   $('#been').onchange = e => bdoc('places/' + p.id).update({ been: e.target.checked }).catch(() => toast('Couldn’t save'));
   $$('[data-star]').forEach(b => b.onclick = () => bdoc('places/' + p.id).update({ rating: +b.dataset.star }).catch(() => {}));
   const notes = $('#myNotes'); notes.onchange = () => bdoc('places/' + p.id).update({ myNotes: notes.value.slice(0, 4000) }).then(() => toast('Notes saved'), () => toast('Couldn’t save'));
   const op = $('#onePh'); if(op) op.onclick = async () => { op.disabled = true; op.innerHTML = '<span class="spin"></span> Looking…'; await bdoc('places/' + p.id).update({ fillStatus: 'photo', fillClaim: Date.now() }).catch(() => {}); await findPhotosFor([p.id], ''); if(!(byId(p.id) || {}).photoId) toast('No photo found. Tap Edit to add your own.'); };
   const rt = $('#retry'); if(rt) rt.onclick = () => fillPlace(p.id, { name: p.title && !/^Saved from /.test(p.title) ? p.title : '', url: p.sourceUrl, caption: p.fillCaption });
+  const rc = $('#recheck'); if(rc) rc.onclick = () => { const r = $('#relook'); if(r) r.click(); };
   const rl = $('#relook'); if(rl) rl.onclick = () => { if(confirm('Look this place up again? Claude will refresh the details (this counts as one import).')) fillPlace(p.id, { name: p.title, url: p.sourceUrl, caption: p.fillCaption }); };
   $('#del').onclick = async () => { if(!confirm('Delete “' + (p.title || 'this place') + '”? It will also be taken out of any trips.')) return;
     for(const x of planned) try{ await bdoc('trips/' + x.t.id).update({ items: { [x.iid]: { __delete__: true } } }); }catch{}
@@ -1416,6 +1452,35 @@ function itemHTML(t, it, keys, pos, len){
   return `<li class="item" ${w ? `data-drag="item:${esc(it.iid)}"` : ''}>${tm}<a class="mini" href="#/p/${esc(it.placeId)}">${miniHTML(p || { title: 'Deleted place' })}</a>
     <div class="it"><a href="#/p/${esc(it.placeId)}"><b>${esc(name)}</b></a><small>${esc(p ? [booked, kindOf(p), p.city || p.area, p.duration].filter(Boolean).join(' · ') : 'This place was deleted')}</small></div>${acts}</li>`;
 }
+/* Days a place is closed, read from its saved hours when they say so plainly: "closed Mon", "closed Mondays and Tuesdays",
+   or opening days listed ("Tue–Sun 9:00–19:00", "Tue–Sat …, Sun …" means closed Monday). Hours that change with the
+   season or month, or only hedge ("check the site", "varies"), give nothing: a wrong warning is worse than none. */
+const WDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const WDAY_NAMES = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
+const WD = '(sun|mon|tue|wed|thu|fri|sat)(?:[a-z]*days?|s|r|rs)?\\b\\.?';
+function closedDays(hours){
+  const h = String(hours || '').toLowerCase().replace(/\([^)]*\)/g, ' ');
+  if(!h || /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b.*\b(to|–|-)\b|season|summer|winter|varies|vary|check|confirm|conflict|disagree|roughly|about|selected|some days/.test(h) && !/closed\s+(on\s+)?(sun|mon|tue|wed|thu|fri|sat)/.test(h)) return new Set();
+  const day = w => WDAYS.indexOf(w.slice(0, 3));
+  const out = new Set();
+  /* "closed Mon", "closed Mondays and Tuesdays", "closed Mon, 1 May, 25 Dec" (dates are ignored) */
+  const closedRe = new RegExp('closed\\s+(?:on\\s+)?((?:' + WD + '(?:\\s*(?:,|and|&|/)\\s*)?)+)', 'g');
+  let m; const shut = [];
+  while((m = closedRe.exec(h))){ for(const w of m[1].match(new RegExp(WD, 'g')) || []) out.add(day(w)); shut.push([m.index, m.index + m[0].length]); }
+  /* opening days: ranges ("tue–sun") and single days mentioned outside the "closed …" parts */
+  let rest = h; for(const [a, b] of shut.reverse()) rest = rest.slice(0, a) + ' ' + rest.slice(b);
+  if(/\b(daily|every day|all week|24 hours|always)\b/.test(rest)) return out;
+  const open = new Set(), rangeRe = new RegExp(WD + '\\s*(?:–|-|to)\\s*' + WD, 'g');
+  rest = rest.replace(rangeRe, (all, a, b) => { let i = day(a); const j = day(b); for(let n = 0; n < 7; n++){ open.add(i); if(i === j) break; i = (i + 1) % 7; } return ' '; });
+  for(const w of rest.match(new RegExp('\\b' + WD + '\\b', 'g')) || []) open.add(day(w));
+  if(open.size && open.size < 7) for(let i = 0; i < 7; i++) if(!open.has(i)) out.add(i);
+  return out;
+}
+/* A place planned on a dated day it's closed: "Closed on Mondays (hours: …)" */
+function closedWarn(p, k){
+  const d = fromIso(k); if(!p || !d || !p.hours) return '';
+  return closedDays(p.hours).has(d.getDay()) ? `Probably closed on ${WDAY_NAMES[d.getDay()]}. Its hours: “${String(p.hours).slice(0, 140)}”` : '';
+}
 /* The Plan tab's list for a day, with what the day planner noticed between the stops: overlaps, too little time to get
    somewhere, times out of order, and drives long enough to matter. Short walks and free time stay on the On the day timeline. */
 function planList(t, k, list, keys){
@@ -1424,6 +1489,7 @@ function planList(t, k, list, keys){
   return list.map((it, i) => { const r = by.get(it.iid), bits = [];
     if(r && r.tr && r.tr.mode === 'drive' && r.tr.mins >= 20) bits.push(`<span>${esc(travelText(r.tr))}</span>`);
     if(r && r.warn) bits.push(`<span class="warn">⚠️ ${esc(r.warn)}${r.order && w ? ` <button class="linkbtn" type="button" data-sorttime="${esc(k)}">Put in time order</button>` : ''}</span>`);
+    const shut = it.placeId ? closedWarn(byId(it.placeId), k) : ''; if(shut) bits.push(`<span class="warn closed">🚫 ${esc(shut)}</span>`);
     return (bits.length ? `<li class="plan-gap">${bits.join('')}</li>` : '') + itemHTML(t, it, keys, i, list.length); }).join('');
 }
 /* A one-time pointer to the day planner: shown once a day has a place on it, until the first time or note is added
@@ -1487,9 +1553,9 @@ function renderTrip(id){
       <div class="row"><a class="btn small" href="#/add">＋ Save a new place</a>${chosen && target && !toursOff() && window.NextStopWeb.tours ? `<button class="btn small" type="button" data-daytours="${esc(target)}">🎟️ Tours for ${esc(dayLabel(t, target).split(' · ')[0])}</button>` : ''}${chosen ? '<button class="btn small ghost" type="button" id="doneAdding">Done adding</button>' : ''}</div></div></aside>` : ''}</div>`;
   const drawIdeas = () => { const host = $('#ideaList'); if(!host) return; const q = (state.ideaQ || '').toLowerCase();
     const f = list => list.filter(p => !q || [p.title, p.city, p.area, p.country, p.kind].join(' ').toLowerCase().includes(q));
-    const row = p => `<div class="idea${inPlan.has(p.id) ? ' inplan' : ''}" draggable="true" data-drag="place:${esc(p.id)}"><span class="mini">${miniHTML(p)}</span><div style="min-width:0"><b>${esc(p.title || 'Untitled')}</b><small>${esc([kindOf(p), p.city || p.country].filter(Boolean).join(' · '))}${inPlan.has(p.id) ? (isMaybe(t) ? ' · in this plan' : ' · in this trip') : ''}</small></div><button class="add" type="button" data-addp="${esc(p.id)}" aria-label="Add ${esc(p.title)} to ${esc(target ? dayLabel(t, target) : listName(t))}">＋</button></div>`;
+    const row = p => `<div class="idea${inPlan.has(p.id) ? ' inplan' : ''}" draggable="true" data-drag="place:${esc(p.id)}"><span class="mini">${miniHTML(p)}</span><div style="min-width:0"><b>${esc(p.title || 'Untitled')}</b><small>${esc([kindOf(p), p.city || p.country].filter(Boolean).join(' · '))}${inPlan.has(p.id) ? (isMaybe(t) ? ' · in this plan' : ' · in this trip') : ''}</small>${talkBadge(p)}</div><button class="add" type="button" data-addp="${esc(p.id)}" aria-label="Add ${esc(p.title)} to ${esc(target ? dayLabel(t, target) : listName(t))}">＋</button></div>`;
     const grouped = list => byCountryRegion(list).map(C => C.regions.map(R => { const ps = R.items.map(x => x.p), todo = ps.filter(p => !inPlan.has(p.id));
-      return `<div class="sbreg"><b>${flagOf(C.name)}${esc(R.name)}</b><small>${esc(C.name === R.name ? '' : C.name)}</small>${todo.length > 1 ? `<button class="btn small ghost" type="button" data-addreg="${esc(todo.map(p => p.id).join(','))}" aria-label="Add all ${todo.length} places in ${esc(R.name)} to ${esc(target ? dayLabel(t, target) : listName(t))}">＋ All ${todo.length}</button>` : ''}</div>${ps.map(row).join('')}`; }).join('')).join('');
+      return `<div class="sbreg"><b>${flagOf(C.name)}${esc(R.name)}</b><small>${esc(C.name === R.name ? '' : C.name)}</small>${todo.length > 1 ? `<button class="btn small ghost" type="button" data-addreg="${esc(todo.map(p => p.id).join(','))}" aria-label="Add all ${todo.length} places in ${esc(R.name)} to ${esc(target ? dayLabel(t, target) : listName(t))}">＋ All ${todo.length}</button>` : ''}</div>${ps.slice().sort((x, y) => votesOf(y).score - votesOf(x).score).map(row).join('')}`; }).join('')).join('');
     const a = f(near), b = f(rest);
     /* places elsewhere stay folded away under "Everything else" unless you search, or there's nothing here yet */
     const openRest = !!q || !a.length || state.restOpen === id;

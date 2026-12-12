@@ -1,0 +1,30 @@
+// Delete my account, and the privacy and terms pages
+const { chromium } = require('playwright'); const { makeBackend, install } = require('./mock.js');
+const BASE = 'http://localhost:8765/nextstop/app/';
+(async () => { const be = makeBackend();
+  const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if(!c) process.exitCode = 1; };
+  const b = await chromium.launch(); const ac = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await install(ac, be, {});
+  const p = await ac.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
+  await p.goto(BASE + '#/'); await p.locator('#bnAcct').waitFor({ timeout: 15000 }); await p.waitForTimeout(800);
+  await p.click('#bnAcct'); await p.locator('#acDel').waitFor();
+  ok(await p.locator('#acDelBox').isHidden(), 'delete is tucked away');
+  ok(await p.locator('.svpanel a[href="../privacy.html"]').count() === 1 && await p.locator('.svpanel a[href="../terms.html"]').count() === 1, 'Account links Privacy and Terms');
+  await p.click('#acDel'); await p.locator('#acDelBox').waitFor();
+  ok(/owner/.test(await p.locator('#acDelBox').innerText()), 'explains what happens, including ownership');
+  await p.fill('#acDelTxt', 'delet'); ok(await p.locator('#acDelGo').isDisabled(), 'needs DELETE typed');
+  await p.fill('#acDelTxt', 'delete'); ok(await p.locator('#acDelGo').isEnabled(), 'enabled once typed (any case)');
+  await p.locator('#acDelBox').scrollIntoViewIfNeeded(); await p.screenshot({ path: require('./paths').OUT + 'shots/acct-delete.png' });
+  be.offline = true; await p.click('#acDelGo'); await p.locator('#toast', { hasText: 'needs a connection' }).waitFor({ timeout: 8000 });
+  ok(!be.calls.includes('delete_me') && await p.locator('#acDelGo').isEnabled(), 'offline: nothing deleted, can try again');
+  be.offline = false; await Promise.all([p.waitForEvent('load', { timeout: 15000 }), p.click('#acDelGo')]);
+  await p.locator('#svScreen').waitFor({ timeout: 15000 });
+  ok(be.calls.includes('delete_me'), 'server asked to delete the account');
+  ok(await p.waitForFunction(() => /have been deleted/.test((document.querySelector('#svScreen') || {}).textContent || ''), null, { timeout: 10000 }).then(() => true, e => { console.log('   err', e.message.slice(0, 200)); return false; }), 'sign-in screen says it is deleted');
+  const left = await p.evaluate(() => Object.keys(localStorage).filter(k => k === 'ns:session' || k.startsWith('nextstop:') || k === 'ns:boot'));
+  ok(left.length === 0, 'nothing of the account left on the phone ' + left.join(','));
+  await p.screenshot({ path: require('./paths').OUT + 'shots/acct-deleted.png' });
+  await p.click('[data-t="up"]'); ok(/agree to the Terms/.test(await p.locator('#svScreen').innerText()), 'Create account mentions the Terms');
+  for (const pg of ['privacy', 'terms']) { await p.goto('http://localhost:8765/nextstop/' + pg + '.html'); const t = await p.locator('main').innerText(); ok(t.length > 1500 && await p.locator('.foot a').count() === 2, pg + ' page loads'); await p.screenshot({ path: require('./paths').OUT + 'shots/' + pg + '.png', fullPage: false }); }
+  ok(!errs.length, 'no page errors ' + errs.join(' | '));
+  await b.close(); })();

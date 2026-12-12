@@ -1,0 +1,23 @@
+// Region on the edit form: a typed region is marked areaByHand; an untouched one is left for the database to set
+const { chromium } = require('playwright'); const { makeBackend, install } = require('./mock.js');
+const BASE = 'http://localhost:8765/nextstop/app/';
+const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if(!c) process.exitCode = 1; };
+(async () => { const be = makeBackend(); const B = `books/${be.BOOK}/`; const now = () => new Date().toISOString();
+  for (const [k] of [...be.docs]) if (/\/(places|trips)\//.test(k)) be.docs.delete(k);
+  be.docs.set(B + 'places/r1', { data: { title: 'Colosseum', kind: 'Sight', city: 'Rome', area: 'Lazio', country: 'Italy', lat: 41.89, lng: 12.49, createdAt: Date.now() }, deleted: false, updated_at: now() });
+  const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
+  await install(ctx, be, {}); const p = await ctx.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
+  const get = () => be.docs.get(B + 'places/r1').data;
+  await p.goto(BASE + '#/e/r1'); await p.locator('#f_area').waitFor({ timeout: 15000 });
+  ok(await p.inputValue('#f_area') === 'Lazio', 'form shows Lazio');
+  await p.fill('#f_duration', '2 hours'); await p.click('#fSave'); await p.waitForURL(/#\/p\/r1/);
+  ok(get().duration === '2 hours' && get().areaByHand === undefined, 'saving without touching Region leaves it to the database');
+  await p.goto(BASE + '#/e/r1'); await p.locator('#f_area').waitFor();
+  await p.fill('#f_area', 'Ancient Rome'); await p.click('#fSave'); await p.waitForURL(/#\/p\/r1/);
+  ok(get().area === 'Ancient Rome' && get().areaByHand === true, 'a typed region is kept (areaByHand)');
+  await p.goto(BASE + '#/e/r1'); await p.locator('#f_area').waitFor();
+  await p.fill('#f_area', ''); await p.click('#fSave'); await p.waitForURL(/#\/p\/r1/);
+  ok(get().areaByHand === false, 'clearing it hands it back to the database');
+  ok(!errs.length, 'no page errors ' + errs.join(' | '));
+  await b.close();
+})();

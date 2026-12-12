@@ -1,0 +1,60 @@
+// Planning first, Booked as things get booked, Travel history
+const { chromium } = require('playwright'); const { makeBackend, install } = require('./mock.js');
+const BASE = 'http://localhost:8765/nextstop/app/', OUT = require('./paths').OUT + 'shots/';
+const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if(!c) process.exitCode = 1; };
+const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const plus = n => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d); };
+(async () => { const be = makeBackend(); const B = `books/${be.BOOK}/`; const now = () => new Date().toISOString();
+  for (const [k] of [...be.docs]) if (/\/(places|trips)\//.test(k)) be.docs.delete(k);
+  be.docs.set(B + 'places/pB', { data: { title: 'Belém Tower', kind: 'Sight', city: 'Lisbon', country: 'Portugal', createdAt: Date.now() }, deleted: false, updated_at: now() });
+  be.docs.set(B + 'places/pK', { data: { title: 'Fushimi Inari', kind: 'Sight', city: 'Kyoto', country: 'Japan', createdAt: Date.now() }, deleted: false, updated_at: now() });
+  const trip = (id, d) => be.docs.set(B + 'trips/' + id, { data: { packing: {}, notes: '', createdAt: Date.now(), items: {}, ...d }, deleted: false, updated_at: now() });
+  trip('tL', { name: 'Lisbon', destination: 'Lisbon', nDays: 0, maybe: true, items: { i1: { day: '', order: 0, placeId: 'pB' } } });
+  trip('tK', { name: 'Kyoto', destination: 'Kyoto', nDays: 0, maybe: true, items: { k1: { day: '', order: 0, placeId: 'pK' } } });
+  trip('tR', { name: 'Rome in spring', destination: 'Rome', start: plus(40), end: plus(44), nDays: 5 });
+  trip('tP', { name: 'Paris 2025', destination: 'Paris', start: '2025-04-02', end: '2025-04-06', nDays: 5 });
+  const T = id => be.docs.get(B + 'trips/' + id).data;
+  const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await install(ctx, be, {}); const p = await ctx.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
+  const sections = () => p.evaluate(() => [...document.querySelectorAll('#view h2')].map(h => h.textContent.trim()));
+  const inSec = (name, sec) => p.evaluate(([n, s]) => { const h = [...document.querySelectorAll('#view h2')].find(x => x.textContent.trim() === s); if(!h) return false;
+    let el = h.closest('.sechead'); const grid = el && (el.parentElement.id === 'plans' || el.parentElement.id === 'history' ? el.parentElement.querySelector('.tripgrid') : el.nextElementSibling);
+    return !!grid && [...grid.querySelectorAll('.tripcard b')].some(x => x.textContent.trim() === n); }, [name, sec]);
+  await p.goto(BASE + '#/trips'); await p.locator('#plans').waitFor({ timeout: 15000 }); await p.waitForTimeout(400);
+  const sec = await sections(); ok(sec.indexOf('Planning') === 0 && sec.indexOf('Booked') === 1 && sec.indexOf('Travel history') === 2, 'Trips reads Planning, Booked, Travel history: ' + sec.join(' › '));
+  ok(await inSec('Lisbon', 'Planning') && await inSec('Rome in spring', 'Booked') && await inSec('Paris 2025', 'Travel history'), 'each trip is in its section');
+  ok(await p.locator('#newT').innerText() === 'Already booked? Skip to Booked →' && await p.locator('#tripForm').isHidden(), 'the skip is a link; the form waits');
+  await p.screenshot({ path: OUT + 'hist-1.png' });
+  /* the first booking moves a plan */
+  await p.goto(BASE + '#/t/tL/costs'); await p.locator('#startCosts').click(); await p.locator('#whoSave').click(); await p.locator('#addCost').waitFor();
+  await p.locator('#addCost').click(); await p.locator('#cWhat').fill('Flights to Lisbon'); await p.locator('#cAmt').fill('640'); await p.locator('#cCat').selectOption('Flights');
+  await p.locator('.panel button[type=submit]').click();
+  await p.locator('#toast', { hasText: 'Your first booking is in' }).waitFor({ timeout: 8000 });
+  ok(T('tL').maybe === false && T('tL').bookedAt > 0, 'adding a flight moves the plan to Booked: ' + await p.locator('#toast').innerText());
+  await p.screenshot({ path: OUT + 'hist-2.png' });
+  await p.locator('#toast button', { hasText: 'Undo' }).click(); await p.waitForTimeout(600);
+  ok(T('tL').maybe === true && T('tL').keepPlanning === true, 'Undo keeps it in Planning');
+  await p.goto(BASE + '#/trips'); await p.locator('#plans').waitFor(); await p.waitForTimeout(800);
+  ok(await inSec('Lisbon', 'Planning') && T('tL').maybe === true, '…and it stays there, booking and all');
+  /* a booked stop does it too, even from another device */
+  be.docs.get(B + 'trips/tK').data.items.k1.booked = true; be.docs.get(B + 'trips/tK').updated_at = now();
+  await p.locator('#toast', { hasText: 'Kyoto moved to Booked' }).waitFor({ timeout: 10000 }); await p.waitForTimeout(600);
+  ok(T('tK').maybe === false && await inSec('Kyoto', 'Booked'), 'a stop marked booked moves the plan too');
+  /* skip straight to Booked */
+  await p.locator('#newT').click(); await p.locator('#tName').fill('Iceland'); await p.locator('#tStart').fill(plus(90)); await p.locator('#tEnd').fill(plus(96));
+  await p.locator('#tripForm button[type=submit]').click(); await p.waitForURL(/#\/t\//); const nid = p.url().split('#/t/')[1];
+  ok(T(nid).maybe !== true && T(nid).bookedAt > 0, 'Already booked? adds it straight to Booked');
+  /* cancel → history */
+  await p.goto(BASE + '#/t/tR'); await p.locator('.triptop [data-menu]').click(); await p.locator('[data-canceltrip]').click();
+  await p.locator('.panel [data-y]').click(); await p.waitForTimeout(500);
+  ok(T('tR').cancelled === true && T('tR').cancelledAt > 0, 'Cancel trip marks it cancelled, kept');
+  ok(await p.locator('.triptop .maybetag', { hasText: 'Cancelled' }).count() === 1 && await p.locator('.countdown').count() === 0, 'the trip says Cancelled, no countdown');
+  await p.goto(BASE + '#/trips'); await p.locator('#history').waitFor(); await p.waitForTimeout(300);
+  ok(await inSec('Rome in spring', 'Travel history') && !(await inSec('Rome in spring', 'Booked')), 'it’s in Travel history, not Booked');
+  ok(/1 trip taken · 1 cancelled/.test(await p.locator('#history p').innerText()) && await p.locator('#history .maybetag', { hasText: 'Cancelled' }).count() === 1, 'history counts trips taken and cancelled');
+  await p.locator('#history').scrollIntoViewIfNeeded(); await p.screenshot({ path: OUT + 'hist-3.png' });
+  await p.goto(BASE + '#/t/tR'); await p.locator('.triptop [data-menu]').click(); await p.locator('[data-restoretrip]').click(); await p.waitForTimeout(500);
+  ok(T('tR').cancelled === false, 'Restore brings it back');
+  await p.goto(BASE + '#/trips'); await p.locator('#plans').waitFor(); await p.waitForTimeout(300); ok(await inSec('Rome in spring', 'Booked'), '…to Booked');
+  ok(!errs.length, 'no page errors ' + errs.join(' | '));
+  await b.close(); })();

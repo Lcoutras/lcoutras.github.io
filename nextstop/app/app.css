@@ -734,3 +734,15 @@ label.row:has(> input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}la
 a.georow{text-decoration:none;box-sizing:border-box}.georow.area .ga{color:var(--accent,#0a7);font-weight:600}
 .goerr{margin:8px 0 0;padding:8px 10px;border-radius:8px;background:#fdecea;color:#a12622;font-size:.9em}
 .sbrest>summary{cursor:pointer;margin:10px 0 4px;list-style:revert}
+/* What everyone thinks: votes and comments */
+.talk{display:flex;gap:6px;flex-wrap:wrap;font-size:.76rem;color:var(--muted);margin-top:5px}
+.talk span{background:var(--sunk);border-radius:6px;padding:1px 6px}
+.idea .talk{margin-top:2px}
+.votebar .btn.on{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.box .comments{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:10px}
+.box .comments li{margin:0;border-top:1px solid var(--line);padding-top:8px}
+.comments p{margin:2px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.cform{display:flex;gap:8px;align-items:flex-end;margin-top:12px}
+.cform textarea{flex:1;min-height:0;resize:vertical}
+.checked{color:var(--muted);font-size:.8rem}
+.checked.stale{color:var(--danger)}

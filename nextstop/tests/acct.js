@@ -1,0 +1,30 @@
+// Trip alerts from Account, with no dated trip
+const { chromium } = require('playwright'); const { makeBackend, install } = require('./mock.js');
+const BASE = 'http://localhost:8765/nextstop/app/';
+(async () => { const be = makeBackend(); const B = 'books/bk1234567890/';
+  for (const [k] of [...be.docs]) if (/\/trips\//.test(k)) be.docs.delete(k);
+  be.docs.set(B + 'trips/tIdea', { data: { name: 'Japan someday', maybe: true, createdAt: Date.now(), items: {} }, deleted: false, updated_at: new Date().toISOString() });
+  const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if(!c) process.exitCode = 1; };
+  const b = await chromium.launch(); const ac = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await ac.grantPermissions(['notifications'], { origin: 'http://localhost:8765' }); await install(ac, be, {});
+  await ac.addInitScript(() => {
+    const make = () => ({ endpoint: 'https://push.test/phone1', options: { applicationServerKey: null }, toJSON(){ return { endpoint: this.endpoint, keys: { p256dh: 'BPhone', auth: 'auth1' } }; }, unsubscribe: async () => { localStorage.removeItem('fakeSub'); return true; } });
+    Object.defineProperty(Notification, 'permission', { get: () => localStorage.getItem('fakePerm') || 'default' });
+    Notification.requestPermission = async () => { localStorage.setItem('fakePerm', 'granted'); return 'granted'; };
+    PushManager.prototype.getSubscription = async () => localStorage.getItem('fakeSub') ? make() : null;
+    PushManager.prototype.subscribe = async () => { localStorage.setItem('fakeSub', '1'); return make(); };
+  });
+  const p = await ac.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
+  await p.goto(BASE + '#/'); await p.locator('#bnAcct').waitFor({ timeout: 15000 }); await p.waitForTimeout(800);
+  await p.click('#bnAcct'); await p.locator('#acPush #apOn').waitFor({ timeout: 10000 });
+  ok(true, 'Account offers Turn on with no dated trip');
+  await p.locator('#acPush').scrollIntoViewIfNeeded(); await p.screenshot({ path: require('./paths').OUT + 'shots/acct-off.png' });
+  await p.click('#apOn'); await p.locator('#acPush #apTest').waitFor({ timeout: 10000 });
+  ok(be.push.subs.length === 1, 'the phone is registered with the server');
+  await p.click('#apTest'); await p.locator('#toast', { hasText: 'Sent' }).waitFor();
+  ok(be.push.tests === 1, 'Send a test reaches the server');
+  await p.locator('#acPush').scrollIntoViewIfNeeded(); await p.screenshot({ path: require('./paths').OUT + 'shots/acct-on.png' });
+  await p.click('#apOff'); await p.locator('#acPush #apOn').waitFor();
+  ok(be.push.subs.length === 0, 'Turn off removes the phone');
+  ok(!errs.length, 'no page errors ' + errs.join(' | '));
+  await b.close(); })();

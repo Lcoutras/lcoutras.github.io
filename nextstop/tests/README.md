@@ -1,0 +1,26 @@
+# Next Stop tests
+
+Browser tests for the app in `nextstop/app`, run in Chromium with Playwright against a fake backend
+(`mock.js`), so they never touch the real database or spend Claude imports.
+
+```bash
+npm i -D playwright && npx playwright install chromium   # once
+node nextstop/tests/run.js                               # every test
+node nextstop/tests/run.js fixes talk                    # just these
+```
+
+The runner serves the repository at http://localhost:8765 and prints each file's result. Screenshots the tests
+take go to a temporary folder (`nextstop-tests` in your system's temp directory), never into the repo.
+
+| File | What it covers |
+|---|---|
+| fixes | trip matching ("Add all" only adds the trip's own places), sidebar search, cost estimate errors, photo thumbnails, delete with Undo |
+| e2e | saving links, imports, search, regions, plans, sharing a trip link, alerts — the main end-to-end run |
+| ux, days, drag | layout, how many days, dragging stops between days |
+| money, hist | costs and who owes who, "When can I go?", Planning → Booked → Travel history |
+| off | offline use |
+| recap, files | trip recap and journal photos, travel documents |
+| acct, delacct | account panel, deleting an account |
+| geo, region, levels, plural | place search, regions and areas, country/region/city levels, plurals in search |
+| talk | votes and comments on places, most wanted first, read-only for viewers |
+| hours | warnings for stops planned on a day the place is closed, and reading hours wording safely |
