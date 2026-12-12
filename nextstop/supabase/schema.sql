@@ -628,4 +628,7 @@ grant execute on function public.ns_trip_share_get(text, text), public.ns_share_
 
 -- ns_role() is null for someone outside the book, and "null not in (...)" is null, not true,
 -- so every owner/admin check above wraps it in coalesce. Backups made while fixing data stay private.
-revoke all on public.ns_dedupe_backup, public.ns_places_area_backup from anon, authenticated;
+do $$ begin
+  if to_regclass('public.ns_dedupe_backup') is not null then revoke all on public.ns_dedupe_backup from anon, authenticated; end if;
+  if to_regclass('public.ns_places_area_backup') is not null then revoke all on public.ns_places_area_backup from anon, authenticated; end if;
+end $$;
