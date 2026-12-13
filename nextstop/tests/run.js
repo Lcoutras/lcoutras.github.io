@@ -4,7 +4,7 @@
 // Needs Playwright with Chromium (npm i -D playwright && npx playwright install chromium).
 const http = require('http'), fs = require('fs'), path = require('path'), { spawn } = require('child_process');
 const ROOT = path.resolve(__dirname, '../..'), PORT = 8765;
-const ALL = ['fixes', 'e2e', 'ux', 'days', 'money', 'hist', 'off', 'drag', 'recap', 'acct', 'files', 'delacct', 'geo', 'region', 'levels', 'plural', 'talk', 'hours', 'ideas', 'fares', 'fares_srv'];
+const ALL = ['fixes', 'e2e', 'ux', 'days', 'money', 'hist', 'off', 'drag', 'recap', 'acct', 'files', 'delacct', 'geo', 'region', 'levels', 'plural', 'talk', 'hours', 'ideas', 'fares', 'fares_srv', 'video'];
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
 

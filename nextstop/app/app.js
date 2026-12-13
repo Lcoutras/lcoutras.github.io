@@ -150,20 +150,20 @@ const LITE_SCHEMA = `{"title": the place's real name, "kind": one of ${KINDS.map
 "website": the official website URL or "", "inferred": true if the post didn't name it and you worked it out,
 "basedOn": [up to 2 URLs you used]}`;
 const DRAFT_SCHEMA = `{"title":string,"kind":one of ${KINDS.map(k => JSON.stringify(k)).join(',')},"city":string,"area":string,"country":string,"summary":"one sentence","why":[2 or 3 short reasons],"tips":[2 or 3 short tips],"cost":"Free"|"$"|"$$"|"$$$"|"$$$$","duration":string,"bestTime":string,"bookAhead":boolean}`;
-function material(name, url, caption, nImg){
+function material(name, url, caption, imgs){
   return `What the person typed: ${name ? '"' + name + '"' : '(nothing)'}
 Link: ${url || '(none)'}
 ${caption ? 'Caption or notes they pasted:\n"""\n' + caption.slice(0, 8000) + '\n"""' : ''}
-${nImg ? `Attached: ${nImg} screenshot(s) of the post. Read any on-screen text, captions, location tags, signs and landmarks.` : ''}`;
+${attachLine(imgs || [])}`;
 }
 function askFull(name, url, caption, images, imp){
   const prompt = `You are filling in a saved idea in a travel app: a place, restaurant, stay, experience or adventure someone wants to go to. Work out exactly what it is, then describe it for planning a trip.
-${material(name, url, caption, images.length)}
+${material(name, url, caption, images)}
 TikTok, Instagram and Facebook pages usually can't be read directly. Use what the person typed, the caption, the screenshots and any words in the link to identify the place, then look it up.
 Return ONLY a JSON object with these keys:
 ${SCHEMA}
 Only if nothing at all identifies a place, return {"error": "short reason"} (for example a social media link with no name, caption or screenshot).`;
-  const opts = { web: true, importId: imp }; if(images.length) opts.images = images.slice(0, 4);
+  const opts = { web: true, importId: imp }; if(images.length) opts.images = images.slice(0, 10);
   return state.sample.json(prompt, opts).catch(async e => { if(e && e.code === 'rate_limited'){ await sleep(20000); return state.sample.json(prompt, opts); } throw e; });
 }
 function askDraft(name, url, caption, imp){
@@ -333,7 +333,7 @@ function askList(url, caption, images, imp){
   const prompt = `Someone saved a link in a travel app. It may be about one place, or it may be a list or a video covering many places (for example "12 hidden beaches in the Algarve", "where to eat in Tokyo", "a 5-day Iceland road trip"). Find EVERY distinct place, restaurant, stay, sight, hike or experience it recommends, and describe each one for planning a trip.
 Link: ${url || '(none)'}
 ${caption ? 'Caption or notes they pasted:\n"""\n' + caption.slice(0, 8000) + '\n"""' : ''}
-${images.length ? `Attached: ${images.length} screenshot(s) of the post. Read the on-screen text, captions, location tags, signs and landmarks.` : ''}
+${attachLine(images)}
 If the app could read the post's caption or title, it appears below as "What the link says". Read the link with web_fetch too. If web_fetch can't open it (TikTok, Instagram and Facebook often block it), search the web for the exact link and for the post's ID (for example "1641983240776960"), because search engines often keep the caption of a public reel or video; also search for the creator's post, and use the caption, the screenshots and the words in the link. Use web_search to confirm the real name and location of places you are unsure of; you don't need to search every place. Keep the places in the order the post gives them. List each place once, and don't add places the post doesn't mention.
 If it's a Google Maps link (a place, a route or a shared list), the app has read it for you below: describe exactly those places, in that order, and use the lat,lng it gives as each place's lat and lng.
 Return ONLY a JSON object:
@@ -342,7 +342,7 @@ Return ONLY a JSON object:
 ${LITE_SCHEMA}
  ]}
 Keep every place's text short. If the link can't be read and nothing else says which places it covers, return {"error": "short reason"}.`;
-  const opts = { web: true, importId: imp, maxSearch: 6, maxFetch: 4, link: url || '' }; if(images.length) opts.images = images.slice(0, 4);
+  const opts = { web: true, importId: imp, maxSearch: 6, maxFetch: 4, link: url || '' }; if(images.length) opts.images = images.slice(0, 10);
   return state.sample.json(prompt, opts).catch(async e => { if(e && e.code === 'rate_limited'){ await sleep(20000); return state.sample.json(prompt, opts); } throw e; });
 }
 /* A message pasted from a group chat, a text, an email or notes: pick out the places it mentions */
@@ -585,14 +585,12 @@ function renderImport(id){
   if(m.status === 'failed' || m.status === 'reading'){
     const err = m.status === 'reading' ? 'Reading stopped part way (the app was closed or lost its connection).' : (m.error || 'Something went wrong.');
     view.innerHTML = back + `<div class="box readbox editor"><h1>Couldn’t find the places</h1><p class="note">${esc(err)}</p>
-      <p>${platform(m.url || '') === 'Google Maps' ? 'Google sometimes keeps a shared list’s places to itself. Open the list in Google Maps and share its places one at a time, or paste their names below. Trying again doesn’t use another import.' : m.message ? 'Check the message below. Names with their town work best, like “Da Michele in Naples”. Trying again doesn’t use another import.' : 'Facebook, Instagram and TikTok sometimes hide a post from apps. Paste the caption (it often lists the places), or add screenshots of the places named in the video. Trying again doesn’t use another import.'}</p>
+      <p>${platform(m.url || '') === 'Google Maps' ? 'Google sometimes keeps a shared list’s places to itself. Open the list in Google Maps and share its places one at a time, or paste their names below. Trying again doesn’t use another import.' : m.message ? 'Check the message below. Names with their town work best, like “Da Michele in Naples”. Trying again doesn’t use another import.' : 'Facebook, Instagram and TikTok sometimes hide a post from apps. Paste the caption (it often lists the places), or add the video (save it or screen-record it) or screenshots of the places it shows. Trying again doesn’t use another import.'}</p>
       <label class="f"><span>${m.message ? 'Message' : 'Caption or notes'}</span><textarea class="inp" id="rCap" placeholder="Paste the caption, or type the places you remember">${esc(m.caption || '')}</textarea></label>
-      <div class="f"><div class="row"><label class="btn small"><input type="file" id="rShots" accept="image/*" multiple hidden>Add screenshots</label><div class="shots" id="shots"></div></div></div>
+      <div class="f" id="rMedia">${mediaRow()}</div>
       <div class="row"><button class="btn primary" type="button" id="rGo">Try again</button><button class="btn ghost danger" type="button" id="rDrop">Forget this ${m.message ? 'message' : 'link'}</button></div></div>`;
-    let shots = []; const draw = () => { $('#shots').innerHTML = shots.map((f, i) => `<figure><img src="${URL.createObjectURL(f)}" alt="Screenshot ${i + 1}"><button type="button" data-sx="${i}" aria-label="Remove screenshot ${i + 1}">×</button></figure>`).join('');
-      $$('[data-sx]').forEach(b => b.onclick = () => { shots.splice(+b.dataset.sx, 1); draw(); }); };
-    $('#rShots').onchange = e => { shots = [...shots, ...e.target.files].filter(f => /^image\//.test(f.type)).slice(0, 4); e.target.value = ''; draw(); };
-    $('#rGo').onclick = async () => { await bdoc('imports/' + id).update({ caption: $('#rCap').value.trim().slice(0, 6000), shots: shots.length }).catch(() => {}); m.caption = $('#rCap').value.trim(); runImport(id, shots); render(); };
+    const media = { shots: [], vid: null }; wireMedia($('#rMedia'), media, $('#rGo'));
+    $('#rGo').onclick = async () => { const shots = [...media.shots, ...(media.vid ? media.vid.files : [])]; await bdoc('imports/' + id).update({ caption: $('#rCap').value.trim().slice(0, 6000), shots: shots.length }).catch(() => {}); m.caption = $('#rCap').value.trim(); runImport(id, shots); render(); };
     $('#rDrop').onclick = async () => { await bdoc('imports/' + id).delete().catch(() => {}); location.hash = '#/'; };
     return;
   }
@@ -754,7 +752,7 @@ function renderIdeas(){
   const banner = canWrite() ? `<section class="banner${first ? '' : ' slim'}"><div><h2>Found somewhere amazing?</h2><p>${first ? 'Paste a link from TikTok, Instagram, Facebook, YouTube, Google Maps or any website, or just type a place (“Mount Everest”) or an idea (“best beaches in the Algarve”). Claude finds the places and you pick which to keep.' : 'Type a place or paste a link. Your ideas and new places show as you type.'}</p></div>
     <form class="linkbox" id="quick" novalidate>${sharedBox()}<div class="row"><input class="inp" id="qUrl" type="text" enterkeyhint="search" placeholder="Search or paste a link…" autocomplete="off" aria-label="Search your ideas and new places, or paste a link" value="${esc(state.quickVal || '')}"><button class="btn primary" type="submit">Find places</button></div><div class="geodrop" id="geoDrop" role="listbox" aria-label="Places" hidden></div>
       <div class="findkinds" role="group" aria-label="Only find" ${chips ? '' : 'hidden'}><span>Only find:</span>${[['', 'Anything'], ...KINDS.filter(k => k !== 'Other').map(k => [k, KIND_ICON[k] + ' ' + k])].map(([k, t]) => `<button type="button" data-fkind="${esc(k)}" aria-pressed="${k ? state.findKinds.includes(k) : !state.findKinds.length}">${esc(t)}</button>`).join('')}</div>
-      <details class="qlinks"${first ? ' open' : ''}><summary>More ways to save</summary><div><a href="#/add/msg">💬 Paste a message from a chat</a><a href="#/share">📲 Save from the Share button</a><a href="#/add/link">🖼️ Add a caption or screenshots</a><a href="#/add/form">✏️ Type it in yourself</a></div></details></form></section>` + importStrip() : '';
+      <details class="qlinks"${first ? ' open' : ''}><summary>More ways to save</summary><div><a href="#/add/msg">💬 Paste a message from a chat</a><a href="#/share">📲 Save from the Share button</a><a href="#/add/link">🎬 Add the video, a caption or screenshots</a><a href="#/add/form">✏️ Type it in yourself</a></div></details></form></section>` + importStrip() : '';
   if(!all.length){
     view.innerHTML = banner + `<div class="empty"><h2>Your idea board is empty</h2><p>Save the places you keep seeing: a hike, a beach bar, a ryokan, a food market. When you plan a trip, they’ll be waiting.</p>
       ${canWrite() ? '<p><a class="btn" href="#/add">Type one in yourself</a></p>' : ''}</div>`;
@@ -1216,25 +1214,25 @@ function renderEditor(id){
   if(id && !p){ view.innerHTML = '<p class="status">This place isn’t here anymore.</p>'; return; }
   const mode = p ? 'form' : (renderEditor.mode || (state.sample ? 'link' : 'form'));
   const d = p || { kind: 'Other' };
-  state.shots = mode === 'link' ? state.shots : [];
+  state.shots = mode === 'link' ? state.shots : []; if(mode !== 'link') state.vid = null;
   const field = (k, label, ph, type) => `<label class="f"><span>${label}</span><input class="inp" id="f_${k}" ${type ? 'type="' + type + '"' : ''} value="${esc(d[k] || '')}" placeholder="${esc(ph || '')}"></label>`;
   view.innerHTML = `<div class="backbar"><a class="btn small" href="${p ? '#/p/' + esc(p.id) : '#/'}">← ${p ? 'Back' : 'Cancel'}</a></div>
   <div class="editor">
     <h1>${p ? 'Edit place' : 'Save a place'}</h1>
-    ${p ? '' : `<span class="seg" role="group" aria-label="How to add it"><button type="button" data-mode="link" aria-pressed="${mode === 'link'}">From a link or screenshots</button><button type="button" data-mode="msg" aria-pressed="${mode === 'msg'}">From a message</button><button type="button" data-mode="form" aria-pressed="${mode === 'form'}">Type it in</button></span>`}
+    ${p ? '' : `<span class="seg" role="group" aria-label="How to add it"><button type="button" data-mode="link" aria-pressed="${mode === 'link'}">From a link or video</button><button type="button" data-mode="msg" aria-pressed="${mode === 'msg'}">From a message</button><button type="button" data-mode="form" aria-pressed="${mode === 'form'}">Type it in</button></span>`}
     ${mode === 'msg' ? `
-      ${state.sample ? '' : '<p class="note">Claude isn’t available right now, so messages can’t be read. You can still type the place in.</p>'}
+      ${state.sample || state.claude === 'checking' ? '' : '<p class="note">Claude isn’t available right now, so messages can’t be read. You can still type the place in.</p>'}
       <p class="muted">Paste a message from WhatsApp, iMessage, an email or your notes, like “you have to try Da Michele in Naples, and walk Spaccanapoli at sunset”. Claude picks out every place it mentions and you choose which to keep.</p>
       <label class="f"><span>Message</span><textarea class="inp msgbox" id="mText" maxlength="6000" placeholder="Paste the message here"></textarea></label>
-      <div class="row"><button class="btn primary" type="button" id="mGo" ${state.sample ? '' : 'disabled'}>Find the places</button><span class="muted small">${esc(importsLine())}</span></div>`
+      <div class="row"><button class="btn primary" type="button" id="mGo" ${state.sample || state.claude === 'checking' ? '' : 'disabled'}>Find the places</button><span class="muted small">${esc(importsLine())}</span></div>`
     : mode === 'link' ? `
-      ${state.sample ? '' : '<p class="note">Claude isn’t available right now, so links can’t be read. You can still type the place in.</p>'}
+      ${state.sample || state.claude === 'checking' ? '' : '<p class="note">Claude isn’t available right now, so links can’t be read. You can still type the place in.</p>'}
       <label class="f"><span>Link</span><input class="inp" id="lUrl" type="url" inputmode="url" placeholder="https://www.tiktok.com/@…/video/…" autocomplete="off" value="${esc(state.prefill || '')}"></label>
-      <p class="muted small" id="wallNote" ${walled(state.prefill) ? '' : 'hidden'}><span id="wallName">${esc(platform(state.prefill || '') || 'Facebook')}</span> sometimes hides posts from apps. Claude will try the link first; pasting the caption makes it certain.</p>
+      <p class="muted small" id="wallNote" ${walled(state.prefill) ? '' : 'hidden'}><span id="wallName">${esc(platform(state.prefill || '') || 'Facebook')}</span> sometimes hides posts from apps. Claude will try the link first; pasting the caption, or adding the video, makes it certain.</p>
       <label class="f"><span>Caption (optional; it helps with Facebook and Instagram)</span><textarea class="inp" id="lCap" placeholder="Paste the post’s caption. It often lists every place."></textarea></label>
-      <div class="f"><span class="muted small">Screenshots (optional): the places named in the video, location tags, the caption. Up to 4.</span>
-        <div class="row"><label class="btn small"><input type="file" id="lShots" accept="image/*" multiple hidden>Add screenshots</label><div class="shots" id="shots"></div></div></div>
-      <div class="row"><button class="btn primary" type="button" id="lGo" ${state.sample ? '' : 'disabled'}>Find the places</button><span class="muted small">${esc(importsLine())}</span></div>`
+      <div class="f" id="lMedia"><span class="muted small">Screenshots or the video (optional): save the reel, or screen-record it, and Claude reads the places shown on screen. Up to 4 screenshots and one video.</span>
+        ${mediaRow()}</div>
+      <div class="row"><button class="btn primary" type="button" id="lGo" ${state.sample || state.claude === 'checking' ? '' : 'disabled'}>Find the places</button><span class="muted small">${esc(importsLine())}</span></div>`
     : `
       <div class="formgrid">${field('title', 'Name', 'e.g. Pena Palace')}
         <label class="f"><span>Kind</span><select class="inp" id="f_kind">${KINDS.map(k => `<option${kindOf(d) === k ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select></label></div>
@@ -1255,14 +1253,11 @@ function renderEditor(id){
     $('#mGo').onclick = async () => { const t = $('#mText').value.trim(); if(!t){ toast('Paste a message first'); return; } const b = $('#mGo'); b.disabled = true;
       try{ await startImport('', t, [], [], { message: true }); }catch(err){ toast('Couldn’t read it: ' + (err.message || 'try again')); b.disabled = false; } }; return; }
   if(mode === 'link'){
-    const draw = () => { $('#shots').innerHTML = state.shots.map((f, i) => `<figure><img src="${URL.createObjectURL(f)}" alt="Screenshot ${i + 1}"><button type="button" data-sx="${i}" aria-label="Remove screenshot ${i + 1}">×</button></figure>`).join('');
-      $$('[data-sx]').forEach(b => b.onclick = () => { state.shots.splice(+b.dataset.sx, 1); draw(); }); };
-    $('#lShots').onchange = e => { state.shots = [...state.shots, ...e.target.files].filter(f => /^image\//.test(f.type)).slice(0, 4); e.target.value = ''; draw(); };
-    draw(); state.prefill = '';
+    wireMedia($('#lMedia'), state, $('#lGo')); state.prefill = '';
     const wall = () => { const u = normUrl($('#lUrl').value); $('#wallNote').hidden = !walled(u); if(walled(u)) $('#wallName').textContent = platform(u); };
     $('#lUrl').addEventListener('input', wall);
     $('#lGo').onclick = async () => {
-      const b = $('#lGo'); b.disabled = true; const shots = state.shots; state.shots = [];
+      const b = $('#lGo'); b.disabled = true; const shots = [...state.shots, ...(state.vid ? state.vid.files : [])]; state.shots = []; state.vid = null;
       try{ await startImport($('#lUrl').value, $('#lCap').value, shots); }catch(err){ toast('Couldn’t read it: ' + (err.message || 'try again')); b.disabled = false; } };
     return;
   }
@@ -1289,6 +1284,91 @@ function renderEditor(id){
     }catch(err){ b.disabled = false; b.textContent = 'Save'; toast('Couldn’t save: ' + (err.message || 'try again')); }
   };
 }
+/* ---------- a video of the post (saved, or screen-recorded): the moments it shows, for Claude to read ----------
+   Everything happens on the phone: the video is sampled about once a second, a frame is kept whenever the picture changes
+   (a new scene, or new words on screen such as "📍 Giolitti"), and up to 24 kept frames are laid out four to a sheet, each
+   marked with its time. Claude reads the sheets like screenshots. The video itself is never uploaded. Words that are only
+   spoken aren't heard. */
+const VID_FRAMES = 24, VID_PER = 4;
+const isSheet = f => !!f && /^frames-\d+\.jpg$/.test(f.name || '');
+const mmss = t => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
+async function videoSheets(file, onp){
+  const url = URL.createObjectURL(file), v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.preload = 'auto'; v.src = url;
+  try{
+    await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = () => no(new Error('unsupported')); setTimeout(() => no(new Error('slow')), 20000); });
+    const dur = isFinite(v.duration) ? v.duration : 0, vw = v.videoWidth, vh = v.videoHeight;
+    if(!dur || !vw || !vh) throw new Error('unsupported');
+    const step = Math.max(1, dur / 90), times = []; for(let t = Math.min(0.4, dur / 2); t < dur; t += step) times.push(t);
+    const a = vw / vh, tw = Math.round(Math.sqrt(1.1e6 * a / VID_PER)), th = Math.round(tw / a);   /* each sheet ≈ 1.1 megapixels, what Claude reads at full detail */
+    const sm = document.createElement('canvas'); sm.width = 48; sm.height = Math.max(8, Math.round(48 / a)); const sx = sm.getContext('2d', { willReadFrequently: true });
+    const fr = document.createElement('canvas'); fr.width = tw; fr.height = th; const fx = fr.getContext('2d');
+    const seek = t => new Promise(ok => { let done = false; const fin = () => { if(done) return; done = true; v.removeEventListener('seeked', fin); ok(); }; v.addEventListener('seeked', fin); v.currentTime = t; setTimeout(fin, 4000); });
+    const kept = []; let last = null, lastT = -99;
+    for(const [i, t] of times.entries()){
+      await seek(t); onp && onp(Math.round(i / times.length * 90));
+      sx.drawImage(v, 0, 0, sm.width, sm.height); const px = sx.getImageData(0, 0, sm.width, sm.height).data, g = new Int32Array(px.length / 4);
+      for(let j = 0; j < g.length; j++) g[j] = px[j * 4] * 65536 + px[j * 4 + 1] * 256 + px[j * 4 + 2];   /* the colour, packed */
+      /* changed: the whole picture moved on, or a patch of it did (new words on screen), or six seconds have passed */
+      let changed = !last || t - lastT >= 6;
+      if(!changed){ let tot = 0; const B = 8, bw = Math.ceil(sm.width / B), bh = Math.ceil(sm.height / B), blk = new Float32Array(bw * bh), cnt = new Float32Array(bw * bh);
+        for(let y = 0; y < sm.height; y++) for(let x = 0; x < sm.width; x++){ const k = y * sm.width + x, c1 = g[k], c0 = last[k], d = (Math.abs((c1 >> 16) - (c0 >> 16)) + Math.abs((c1 >> 8 & 255) - (c0 >> 8 & 255)) + Math.abs((c1 & 255) - (c0 & 255))) / 3; tot += d; const b = Math.floor(y / B) * bw + Math.floor(x / B); blk[b] += d; cnt[b]++; }
+        changed = tot / g.length > 14 || blk.some((d, b) => d / cnt[b] > 40); }
+      if(!changed) continue;
+      last = g; lastT = t; fx.drawImage(v, 0, 0, tw, th);
+      kept.push({ t, blob: await new Promise(ok => fr.toBlob(ok, 'image/jpeg', 0.85)) });
+    }
+    let pick = kept.filter(k => k.blob);
+    if(pick.length > VID_FRAMES) pick = [...Array(VID_FRAMES)].map((_, i) => pick[Math.round(i * (pick.length - 1) / (VID_FRAMES - 1))]);
+    const files = [], gap = 6;
+    for(let s0 = 0; s0 < pick.length; s0 += VID_PER){
+      const part = pick.slice(s0, s0 + VID_PER), cols = part.length > 1 ? 2 : 1, rows = Math.ceil(part.length / cols);
+      const c = document.createElement('canvas'); c.width = cols * tw + (cols - 1) * gap; c.height = rows * th + (rows - 1) * gap; const x = c.getContext('2d');
+      x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+      for(const [i, k] of part.entries()){
+        const bmp = await createImageBitmap(k.blob), ox = (i % cols) * (tw + gap), oy = Math.floor(i / cols) * (th + gap);
+        x.drawImage(bmp, ox, oy, tw, th);
+        const lab = `${s0 + i + 1} · ${mmss(k.t)}`, fs = Math.max(14, Math.round(tw / 22)); x.font = `600 ${fs}px system-ui, sans-serif`;
+        const w = x.measureText(lab).width + fs; x.fillStyle = 'rgba(0,0,0,.72)'; x.fillRect(ox + 6, oy + 6, w, fs * 1.5); x.fillStyle = '#fff'; x.fillText(lab, ox + 6 + fs / 2, oy + 6 + fs * 1.1);
+      }
+      const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.84));
+      if(blob) files.push(new File([blob], `frames-${files.length + 1}.jpg`, { type: 'image/jpeg' }));
+    }
+    onp && onp(100);
+    return { files, frames: pick.length, dur };
+  } finally { URL.revokeObjectURL(url); v.removeAttribute('src'); try{ v.load(); }catch{} }
+}
+/* What Claude is told about the pictures: screenshots, and frames from the video */
+function attachLine(images){
+  const nv = images.filter(isSheet).length, ns = images.length - nv;
+  return [ns ? `Attached: ${ns} screenshot(s) of the post. Read any on-screen text, captions, location tags, signs and landmarks.` : '',
+    nv ? `Attached: ${nv} image(s) of frames from the video itself, in the order they appear. Each image holds up to ${VID_PER} frames (left to right, then top to bottom), each marked with its number and time in the video. Videos like this usually show each place's name on screen as it comes up (a title, a caption, a location pin like "📍 Giolitti", a sign, a menu or a storefront): read every one, and treat each place shown as one the video recommends. Words that were only spoken aren't included.` : ''].filter(Boolean).join('\n');
+}
+/* The "Add screenshots" and "Add the video" buttons, shared by the link form and the try-again screen */
+function wireMedia(box, store, go){
+  const sh = box.querySelector('[data-shots]'), vi = box.querySelector('[data-vid]'), list = box.querySelector('.shots'), msg = box.querySelector('[data-vidmsg]');
+  const draw = () => {
+    list.innerHTML = store.shots.map((f, i) => `<figure><img src="${URL.createObjectURL(f)}" alt="Screenshot ${i + 1}"><button type="button" data-sx="${i}" aria-label="Remove screenshot ${i + 1}">×</button></figure>`).join('')
+      + (store.vid ? `<figure class="vidfig"><img src="${URL.createObjectURL(store.vid.files[0])}" alt="Frames from your video"><span>🎬 ${store.vid.frames}</span><button type="button" data-vx aria-label="Remove the video">×</button></figure>` : '');
+    list.querySelectorAll('[data-sx]').forEach(b => b.onclick = () => { store.shots.splice(+b.dataset.sx, 1); draw(); });
+    const vx = list.querySelector('[data-vx]'); if(vx) vx.onclick = () => { store.vid = null; msg.textContent = ''; draw(); };
+  };
+  sh.onchange = e => { store.shots = [...store.shots, ...e.target.files].filter(f => /^image\//.test(f.type)).slice(0, 4); e.target.value = ''; draw(); };
+  vi.onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ''; if(!f) return;
+    if(!/^video\//.test(f.type) && !/\.(mp4|mov|m4v|webm|3gp)$/i.test(f.name)){ msg.textContent = 'That isn’t a video. Pick the saved reel or a screen recording.'; return; }
+    const label = vi.closest('label'), was = go && go.disabled; label.classList.add('busy'); if(go) go.disabled = true;
+    msg.textContent = 'Reading the video on this phone…';
+    try{
+      const r = await videoSheets(f, n => { msg.textContent = `Reading the video on this phone… ${n}%`; });
+      if(!r.files.length) throw new Error('empty');
+      store.vid = r; msg.textContent = `${r.frames} moment${r.frames === 1 ? '' : 's'} from your ${mmss(r.dur)} video, ready for Claude. Names only said out loud aren’t picked up: type them in the caption.`;
+    }catch(err){ store.vid = null; msg.textContent = 'This phone couldn’t play that video. Try a screen recording, or add screenshots instead.'; }
+    label.classList.remove('busy'); if(go) go.disabled = was; draw();
+  };
+  draw();
+}
+const mediaRow = () => `<div class="row"><label class="btn small"><input type="file" data-shots accept="image/*" multiple hidden>Add screenshots</label><label class="btn small"><input type="file" data-vid accept="video/*" hidden>🎬 Add the video</label><div class="shots"></div></div><p class="muted small" data-vidmsg aria-live="polite" style="margin:4px 0 0"></p>`;
 function importsLine(){ const i = window.NextStopWeb.imports(); return i.unlimited ? '' : i.left != null ? i.left + ' of ' + i.limit + ' free link imports left this week (one link counts once, however many places it has)' : ''; }
 
 /* ---------- trips ---------- */

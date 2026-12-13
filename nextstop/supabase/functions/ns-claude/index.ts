@@ -370,7 +370,7 @@ Deno.serve(async (req: Request) => {
 
   let prompt = String(body.prompt || "").slice(0, 60000);
   if (!prompt) return reply(400, { code: "invalid_argument", message: "Empty prompt" });
-  const images = (Array.isArray(body.images) ? body.images : []).slice(0, 4)
+  const images = (Array.isArray(body.images) ? body.images : []).slice(0, 10)   // up to 4 screenshots and 6 sheets of video frames
     .filter((i) => i && /^image\/(jpeg|png|gif|webp)$/.test(i.media_type) && typeof i.data === "string" && i.data.length < 4_000_000);
 
   { const over = await charge(); if (over) return over; }

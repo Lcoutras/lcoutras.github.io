@@ -260,6 +260,7 @@
 
   /* ---------- photos: resized on the device, stored in the database ---------- */
   const photoCache = new Map();
+  const asDataUrl = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
   async function shrink(blob){
     try{
       const bmp = await createImageBitmap(blob);
@@ -393,7 +394,7 @@
     : (Array.isArray(input) ? input.map(m => (m.role === 'assistant' ? 'Earlier answer: ' : '') + m.content).join('\n\n') : String(input || ''));
   async function toImages(list){
     const out = [];
-    for(const b of [].concat(list || []).slice(0, 4)){ try{ const du = await shrink(b); const m = du.match(/^data:([^;]+);base64,(.*)$/); if(m) out.push({ media_type: m[1], data: m[2] }); }catch{} }
+    for(const b of [].concat(list || []).slice(0, 10)){ try{ const du = /^frames-\d+\.jpg$/.test(b.name || '') ? await asDataUrl(b) : await shrink(b);   /* sheets of video frames are already sized for Claude */ const m = du.match(/^data:([^;]+);base64,(.*)$/); if(m) out.push({ media_type: m[1], data: m[2] }); }catch{} }
     return out;
   }
   const sample = async (input, opts = {}) => {
