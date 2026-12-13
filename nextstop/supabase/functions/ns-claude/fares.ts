@@ -80,10 +80,16 @@ export async function monthFares(o: string, d: string, nights: number, cur: stri
   }
   return out;
 }
+// The cheapest round trip leaving in month m (YYYY-MM): among the round trips Aviasales has seen that month, the cheapest
+// that stays within 3 nights of the trip's length, or else the cheapest of all. (grouped_prices with a trip-length filter
+// returns nothing for most routes, so this asks for round trips by departure month and picks here.)
+const stay = (f: Fare) => { const a = Date.parse(f.depart), b = Date.parse(f.ret); return isFinite(a) && isFinite(b) ? Math.round((b - a) / 864e5) : null; };
 export async function monthCheapest(o: string, d: string, m: string, nights: number, cur: string, st?: FareState): Promise<Fare | null> {
-  const got = await data("/aviasales/v3/grouped_prices", { origin: o, destination: d, group_by: "departure_at", departure_at: m,
-    min_trip_duration: Math.max(1, nights - 1), max_trip_duration: Math.min(30, nights + 1), currency: cur.toLowerCase() }, st);
-  return cheapest(rows(got).map(asFare));
+  const got = await data("/aviasales/v3/prices_for_dates", { origin: o, destination: d, departure_at: m,
+    one_way: false, sorting: "price", limit: 30, currency: cur.toLowerCase() }, st);
+  const all = rows(got).map(asFare).filter((f): f is Fare => !!f && f.depart.startsWith(m) && !!f.ret);
+  const near = all.filter(f => { const n = stay(f); return n != null && n > 0 && Math.abs(n - nights) <= 3; });
+  return cheapest(near.length ? near : all);
 }
 // The cheapest round trip for these dates (or months).
 export async function dateFare(o: string, d: string, depart: string, ret: string, cur: string, st?: FareState): Promise<Fare | null> {
