@@ -602,8 +602,8 @@ function renderImport(id){
   const dup = list.map(f => alreadySaved(f));
   const picked = state.pick[id] || (state.pick[id] = new Set(list.map((_, i) => i).filter(i => !dup[i])));
   state.pickTrip = state.pickTrip || {};
-  const w = canWrite(), trips = w ? openTrips() : [], dest = destFor(list);
-  if(!(id in state.pickTrip)){ const t = w && tripFor(list); state.pickTrip[id] = t ? t.id : ''; if(t) list.forEach((_, i) => { if(dup[i]) picked.add(i); }); }   /* a trip these places belong to: chosen for you, places you already have included */
+  const w = canWrite(), trips = w ? openTrips() : [], d0 = destFor(list), dest = trips.some(t => titleKey(t.destination || t.name) === titleKey(d0) || titleKey(t.name) === titleKey(d0)) ? '' : d0;   /* no new plan named like one you have */
+  if(!(id in state.pickTrip)) state.pickTrip[id] = '';   /* you pick the trip: nothing goes in one unless you choose it */
   if(state.pickTrip[id] && state.pickTrip[id] !== '_new' && !tripById(state.pickTrip[id])) state.pickTrip[id] = '';
   const toTrip = state.pickTrip[id], toName = toTrip === '_new' ? dest : (tripById(toTrip) || {}).name || '';
   view.innerHTML = back + `<div class="sechead"><div><h1>${list.length} place${list.length === 1 ? '' : 's'} found</h1><p class="muted" style="margin:4px 0 0">${esc(m.source || '')}${m.source ? ' · ' : ''}${src}</p></div></div>
@@ -650,15 +650,8 @@ const trips = () => state.trips;
 function inTrips(pid){ const out = []; for(const t of state.trips) for(const [iid, it] of Object.entries(t.items || {})) if(it && it.placeId === pid) out.push({ t, iid, it }); return out; }
 function itemsOf(t, day){ return Object.entries(t.items || {}).filter(([, it]) => it && (day === '' ? !dayKeys(t).includes(it.day) : it.day === day))
   .map(([iid, it]) => ({ iid, ...it })).sort((a, b) => (a.order || 0) - (b.order || 0)); }
-/* Saving from a link straight into a trip: the trips that can still take places, the one these places clearly belong to
-   (its destination names their town, or failing that their country, and no other trip does as well), and a name for a new plan */
+/* Saving from a link straight into a trip you choose: the trips that can still take places, and a name for a new plan */
 const openTrips = () => state.trips.filter(t => !isCancelled(t) && !(t.end && t.end < todayIso())).sort((a, b) => (isMaybe(a) - isMaybe(b)) || String(a.name || '').localeCompare(String(b.name || '')));
-function tripFor(list){
-  const has = (t, w) => w && (' ' + titleKey((t.destination || '') + ' ' + (t.name || '')) + ' ').includes(' ' + titleKey(w) + ' ');
-  const score = t => Math.max(0, ...list.map(f => has(t, f.city) ? 2 : has(t, f.country) ? 1 : 0));
-  const sc = openTrips().map(t => [t, score(t)]).filter(x => x[1] > 0), top = Math.max(0, ...sc.map(x => x[1])), best = sc.filter(x => x[1] === top);
-  return best.length === 1 ? best[0][0] : null;
-}
 function destFor(list){
   const n = new Map(); for(const f of list){ const k = [f.city, f.country].filter(Boolean).join(', ') || f.country || ''; if(k) n.set(k, (n.get(k) || 0) + 1); }
   const top = [...n].sort((a, b) => b[1] - a[1])[0]; return top ? niceDest(top[0]) : '';

@@ -1,5 +1,5 @@
-// Saving from a link straight into a trip: on the places-found screen, "Add to" picks a trip (the one the places clearly
-// belong to is chosen for you), places already in your ideas go in as they are (no copies), and you land on the trip.
+// Saving from a link straight into a trip: on the places-found screen you pick a trip under "Add to" (none is chosen for
+// you), places already in your ideas go in as they are (no copies), and you land on the trip.
 const { chromium } = require('playwright'); const { makeBackend, install } = require('./mock.js');
 const BASE = 'http://localhost:8765/nextstop/app/';
 const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if(!c) process.exitCode = 1; };
@@ -13,10 +13,12 @@ const live = (be, B, kind) => [...be.docs].filter(([k, d]) => k.startsWith(B + k
   const open = async be => { const ctx = await b.newContext({ viewport: { width: 390, height: 844 } }); await install(ctx, be, {}); const p = await ctx.newPage(); p.on('pageerror', e => errs.push(e.message)); return p; };
   const find = async p => { await p.goto(BASE + '#/add/link'); await p.locator('#lGo:enabled').waitFor({ timeout: 15000 }); await p.fill('#lUrl', 'https://maps.app.goo.gl/romefood'); await p.click('#lGo'); await p.locator('#saveSel').waitFor({ timeout: 20000 }); };
 
-  /* 1. A Rome trip exists and one place is already saved: the trip is chosen, everything is ticked, one tap */
+  /* 1. A Rome trip exists and one place is already saved: nothing is chosen for you; pick the trip and everything is ticked */
   let be = makeBackend(); let B = seed(be, { tR: { name: 'Rome, Italy', destination: 'Rome, Italy' }, tL: { name: 'Lisbon', destination: 'Lisbon' } }); let p = await open(be);
   await find(p);
-  ok(await p.inputValue('#toTrip') === 'tR', 'the trip these places belong to is chosen for you');
+  ok(await p.inputValue('#toTrip') === '' && await p.locator('#saveSel').innerText() === 'Save 2 places', 'no trip is chosen for you, even one that matches');
+  ok((await p.locator('#toTrip option').allInnerTexts()).join('|') === 'Just my ideas|Lisbon (planning)|Rome, Italy (planning)', 'your trips to pick from (no second Rome, Italy plan offered) · ' + (await p.locator('#toTrip option').allInnerTexts()).join('|'));
+  await p.selectOption('#toTrip', 'tR');
   ok(await p.locator('[data-pick]:checked').count() === 3, 'places already in your ideas are ticked too');
   ok(await p.locator('#saveSel').innerText() === 'Add 3 places to Rome, Italy', 'the button says where they go · ' + await p.locator('#saveSel').innerText());
   ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, 'fits a phone');
@@ -27,14 +29,14 @@ const live = (be, B, kind) => [...be.docs].filter(([k, d]) => k.startsWith(B + k
   ok(Object.keys(be.docs.get(B + 'trips/tL').data.items || {}).length === 0, 'the other trip is untouched');
 
   /* 2. The same link again: what's already in the trip isn't added twice */
-  await find(p); ok(await p.inputValue('#toTrip') === 'tR', 'chosen again');
+  await find(p); ok(await p.inputValue('#toTrip') === '', 'not chosen again by itself'); await p.selectOption('#toTrip', 'tR');
   await p.screenshot({ path: require('./paths').OUT + 'totrip.png' }); await p.click('#saveSel'); await p.locator('#toast', { hasText: 'already in Rome' }).waitFor({ timeout: 10000 });
   items = Object.values(be.docs.get(B + 'trips/tR').data.items || {}); ok(items.length === 3, 'nothing added twice · ' + await p.locator('#toast').innerText());
 
-  /* 3. No clear trip (two in Italy): nothing chosen, saving works as before; a new plan can be made from here */
+  /* 3. A new plan can be made from here */
   be = makeBackend(); B = seed(be, { tA: { name: 'Italy in May', destination: 'Italy' }, tB: { name: 'Italy with mum', destination: 'Italy' } }); p = await open(be);
   await find(p);
-  ok(await p.inputValue('#toTrip') === '' && await p.locator('#saveSel').innerText() === 'Save 2 places', 'two equally good trips: none chosen, the saved place unticked, as before');
+  ok(await p.inputValue('#toTrip') === '' && await p.locator('#saveSel').innerText() === 'Save 2 places', 'none chosen, the saved place unticked, as before');
   await p.selectOption('#toTrip', '_new');
   ok(await p.locator('#saveSel').innerText() === 'Add 3 places to Rome, Italy', 'a new plan named after the places, with the saved one ticked · ' + await p.locator('#saveSel').innerText());
   await p.click('#saveSel'); await p.waitForURL(/#\/t\//, { timeout: 15000 });
@@ -43,7 +45,7 @@ const live = (be, B, kind) => [...be.docs].filter(([k, d]) => k.startsWith(B + k
 
   /* 4. Just my ideas: the old way */
   be = makeBackend(); B = seed(be, { tR: { name: 'Rome, Italy', destination: 'Rome, Italy' } }); p = await open(be);
-  await find(p); await p.selectOption('#toTrip', ''); 
+  await find(p); await p.selectOption('#toTrip', 'tR'); await p.selectOption('#toTrip', '');
   ok(await p.locator('#saveSel').innerText() === 'Save 2 places', 'switching to Just my ideas unticks the place you already have (no copies)');
   await p.click('#saveSel'); await p.waitForURL(/#\/$/, { timeout: 15000 });
   ok(Object.keys(be.docs.get(B + 'trips/tR').data.items || {}).length === 0 && live(be, B, 'places').filter(([, d]) => d.data.title === 'Roscioli').length === 1, 'the trip is left alone, and still one Roscioli');
