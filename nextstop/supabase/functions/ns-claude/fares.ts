@@ -62,6 +62,18 @@ export function buyUrl(link: unknown): string {
   const u = new URL(link, BUY); const m = env("TRAVELPAYOUTS_MARKER"); if (/^\d{3,12}$/.test(m)) u.searchParams.set("marker", m);
   return u.href;
 }
+// A live search on aviasales.com for these dates (YYYY-MM-DD), one adult: works for any route, even one with no saved prices.
+// /search/TPA1502ROM22021 = from TPA on 15 Feb, to ROM, back 22 Feb, 1 passenger.
+export function searchUrl(o: string, d: string, depart: string, ret: string): string {
+  const dm = (x: string) => x.slice(8, 10) + x.slice(5, 7);
+  if (!/^[A-Z]{3}$/.test(o) || !/^[A-Z]{3}$/.test(d) || !/^\d{4}-\d{2}-\d{2}$/.test(depart) || !/^\d{4}-\d{2}-\d{2}$/.test(ret)) return "";
+  return buyUrl(`/search/${o}${dm(depart)}${d}${dm(ret)}1`);
+}
+// Dates for a search when the trip has none: the 15th, two months from now, for this many nights.
+export function someDates(nights: number): { depart: string; ret: string } {
+  const now = new Date(), a = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 2, 15)), b = new Date(a.getTime() + Math.max(1, nights) * 864e5);
+  return { depart: a.toISOString().slice(0, 10), ret: b.toISOString().slice(0, 10) };
+}
 type Raw = { price?: number; departure_at?: string; return_at?: string; link?: string; airline?: string; transfers?: number };
 const asFare = (r: Raw): Fare | null => r && typeof r.price === "number" && r.price > 0
   ? { price: Math.round(r.price), depart: String(r.departure_at || "").slice(0, 10), ret: String(r.return_at || "").slice(0, 10), url: buyUrl(r.link), airline: String(r.airline || ""), transfers: typeof r.transfers === "number" ? r.transfers : null } : null;

@@ -28,6 +28,9 @@ const seed = be => { const B = `books/${be.BOOK}/`, now = () => new Date().toISO
   await p.screenshot({ path: OUT + 'fare1-ask.png' });
   await p.fill('#fareFrom', 'Nowhere'); await p.click('#fareAsk button[type=submit]'); await p.locator('#fareErr:not([hidden])').waitFor();
   ok(/Couldn’t find an airport for “Nowhere”/.test(await p.locator('#fareErr').innerText()), 'an unknown city says so, in the card');
+  await p.fill('#fareFrom', 'Tampa'); await p.click('#fareAsk button[type=submit]'); await p.locator('#fareErr a').waitFor();
+  { const t = await p.locator('#fareErr').innerText(), h = await p.locator('#fareErr a').getAttribute('href');
+    ok(/no saved fares from Tampa to Lisbon/.test(t) && /flights are there/.test(t) && !/bigger airport/.test(t) && /aviasales\.com\/search\/TPA.*marker=/.test(h), 'a quiet route says the fares aren’t saved (not that there are no flights) and offers a live search · ' + t); }
   await p.fill('#fareFrom', 'Boston'); await p.click('#fareAsk button[type=submit]'); await p.locator('.farebars').waitFor();
   const F = be.calls.fares;
   ok(F.to[0] === 'Portugal' && F.to.includes('Lisbon') && F.nights === 5 && F.cur === 'USD' && !F.depart, 'asks for the destination, then its main towns, 5 nights, no dates · ' + F.to.join(', '));

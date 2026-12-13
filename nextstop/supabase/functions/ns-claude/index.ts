@@ -4,7 +4,7 @@
 import Anthropic from "npm:@anthropic-ai/sdk@1.8.0";
 import { gmapsText, isGmaps } from "./gmaps.ts";
 import { isViator, tourText, viatorCode, viatorOn, viatorProduct, viatorSearch, type Tour, type ViatorState } from "./viator.ts";
-import { faresOn, firstPlace, findPlace, monthFares, dateFare, type FareState } from "./fares.ts";
+import { faresOn, firstPlace, findPlace, monthFares, dateFare, searchUrl, someDates, type FareState } from "./fares.ts";
 
 const MODEL = "claude-sonnet-5-5";
 const PICK_MODEL = "claude-haiku-5-5"; // choosing a cover photo is a quick visual judgment
@@ -359,7 +359,9 @@ Deno.serve(async (req: Request) => {
     // A rejected token reads as "off", so the app hides prices rather than showing none.
     if (!months.length && !dates && st.fail === "auth") return ok200({ on: false });
     if (!months.length && !dates && st.fail) return reply(503, { code: "unavailable", message: "Flight prices didn't load. Try again in a minute." });
-    return ok200({ on: true, from, to, cur, nights, months, dates });
+    const sd = depart && ret ? { depart, ret } : someDates(nights);
+    const search = searchUrl(from.code, to.code, sd.depart, sd.ret);   // a live search, for routes Aviasales has no saved prices for
+    return ok200({ on: true, from, to, cur, nights, months, dates, search });
   }
   if (Array.isArray(body.photos)) { const over = await charge(); if (over) return over; }
   if (Array.isArray(body.photos)) return ok200({ photos: await findPhotos(body.photos.map(String), Deno.env.get("ANTHROPIC_API_KEY"), String(body.dish || "").slice(0, 120), String(body.place || "").slice(0, 200)) });

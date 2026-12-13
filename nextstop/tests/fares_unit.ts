@@ -34,6 +34,8 @@ ok(seen.some(s => /prices_for_dates.*one_way=false.*sorting=price/.test(s)), 'pr
 E.TRAVELPAYOUTS_MARKER = '';
 ok(F.buyUrl('/search/x') === 'https://www.aviasales.com/search/x' && F.buyUrl('https://evil.example/x') === '', 'no marker → plain link; only aviasales paths');
 (globalThis as any).fetch = async () => new Response('{}', { status: 401 });
+ok(F.searchUrl('TPA', 'ROM', '2027-02-15', '2027-02-22') .startsWith('https://www.aviasales.com/search/TPA1502ROM22021') && F.searchUrl('TPA', 'ROM', '', '') === '', 'a live search link for any route · ' + F.searchUrl('TPA', 'ROM', '2027-02-15', '2027-02-22'));
+{ const sd = F.someDates(7); ok(sd.depart.endsWith('-15') && (Date.parse(sd.ret) - Date.parse(sd.depart)) / 864e5 === 7 && sd.depart > new Date().toISOString().slice(0, 10), 'without trip dates, a search two months out for the trip length · ' + sd.depart + '→' + sd.ret); }
 const st: any = {}; await F.dateFare('BOS', 'LIS', '2027-05-01', '2027-05-08', 'USD', st); ok(st.fail === 'auth', 'a rejected token is reported as auth');
 const fs = await import('node:fs'); const here = new URL('.', import.meta.url).pathname;
 ok(fs.readFileSync(here + '../supabase/functions/ns-claude/fares.ts', 'utf8') === fs.readFileSync(here + '../supabase/functions/ns-fares/fares.ts', 'utf8'), 'ns-fares/fares.ts is the same as ns-claude/fares.ts');

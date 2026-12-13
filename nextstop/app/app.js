@@ -3130,7 +3130,7 @@ function fareBox(t){
   if(!F || !Array.isArray(F.months)) return `<section class="box farecard" id="farecard"><h3>✈️ Flight prices</h3>
     <p class="muted small" style="margin:2px 0 10px">Real round-trip fares to ${esc(t.destination || t.name || 'this trip')}: the cheapest month to go${D ? ' and the price for your dates' : ''}, and an alert if it drops.</p>
     ${w ? ask : '<p class="muted small" style="margin:0">Someone who can edit this book can look up flight prices.</p>'}
-    <p class="goerr" id="fareErr" role="alert" ${state.fareErr && state.fareErr.id === t.id ? '' : 'hidden'}>${state.fareErr && state.fareErr.id === t.id ? esc(state.fareErr.msg) : ''}</p></section>`;
+    ${fareErrHTML(t)}</section>`;
   const months = F.months.filter(x => x.m >= todayIso().slice(0, 7)), lo = months.slice().sort((a, b) => a.price - b.price)[0];
   const max = Math.max(...months.map(x => x.price), 1), pick = (state.fareMonth || {})[t.id] || (lo && lo.m);
   const W = state.fareWatch && state.fareWatch[t.id], watching = W && W.o;
@@ -3152,9 +3152,12 @@ function fareBox(t){
     <div class="row" style="margin-top:10px">${watchLine}</div>
     <p class="muted small" style="margin:10px 0 0">Prices from searches on Aviasales in the last couple of days; the link shows today’s price. Looked up ${esc(fmt(iso(new Date(F.at || Date.now())), { day: 'numeric', month: 'short' }))}${F.cur !== cur ? ` in ${esc(F.cur)}` : ''}. Next Stop may earn a small commission if you book.</p>
     ${w ? `<details class="fareagain"><summary>Change where you fly from</summary>${ask}</details>` : ''}
-    <p class="goerr" id="fareErr" role="alert" ${state.fareErr && state.fareErr.id === t.id ? '' : 'hidden'}>${state.fareErr && state.fareErr.id === t.id ? esc(state.fareErr.msg) : ''}</p></section>`;
+    ${fareErrHTML(t)}</section>`;
 }
-function fareErr(msg, t){ state.fareErr = msg && t ? { id: t.id, msg } : null; const e = $('#fareErr'); if(!e){ if(msg) toast(msg); return; } e.textContent = msg || ''; e.hidden = !msg; }
+/* A message under the flight-price form, with an optional link (a live search when there are no saved prices) */
+const fareErrInner = E => esc(E.msg) + (E.link ? ` <a href="${esc(E.link.href)}" target="_blank" rel="noopener sponsored">${esc(E.link.text)}</a>` : '');
+const fareErrHTML = t => { const E = state.fareErr && state.fareErr.id === t.id ? state.fareErr : null; return `<p class="goerr" id="fareErr" role="alert" ${E ? '' : 'hidden'}>${E ? fareErrInner(E) : ''}</p>`; };
+function fareErr(msg, t, link){ state.fareErr = msg && t ? { id: t.id, msg, link: link || null } : null; const e = $('#fareErr'); if(!e){ if(msg) toast(msg); return; } e.innerHTML = state.fareErr ? fareErrInner(state.fareErr) : ''; e.hidden = !msg; }
 async function lookFares(t, from){
   const api = faresApi(); if(!api) return;
   fareErr('');
@@ -3167,7 +3170,9 @@ async function lookFares(t, from){
   state.fareBusy = null;
   if(!out || out.on === false){ state.faresOn = false; render(); toast('Flight prices aren’t available right now'); return; }
   if(out.error){ render(); fareErr(out.error === 'from' ? `Couldn’t find an airport for “${from}”. Try the nearest big city, or its airport code.` : out.error === 'same' ? 'That’s where the trip is. Enter the city you’d fly from.' : `Couldn’t find an airport for ${t.destination || 'this trip'}. Add the trip’s main city to its destination (Edit trip) and try again.`, t); return; }
-  if(!(out.months || []).length && !out.dates){ render(); fareErr(`No recent prices from ${out.from.name} to ${out.to.name}. Try a bigger airport nearby.`, t); return; }
+  if(!(out.months || []).length && !out.dates){ render();   /* Aviasales keeps only fares people searched lately: a quiet route has none, though its flights exist */
+    fareErr(`Aviasales has no saved fares from ${out.from.name} to ${out.to.name} yet. It only keeps prices people searched in the last few days, so smaller airports often have none, but the flights are there.`, t,
+      /^https:\/\/www\.aviasales\.com\//.test(out.search || '') ? { href: out.search, text: `Search ${out.from.name} → ${out.to.name} live ›` } : null); return; }
   const fares = { from: out.from, to: out.to, cur: out.cur, nights: out.nights, at: Date.now(), months: (out.months || []).slice(0, 12), dates: out.dates ? { ...out.dates, depart: D ? D.depart : out.dates.depart } : null };
   try{ await bdoc('trips/' + t.id).update({ fares }); toast(out.months.length ? 'Flight prices are in' : 'Price for your dates is in'); }
   catch{ fareErr('Couldn’t save the prices. Check your connection and try again.', t); }

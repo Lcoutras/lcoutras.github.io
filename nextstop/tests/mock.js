@@ -120,6 +120,7 @@ function makeBackend(opts = {}) {
       if (opts.faresOff) return [200, { on: false }];
       if (!body.fares.from) return [200, { on: true }];
       if (/nowhere/i.test(body.fares.from)) return [200, { on: true, error: 'from' }];
+      if (/tampa/i.test(body.fares.from)) return [200, { on: true, from: { code: 'TPA', name: 'Tampa', country: 'United States' }, to: { code: 'LIS', name: 'Lisbon', country: 'Portugal' }, cur: 'USD', nights: 5, months: [], dates: null, search: 'https://www.aviasales.com/search/TPA1502LIS20021?marker=123456' }];
       calls.fares = body.fares;
       const now = new Date(), months = [...Array(12)].map((_, i) => { const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + i, 1)), m = d.toISOString().slice(0, 7);
         return { m, price: [620, 540, 498, 455, 470, 560, 690, 720, 610, 520, 480, 590][d.getUTCMonth()], depart: m + '-08', ret: m + '-15', url: 'https://www.aviasales.com/search/BOS0801LIS1501?marker=123456', transfers: 1 }; });
