@@ -601,6 +601,11 @@ function renderImport(id){
   const list = m.places || [];
   const dup = list.map(f => alreadySaved(f));
   const picked = state.pick[id] || (state.pick[id] = new Set(list.map((_, i) => i).filter(i => !dup[i])));
+  state.pickTrip = state.pickTrip || {};
+  const w = canWrite(), trips = w ? openTrips() : [], dest = destFor(list);
+  if(!(id in state.pickTrip)){ const t = w && tripFor(list); state.pickTrip[id] = t ? t.id : ''; if(t) list.forEach((_, i) => { if(dup[i]) picked.add(i); }); }   /* a trip these places belong to: chosen for you, places you already have included */
+  if(state.pickTrip[id] && state.pickTrip[id] !== '_new' && !tripById(state.pickTrip[id])) state.pickTrip[id] = '';
+  const toTrip = state.pickTrip[id], toName = toTrip === '_new' ? dest : (tripById(toTrip) || {}).name || '';
   view.innerHTML = back + `<div class="sechead"><div><h1>${list.length} place${list.length === 1 ? '' : 's'} found</h1><p class="muted" style="margin:4px 0 0">${esc(m.source || '')}${m.source ? ' · ' : ''}${src}</p></div></div>
     <div class="row" style="margin:12px 0"><button class="btn small" type="button" id="all">Select all</button><button class="btn small" type="button" id="none">Select none</button><span class="muted small" style="margin-left:auto">Untick anything you don’t want.</span></div>
     ${byCountryRegion(list).map(C => `<section class="cgroup"><label class="chead pickall"><input type="checkbox" data-group="${C.regions.flatMap(R => R.items.map(x => x.i)).join(',')}" aria-label="Select all in ${esc(C.name)}">${flagOf(C.name)}${esc(C.name)} <small>${C.n} place${C.n === 1 ? '' : 's'}</small></label>
@@ -609,9 +614,15 @@ function renderImport(id){
       <span class="mini">${coverHTML(f)}</span>
       <span class="ft"><b>${esc(f.title)}</b><small>${esc([kindOf(f), f.city && titleKey(f.city) !== titleKey(R.name) ? f.city : '', f.cost, f.duration].filter(Boolean).join(' · '))}</small>${f.summary ? `<span>${esc(f.summary)}</span>` : ''}${dup[i] ? `<em>Already in your ideas</em>` : ''}${f.bookAhead ? '<em class="warn">Book ahead</em>' : ''}</span></label></li>`).join('')}</ul>`).join('')}</section>`).join('')}
     ${m.query && !m.url ? `<div class="findmore"><button class="btn" type="button" id="more" ${findingMore.has(id) ? 'disabled' : ''}>${findingMore.has(id) ? '<span class="spin"></span> Finding more…' : '＋ Find more places'}</button><span class="muted small">Searches again for places that aren’t in this list. Same import, no extra charge.</span></div>` : ''}
-    <div class="savebar"><button class="btn primary" type="button" id="saveSel"></button><button class="btn ghost danger" type="button" id="drop">Discard all</button></div>`;
+    <div class="savebar">${w ? `<label class="tripto"><span>Add to</span><select class="inp" id="toTrip" aria-label="Add the places to">
+      <option value="">Just my ideas</option>${trips.map(t => `<option value="${esc(t.id)}"${t.id === toTrip ? ' selected' : ''}>${esc(t.name || t.destination || 'A trip')}${isMaybe(t) ? ' (planning)' : ''}</option>`).join('')}${dest ? `<option value="_new"${toTrip === '_new' ? ' selected' : ''}>＋ New plan: ${esc(dest)}</option>` : ''}</select></label>` : ''}<button class="btn primary" type="button" id="saveSel"></button><button class="btn ghost danger" type="button" id="drop">Discard all</button></div>`;
   const mb = $('#more'); if(mb) mb.onclick = () => findMore(id);
-  const label = () => { const n = picked.size; const b = $('#saveSel'); b.textContent = n ? 'Save ' + n + ' place' + (n === 1 ? '' : 's') : 'Pick places to save'; b.disabled = !n; };
+  const label = () => { const n = picked.size, b = $('#saveSel'), pl = n + ' place' + (n === 1 ? '' : 's');
+    b.textContent = !n ? 'Pick places to save' : toTrip ? `Add ${pl} to ${toName}` : 'Save ' + pl; b.disabled = !n; };
+  const tt = $('#toTrip'); if(tt) tt.onchange = () => { const was = state.pickTrip[id]; state.pickTrip[id] = tt.value;
+    if(tt.value && !was) list.forEach((_, i) => { if(dup[i]) picked.add(i); });   /* adding to a trip: the places you already have go in too */
+    if(!tt.value && was) list.forEach((_, i) => { if(dup[i]) picked.delete(i); });   /* just saving: they're saved already, so no copies */
+    render(); };
   const groupState = () => $$('[data-group]').forEach(g => { const ix = g.dataset.group.split(',').map(Number); const n = ix.filter(i => picked.has(i)).length; g.checked = n === ix.length; g.indeterminate = n > 0 && n < ix.length; });
   label(); groupState();
   $$('[data-pick]').forEach(c => c.onchange = () => { const i = +c.dataset.pick; if(c.checked) picked.add(i); else picked.delete(i); c.closest('label').classList.toggle('on', c.checked); label(); groupState(); });
@@ -620,7 +631,18 @@ function renderImport(id){
   $('#all').onclick = () => { list.forEach((_, i) => picked.add(i)); render(); };
   $('#none').onclick = () => { picked.clear(); render(); };
   $('#saveSel').onclick = async () => { const b = $('#saveSel'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Saving…';
-    try{ const ids = await saveFromImport(m, [...picked].sort((a, b) => a - b)); delete state.pick[id]; toast('Saved ' + ids.length + ' place' + (ids.length === 1 ? '' : 's') + '. Finding photos…'); location.hash = '#/'; }
+    try{ const order = [...picked].sort((a, b) => a - b);
+      if(!toTrip){ const ids = await saveFromImport(m, order); delete state.pick[id]; delete state.pickTrip[id]; toast('Saved ' + ids.length + ' place' + (ids.length === 1 ? '' : 's') + '. Finding photos…'); location.hash = '#/'; return; }
+      /* into a trip: new places are saved, ones already in your ideas are used as they are (no copies), then all go in the trip */
+      const ids = await saveFromImport(m, order.filter(i => !dup[i])), reuse = order.filter(i => dup[i]).map(i => dup[i].id);
+      const pids = [...new Set([...ids, ...reuse])].filter(Boolean);
+      let tid = toTrip, had = 0;
+      if(tid === '_new'){ tid = newId('t'); const items = {}; pids.forEach((pid, k) => { items[newId('i')] = { day: '', order: k, placeId: pid, time: '' }; });
+        await bdoc('trips/' + tid).set({ name: dest, destination: dest, start: '', end: '', nDays: 0, items, packing: {}, notes: '', maybe: true, addedBy: state.me, createdAt: Date.now() }); }
+      else { const t = tripById(tid), inT = new Set(Object.values((t && t.items) || {}).map(it => it && it.placeId)); const add = pids.filter(pid => !inT.has(pid)); had = pids.length - add.length; await addManyToTrip(tid, add, ''); }
+      delete state.pick[id]; delete state.pickTrip[id];
+      const added = pids.length - had, pl = n => n + ' place' + (n === 1 ? '' : 's');
+      toast(!added ? `${had === 1 ? 'It’s' : 'They’re all'} already in ${toName}` : `Added ${pl(added)} to ${toName}${had ? ` (${had} already there)` : ''}`); location.hash = '#/t/' + tid; }
     catch(err){ toast('Couldn’t save: ' + (err.message || 'try again')); label(); } };
   $('#drop').onclick = async () => { if(!confirm('Discard everything found in this link?')) return; await bdoc('imports/' + id).delete().catch(() => {}); location.hash = '#/'; };
 }
@@ -628,6 +650,19 @@ const trips = () => state.trips;
 function inTrips(pid){ const out = []; for(const t of state.trips) for(const [iid, it] of Object.entries(t.items || {})) if(it && it.placeId === pid) out.push({ t, iid, it }); return out; }
 function itemsOf(t, day){ return Object.entries(t.items || {}).filter(([, it]) => it && (day === '' ? !dayKeys(t).includes(it.day) : it.day === day))
   .map(([iid, it]) => ({ iid, ...it })).sort((a, b) => (a.order || 0) - (b.order || 0)); }
+/* Saving from a link straight into a trip: the trips that can still take places, the one these places clearly belong to
+   (its destination names their town, or failing that their country, and no other trip does as well), and a name for a new plan */
+const openTrips = () => state.trips.filter(t => !isCancelled(t) && !(t.end && t.end < todayIso())).sort((a, b) => (isMaybe(a) - isMaybe(b)) || String(a.name || '').localeCompare(String(b.name || '')));
+function tripFor(list){
+  const has = (t, w) => w && (' ' + titleKey((t.destination || '') + ' ' + (t.name || '')) + ' ').includes(' ' + titleKey(w) + ' ');
+  const score = t => Math.max(0, ...list.map(f => has(t, f.city) ? 2 : has(t, f.country) ? 1 : 0));
+  const sc = openTrips().map(t => [t, score(t)]).filter(x => x[1] > 0), top = Math.max(0, ...sc.map(x => x[1])), best = sc.filter(x => x[1] === top);
+  return best.length === 1 ? best[0][0] : null;
+}
+function destFor(list){
+  const n = new Map(); for(const f of list){ const k = [f.city, f.country].filter(Boolean).join(', ') || f.country || ''; if(k) n.set(k, (n.get(k) || 0) + 1); }
+  const top = [...n].sort((a, b) => b[1] - a[1])[0]; return top ? niceDest(top[0]) : '';
+}
 async function addToTrip(tid, pid, day, extra){
   const t = tripById(tid); if(!t) return;
   const list = itemsOf(t, day || '');

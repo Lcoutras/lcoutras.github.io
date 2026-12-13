@@ -308,6 +308,10 @@ html.dragmode,html.dragmode *{cursor:grabbing!important;-webkit-user-select:none
 .found em{font-style:normal;font-size:.78rem;font-weight:600;color:var(--muted);background:var(--sunk);border-radius:99px;padding:1px 8px;justify-self:start}
 .found em.warn{color:var(--accent)}
 .savebar{position:sticky;bottom:calc(76px + env(safe-area-inset-bottom,0px));display:flex;gap:10px;justify-content:center;padding:12px;margin-top:18px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(6px);border-radius:14px}
+.savebar{flex-wrap:wrap;align-items:center}
+.savebar .tripto{display:flex;align-items:center;gap:8px;flex:1 1 100%;font-size:.9rem;color:var(--muted)}
+.savebar .tripto select{flex:1;min-width:0}
+@media (min-width:700px){.savebar .tripto{flex:0 1 auto}.savebar .tripto select{max-width:260px}}
 @media (min-width:961px){.savebar{bottom:12px}}
 /* Phones: two cards a row, so a whole region fits on a screen */
 @media (max-width:520px){

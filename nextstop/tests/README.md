@@ -28,3 +28,4 @@ take go to a temporary folder (`nextstop-tests` in your system's temp directory)
 | fares | flight prices on Costs: cheapest month, price for the dates, booking links with the partner marker, watching a price, hidden without the key |
 | fares_srv | the server's flight-price code (`ns-claude/fares.ts`) against a fake Travelpayouts, and that `ns-fares` has the same copy |
 | video | “Add the video”: frames sampled on the phone, laid out four to a sheet, sent to Claude in place of the video; bad files, removing it, the try-again screen |
+| totrip | “Add to” on the places-found screen: the matching trip chosen for you, saved places added without copies, a new plan, or just your ideas |
