@@ -905,7 +905,19 @@ const canonList = a => { const out=[]; for(const x of (a||[])){ const c = canonL
 const isRegionTag = t => groupOf(t)==='Region';
 const nonRegion = tags => canonList(tags).filter(t => !isRegionTag(t));
 const withRegion = (tags, reg) => reg ? [...tags.filter(t => !isRegionTag(t)), reg] : tags.filter(t => !isRegionTag(t));
-const regionSelectHTML = (cur, id) => `<select id="${id}" aria-label="Region"><option value="">Not set</option>${LABEL_GROUPS.Region.map(o=>`<option${o===cur?' selected':''}>${esc(o)}</option>`).join('')}</select>`;
+/* Region is its own field (r.region) so it can be any name you type; older recipes keep it as a tag, which is still read */
+const customRegions = cur => { const out = new Set(); for(const r of (state.recipes || [])){ const g = r.region; if(g && !LABEL_GROUPS.Region.includes(g)) out.add(g); } if(cur && !LABEL_GROUPS.Region.includes(cur)) out.add(cur); return [...out].sort((a,b)=>a.localeCompare(b)); };
+const regionSelectHTML = (cur, id) => `<select id="${id}" aria-label="Region"><option value="">Not set</option>${LABEL_GROUPS.Region.map(o=>`<option${o===cur?' selected':''}>${esc(o)}</option>`).join('')}${customRegions(cur).map(o=>`<option${o===cur?' selected':''}>${esc(o)}</option>`).join('')}<option value="__new__">＋ Add your own region…</option></select>`;
+/* what the person picked in a region menu: a name, '' for none, or null if they backed out of "Add your own" */
+function readRegionChoice(sel, prev){
+  if(sel.value !== '__new__') return sel.value;
+  const v = (window.prompt('Name this region or country (for example: Egypt, Peru, Hawaii)', '') || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  if(!v){ sel.value = prev || ''; return null; }
+  const known = [...LABEL_GROUPS.Region, ...customRegions('')].find(x => x.toLowerCase() === v.toLowerCase());
+  const name = known || v.replace(/(^|[\s-])([a-z])/g, (m, a, b) => a + b.toUpperCase());
+  if(![...sel.options].some(o => o.value === name)){ const o = document.createElement('option'); o.textContent = name; sel.insertBefore(o, sel.querySelector('[value="__new__"]')); }
+  sel.value = name; return name;
+}
 function labelPicker(host, selected, onChange){
   if(!host) return; let hi = 0;
   host.innerHTML = `<div class="lp"><div class="lp-box"><span class="lp-chips"></span><input class="lp-in" id="${host.id}-in" placeholder="Add a category…" autocomplete="off" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-label="Add a category"></div><ul class="lp-menu" role="listbox" hidden></ul></div>`;
@@ -1565,7 +1577,7 @@ document.addEventListener('click', e => { const b = e.target.closest && e.target
 /* ---------- home: "What are you in the mood for?" ----------
    A tile for every cuisine you have recipes in; tap one to see them. */
 const MOOD_COLORS = ['#c96b4a','#4a7fc9','#5f9f6a','#b8873b','#8a5fb0','#3f9aa6','#b05a78','#7a8f3a','#c0793a','#5a6fc0'];
-const regionOf = r => canonList(r.tags).find(t => groupOf(t) === 'Region') || '';
+const regionOf = r => r.region || canonList(r.tags).find(t => groupOf(t) === 'Region') || '';
 function regionTiles(all){
   const by = new Map();
   for(const r of all){ const g = (regionOf(r) === 'Misc' ? '' : regionOf(r)) || '__none__'; if(!by.has(g)) by.set(g, []); by.get(g).push(r); }
@@ -1826,9 +1838,9 @@ function renderDetail(id){
   bindPasteBox($('#detailPaste'), setPhoto);
   const ce = $('#catsEdit'); if(ce) ce.onclick = () => { catsOpen = true; renderDetail(id); const i = $('#detailCats-in'); if(i) i.focus(); };
   const cd = $('#catsDone'); if(cd) cd.onclick = () => { catsOpen = false; renderDetail(id); };
-  const rs = $('#regionSel'); if(rs) rs.onchange = async () => { try{ await bdoc('recipes/'+id).update({ tags: withRegion(canonList(r.tags), rs.value) }); toast(rs.value ? 'Region: '+rs.value : 'Region cleared'); }catch(e){ toast('Couldn’t save the region ('+(e.code||'error')+')'); } };
+  const rs = $('#regionSel'); if(rs){ const prevRegion = regionOf(r); rs.onchange = async () => { const v = readRegionChoice(rs, prevRegion); if(v === null) return; try{ await bdoc('recipes/'+id).update({ tags: nonRegion(r.tags), region: v }); toast(v ? 'Region: '+v : 'Region cleared'); }catch(e){ toast('Couldn’t save the region ('+(e.code||'error')+')'); } }; }
   if($('#detailCats')) labelPicker($('#detailCats'), nonRegion(r.tags), list => { clearTimeout(catsTimer);
-    catsTimer = setTimeout(async () => { try{ await bdoc('recipes/'+id).update({ tags: withRegion(list, regionOf(r)) }); }catch(e){ toast('Couldn’t save categories ('+(e.code||'error')+')'); } }, 400); });
+    catsTimer = setTimeout(async () => { try{ await bdoc('recipes/'+id).update({ tags: nonRegion(list), region: regionOf(r) }); }catch(e){ toast('Couldn’t save categories ('+(e.code||'error')+')'); } }, 400); });
   const ok = $('#okBtn'); if(ok) ok.onclick = async () => { ok.disabled = true; try{ await bdoc('recipes/'+id).update({ needsReview:false }); }catch{ ok.disabled=false; } };
   const en = $('#estN'); if(en) en.onclick = () => estimateNutrition(r, en);
   const del = $('#del');
@@ -1933,7 +1945,7 @@ function filterState(all){
   state.facets = state.facets || {}; state.extra = state.extra || {};
   const q = state.q, week = state.weekOnly ? thisWeekIds() : null, x = state.extra;
   const mins = r => (Number(r.prepMinutes)||0) + (Number(r.cookMinutes)||0);
-  return all.filter(r => FACETS.every(g => !state.facets[g] || (state.facets[g] === '__none__' ? !canonList(r.tags).some(t => groupOf(t) === g && t !== 'Misc') : canonList(r.tags).includes(state.facets[g]))) && (!state.tag || canonList(r.tags).includes(state.tag)) && (!state.book || (r.cookbooks||[]).includes(state.book)) && (!state.mine || r.addedBy===state.me) && (!week || week.has(r.id)) &&
+  return all.filter(r => FACETS.every(g => !state.facets[g] || (g === 'Region' ? (state.facets[g] === '__none__' ? (!regionOf(r) || regionOf(r) === 'Misc') : regionOf(r) === state.facets[g]) : (state.facets[g] === '__none__' ? !canonList(r.tags).some(t => groupOf(t) === g) : canonList(r.tags).includes(state.facets[g])))) && (!state.tag || canonList(r.tags).includes(state.tag)) && (!state.book || (r.cookbooks||[]).includes(state.book)) && (!state.mine || r.addedBy===state.me) && (!week || week.has(r.id)) &&
     (!x.protein || (x.protein === 'forward' ? proteinInfo(r).tier === 'forward' : proteinInfo(r).g >= Number(x.protein))) &&
     (!x.time || (x.time==='u30' ? mins(r) && mins(r) < 30 : x.time==='30-45' ? mins(r) >= 30 && mins(r) <= 45 : mins(r) > 45)) &&
     (!x.status || (x.status==='cooked' ? r.cooked : !r.cooked)) && (!(x.who && x.who.length) || x.who.includes(r.addedBy)) &&
@@ -1985,7 +1997,7 @@ function cardHTML(r, planMode){
   const t = (Number(r.prepMinutes)||0)+(Number(r.cookMinutes)||0);
   const ts = canonList(r.tags); const pick = g => ts.find(x => groupOf(x)===g);
   const pi = proteinInfo(r);
-  const tags = [pick('Region'), pick('Diet') || pick('Course'), pick('Style')].filter(Boolean).slice(0, 3);
+  const tags = [regionOf(r), pick('Diet') || pick('Course'), pick('Style')].filter(Boolean).slice(0, 3);
   const src = r.author || r.platform || (safeUrl(normUrl(r.sourceUrl)) ? (() => { try{ return new URL(normUrl(r.sourceUrl)).hostname.replace(/^www\./,''); }catch{ return ''; } })() : '') || (r.addedBy ? 'Family recipe' : '');
   const by = r.addedBy ? (isNew(r) ? '<b>NEW</b> · added by ' : 'Added by ') + esc(who(r.addedBy)) : '';
   return `<article class="card${isFeatured(r)?' featured':''}" data-id="${esc(r.id)}" ${planMode && state.canWrite ? 'draggable="true"' : ''} tabindex="0" role="button" aria-label="Open ${esc(r.title||'recipe')}">
@@ -2281,7 +2293,7 @@ function findReuse(url, exceptId){
   return (state.recipes || []).filter(r => r.id !== exceptId && !fillBusy(r) && r.fillStatus !== 'failed' && (r.ingredients||[]).length && linkKey(r.sourceUrl) === k)
     .sort((a, b) => (b.updatedAt||0) - (a.updatedAt||0))[0] || null;
 }
-const reuseFields = r => { const f = { ingredients: r.ingredients||[], steps: r.steps||[], tags: r.tags||[], notes: r.notes||'', inferred: !!r.inferred, basedOn: r.basedOn||[], nutrition: r.nutrition||null };
+const reuseFields = r => { const f = { ingredients: r.ingredients||[], steps: r.steps||[], tags: r.tags||[], region: r.region||'', notes: r.notes||'', inferred: !!r.inferred, basedOn: r.basedOn||[], nutrition: r.nutrition||null };
   for(const k of ['servings','prepMinutes','cookMinutes','author']) if(r[k]) f[k] = r[k];
   if(r.photoId){ f.photoId = r.photoId; f.photoCredit = r.photoCredit || ''; f.photoFit = r.photoFit || null; f.photoPos = r.photoPos || null; }
   return f; };
@@ -2373,7 +2385,7 @@ async function fillLater(id, seed){
   try{
     const researchOnly = !!r0.researchOnly;
     const hit = !cap.trim() && !researchOnly ? findReuse(url, id) : null;
-    if(hit){ const f = reuseFields(hit); delete f.author; await up({ ...f, notes: f.notes, fillStatus: 'done', fillError: '', reusedFrom: hit.title || '' }); filling.delete(id); return; }
+    if(hit){ const f = reuseFields(hit); delete f.author; if(!f.region) delete f.region; await up({ ...f, notes: f.notes, fillStatus: 'done', fillError: '', reusedFrom: hit.title || '' }); filling.delete(id); return; }
     await up({ fillStatus: 'working', fillClaim: Date.now(), fillError: '' });
     const imp = newImportId();
     const full = askClaude(recipePrompt(url, cap, 0, 0, dish), [], imp, !cap.trim() ? url : ''); full.catch(() => {});
@@ -2848,8 +2860,8 @@ function renderEditor(id){
 
   bindPasteBox($('#editPaste'), f => { photoFile = f; d.photoPos = null; d.photoFit = null; d._crop = null; d._cropDirty = false; d.photoCredit = ''; drawPreview(); if($('#shots')) showShots(); toast('Photo added. It saves with the recipe.'); });
   const gi = $('#gImg'); if(gi) form.addEventListener('input', e => { if(e.target.id==='f-title' || e.target.id==='f-dish') gi.href = googleImg(e.target.value); });
-  d.tags = canonList(d.tags); let edReg = regionOf(d); labelPicker($('#editCats'), nonRegion(d.tags), list => { d.tags = withRegion(list, edReg); });
-  const er = $('#editRegion'); if(er) er.onchange = () => { edReg = er.value; d.tags = withRegion(d.tags, edReg); };
+  d.region = regionOf(d); d.tags = nonRegion(d.tags); labelPicker($('#editCats'), d.tags.slice(), list => { d.tags = nonRegion(list); });
+  const er = $('#editRegion'); if(er){ let prevEd = d.region; er.onchange = () => { const v = readRegionChoice(er, prevEd); if(v === null) return; d.region = v; prevEd = v; }; }
   const fp = $('#findPhoto'); if(fp) fp.onclick = async () => { sync(); fp.disabled = true; fp.textContent = 'Looking…';
     try{ const list = await window.RecipeBoxWeb.findPhotos(photoPages(d), d.title || d._dish); d._photoPicks = list;
       if(!list.length) toast('No photo found on those pages. Try Find a photo on Google.');
@@ -2913,7 +2925,7 @@ function renderEditor(id){
       if(dups.length){ msg.innerHTML = dupHTML(dups, true, 'Get it again anyway'); msg.querySelector('[data-dupgo]').onclick = () => { d._allowDup = true; d._dupOk = true; msg.innerHTML = ''; readBtn.click(); }; return; } }
     const hit = !d._noReuse && !shots.length && !(d._caption||'').trim() ? findReuse(d.sourceUrl) : null;
     if(hit){ const f = reuseFields(hit);
-      d._filled = true; d.title = d._dish || d.title || hit.title; Object.assign(d, { ingredients: f.ingredients.slice(), steps: f.steps.slice(), tags: f.tags.slice(), notes: f.notes, inferred: f.inferred, basedOn: f.basedOn.slice(), nutrition: f.nutrition });
+      d._filled = true; d.title = d._dish || d.title || hit.title; Object.assign(d, { ingredients: f.ingredients.slice(), steps: f.steps.slice(), tags: f.tags.slice(), ...(f.region ? { region: f.region } : {}), notes: f.notes, inferred: f.inferred, basedOn: f.basedOn.slice(), nutrition: f.nutrition });
       for(const k of ['servings','prepMinutes','cookMinutes','author']) if(f[k]) d[k] = f[k];
       if(f.photoId && !photoFile && !d.photoId){ d.photoId = f.photoId; d.photoCredit = f.photoCredit; d.photoFit = f.photoFit; d.photoPos = f.photoPos; }
       d._readMsg = '<span class="msg">Already looked up: reused the details from “'+esc(hit.title||'this recipe')+'”, saved earlier from the same link. <button class="btn small" type="button" id="lookFresh">Look it up again</button></span>';
@@ -2974,7 +2986,7 @@ function renderEditor(id){
       const srcUrl = normUrl(d.sourceUrl);
       const body = { title:d.title, sourceUrl:srcUrl, platform: platform(srcUrl), author:d.author,
         servings:num(d.servings), prepMinutes:num(d.prepMinutes), cookMinutes:num(d.cookMinutes),
-        ingredients:d.ingredients, steps:d.steps, tags:d.tags, cookbooks:d.cookbooks, notes:d.notes, photoId, photoPos: d.photoPos || null, photoFit: d.photoFit === 'whole' ? 'whole' : null, photoCredit: d.photoCredit || '', basedOn: d.basedOn || [], nutrition: nu, needsReview: false, inferred: !!d.inferred,
+        ingredients:d.ingredients, steps:d.steps, tags:nonRegion(d.tags), region: d.region || regionOf(d) || '', cookbooks:d.cookbooks, notes:d.notes, photoId, photoPos: d.photoPos || null, photoFit: d.photoFit === 'whole' ? 'whole' : null, photoCredit: d.photoCredit || '', basedOn: d.basedOn || [], nutrition: nu, needsReview: false, inferred: !!d.inferred,
         addedBy: existing ? (existing.addedBy||state.me||'') : (state.me||''), createdAt: existing ? (existing.createdAt||Date.now()) : Date.now(), updatedAt: Date.now() };
       if(existing){ for(const k of ['favorite','cooked']) if(existing[k] != null) body[k] = existing[k]; }
       const rid = id || newId('r');
