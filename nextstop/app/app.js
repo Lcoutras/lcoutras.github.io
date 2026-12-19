@@ -1523,9 +1523,12 @@ function foldTabs(html){
   const tabs = html.match(/<a [^>]*>[\s\S]*?<\/a>/g) || [];
   if(tabs.length <= 4) return html;
   const main = /\/(go|costs)"|href="#\/t\/[^/"]+"/, cur = a => /aria-current/.test(a);
-  const keep = tabs.filter(a => main.test(a)), rest = tabs.filter(a => !keep.includes(a)), on = rest.find(cur);
+  let keep = tabs.filter(a => main.test(a)); const rest = tabs.filter(a => !keep.includes(a)), on = rest.find(cur);
   const dot = rest.some(a => /newdot/.test(a)) ? '<span class="newdot" title="Something new"></span>' : '';
   const label = on ? on.replace(/<[^>]+>/g, '').trim() : 'More';   /* on Packing, Map or Journal the button says where you are */
+  const text = a => a.replace(/<[^>]+>/g, '').trim();
+  /* on a phone the four must fit on one line: a long Costs total gives way first */
+  if(keep.map(text).join('').length + label.length > 34) keep = keep.map(a => /\/costs"/.test(a) ? a.replace(/>Costs [^<]*/, '>Costs') : a);
   return `<nav class="subtabs fit" aria-label="Trip sections">${keep.join('')}<div class="menuwrap tabmore"><button class="more${on ? ' on' : ''}" type="button" data-menu aria-haspopup="menu" aria-expanded="false">${esc(label)} ▾${dot}</button><div class="popmenu" role="menu" hidden>${rest.map(a => a.replace('<a ', '<a role="menuitem" ').replace(/<span class="newdot"[^>]*><\/span>/, ' •')).join('')}</div></div></nav>`;
 }
 const notFoundTrip = () => { view.innerHTML = '<div class="backbar"><a class="btn small" href="#/trips">← Trips</a></div><p class="status">This trip isn’t here anymore.</p>'; };
@@ -2966,6 +2969,8 @@ async function whoSetup(t, host, done){
   const extra = Object.entries(have).filter(([p]) => !mem.some(m => m.id === p)).map(([p, v]) => ({ id: p, name: v.name, guest: true }));
   const used = new Set(costList(t).flatMap(c => [c.paidBy, ...(c.split || [])]));
   let rows = [...mem.map(m => ({ id: m.id, name: m.id === state.me ? myName() : m.name, on: Object.keys(have).length ? !!have[m.id] : m.id === state.me })), ...extra.map(x => ({ ...x, on: true }))];
+  /* the list as you're editing it outlives a redraw (a sync, a photo arriving), so names you added aren't lost before Save */
+  if(state.whoDraft && state.whoDraft.tid === t.id) rows = state.whoDraft.rows; else state.whoDraft = { tid: t.id, rows };
   const draw = () => { host.innerHTML = `<div class="whoset">${rows.map((r, i) => `<label class="row small"><input type="checkbox" data-who="${i}" ${r.on ? 'checked' : ''} ${r.on && used.has(r.id) ? 'disabled title="They’re in some costs"' : ''}> ${esc(r.name || 'Someone')}${r.id === state.me ? ' (you)' : r.guest ? '' : ' <small class="muted">in this book</small>'}</label>`).join('')}</div>
     <form class="row" id="whoAdd" style="margin-top:8px"><input class="inp grow" id="whoName" maxlength="40" placeholder="Someone else, by name" aria-label="Add someone by name"><button class="btn small" type="submit">Add</button></form>
     <label class="f" style="margin-top:8px"><span>Currency</span><select class="inp" id="whoCur">${[...new Set([cur, ...CURRENCIES])].map(c => `<option${c === cur ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
@@ -2974,11 +2979,11 @@ async function whoSetup(t, host, done){
     host.querySelectorAll('[data-who]').forEach(c => c.onchange = () => { rows[+c.dataset.who].on = c.checked; });
     host.querySelector('#whoAdd').onsubmit = e => { e.preventDefault(); const n = host.querySelector('#whoName').value.trim().slice(0, 40); if(!n) return;
       if(rows.some(r => titleKey(r.name) === titleKey(n))){ toast(n + ' is already on the list'); return; } rows.push({ id: newId('u'), name: n, guest: true, on: true }); draw(); host.querySelector('#whoName').focus(); };
-    const x = host.querySelector('#whoX'); if(x) x.onclick = done;
+    const x = host.querySelector('#whoX'); if(x) x.onclick = () => { state.whoDraft = null; done(); };
     host.querySelector('#whoSave').onclick = async () => { const on = rows.filter(r => r.on); if(!on.length){ toast('Pick at least one person'); return; }
       const people = {}; for(const r of on) people[r.id] = { name: r.name || 'Someone' };
       for(const p of Object.keys(have)) if(!people[p]) people[p] = { __delete__: true };
-      try{ await bdoc('trips/' + t.id).update({ people, currency: host.querySelector('#whoCur').value }); if(done) done(); }catch{ toast('Couldn’t save'); } }; };
+      try{ await bdoc('trips/' + t.id).update({ people, currency: host.querySelector('#whoCur').value }); state.whoDraft = null; if(done) done(); }catch{ toast('Couldn’t save'); } }; };
   draw();
 }
 function costEditor(t, cid){

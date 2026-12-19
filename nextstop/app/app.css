@@ -806,10 +806,10 @@ a.georow{text-decoration:none;box-sizing:border-box}.georow.area .ga{color:var(-
 .startsteps li.done{opacity:.6}.startsteps li.done b{text-decoration:line-through}
 .startsteps li.done .sn{background:var(--line);color:var(--ink)}
 .subtabs.fit{overflow:visible;flex-wrap:wrap;gap:5px}
-.subtabs.fit>a,.subtabs .tabmore .more{padding:7px 12px;font-size:.92rem}
+.subtabs.fit>a,.subtabs .tabmore .more{padding:7px 10px;font-size:.88rem}
 .subtabs .tabmore .popmenu{left:auto;right:0}
-.subtabs .tabmore .more.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-.subtabs .tabmore .more{width:auto;height:auto;padding:8px 15px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--muted);font:inherit;font-weight:600;position:relative}
+.subtabs .tabmore .more{width:auto;height:auto;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--muted);font-family:inherit;line-height:inherit;font-weight:600;position:relative}
 .subtabs .tabmore .popmenu a{border:0;border-radius:8px;background:none;color:var(--ink);padding:9px 12px;display:block}
 .day.bare{padding-top:10px;padding-bottom:10px}
 .day.bare .hint{margin:4px 0}
+.subtabs .tabmore .more.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}

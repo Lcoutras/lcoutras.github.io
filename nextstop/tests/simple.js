@@ -37,5 +37,12 @@ const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if(!c) process.exitC
   ok(mb.y - top.y < 10, 'the four tabs fit on one line on a phone');
   await q.goto(BASE + '#/p/pA'); await q.locator('.editor, h1').first().waitFor();
   ok(!(await q.locator('#talk').count()), 'no votes or comments while only you are in the book');
+  /* Who's sharing costs: a name you added survives a redraw before you tap Save */
+  await q.goto(BASE + '#/t/tB/costs'); await q.locator('#whoSetup [data-who]').first().waitFor({ timeout: 15000 });
+  await q.fill('#whoName', 'Sarah'); await q.click('#whoAdd button'); await q.locator('#whoSetup', { hasText: 'Sarah' }).waitFor();
+  await q.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange'))); await q.locator('#whoSetup [data-who]').first().waitFor(); await q.waitForTimeout(400);
+  ok(/Sarah/.test(await q.locator('#whoSetup').innerText()), 'the name is still there after a redraw');
+  await q.click('#whoSave'); await q.waitForTimeout(600);
+  ok(Object.values(be2.docs.get(B + 'trips/tB').data.people || {}).some(x => x.name === 'Sarah'), 'and it is saved');
   ok(!errs.length, 'no page errors ' + errs.join(' | '));
   await b.close(); })();
