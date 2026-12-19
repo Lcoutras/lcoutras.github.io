@@ -793,3 +793,23 @@ a.georow{text-decoration:none;box-sizing:border-box}.georow.area .ga{color:var(-
 .farewatch.on{background:#fff7e0;border-radius:12px;padding:8px 12px}
 .fareagain{margin-top:8px}.fareagain summary{cursor:pointer;font-size:.88rem;color:var(--muted,#6b7780)}
 .fareagain .fareask{margin-top:8px}
+
+/* home: one quiet link to the other ways to save, and the three first steps for someone new */
+.qmore{display:inline-block;margin-top:4px;color:#f4efe6;font-size:.86rem;opacity:.85}
+.startsteps{background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:16px 18px;margin:0 0 22px}
+.startsteps h2{font-size:1.15rem;margin:0 0 8px}
+.startsteps ol{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.startsteps li{display:flex;gap:12px;align-items:flex-start}
+.startsteps li>span:last-child{display:grid}
+.startsteps small{color:var(--muted)}
+.startsteps .sn{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--accent);color:var(--accent-ink);font-weight:700;font-size:.9rem}
+.startsteps li.done{opacity:.6}.startsteps li.done b{text-decoration:line-through}
+.startsteps li.done .sn{background:var(--line);color:var(--ink)}
+.subtabs.fit{overflow:visible;flex-wrap:wrap;gap:5px}
+.subtabs.fit>a,.subtabs .tabmore .more{padding:7px 12px;font-size:.92rem}
+.subtabs .tabmore .popmenu{left:auto;right:0}
+.subtabs .tabmore .more.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.subtabs .tabmore .more{width:auto;height:auto;padding:8px 15px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--muted);font:inherit;font-weight:600;position:relative}
+.subtabs .tabmore .popmenu a{border:0;border-radius:8px;background:none;color:var(--ink);padding:9px 12px;display:block}
+.day.bare{padding-top:10px;padding-bottom:10px}
+.day.bare .hint{margin:4px 0}

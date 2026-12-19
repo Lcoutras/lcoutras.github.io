@@ -4,6 +4,9 @@ const OUT = require('./paths').OUT + 'shots/';
 const BASE = 'http://localhost:8765/nextstop/app/';
 const act = async (pg, sel) => { const el = pg.locator(sel).first(); await el.waitFor({ state: 'attached', timeout: 15000 });
   if (!(await el.isVisible())) await pg.locator('.triptop [data-menu]').click(); await el.click(); };
+/* a trip tab: Packing, Map and Journal sit under More once a trip has more than four */
+const tabGo = async (pg, name) => { const a = pg.locator('.subtabs a', { hasText: name }).first(); await a.waitFor({ state: 'attached', timeout: 15000 });
+  if (!(await a.isVisible())) await pg.locator('.subtabs .tabmore .more').click(); await a.click(); };
 (async () => {
   require('fs').mkdirSync(OUT, { recursive: true });
   const be = makeBackend();
@@ -17,7 +20,7 @@ const act = async (pg, sel) => { const el = pg.locator(sel).first(); await el.wa
   page.on('dialog', d => d.accept(d.type() === 'prompt' ? '9:15' : undefined));
   const step = async (name, fn) => { try { await fn(); console.log('ok   ', name); } catch (e) { console.log('FAIL ', name, '-', e.message.split('\n')[0]); await page.screenshot({ path: OUT + 'fail-' + name.replace(/\W+/g, '_') + '.png' }); } };
 
-  await step('empty ideas', async () => { await page.goto(BASE); await page.getByText('Your idea board is empty').waitFor(); await page.screenshot({ path: OUT + '1-empty.png' }); });
+  await step('empty ideas', async () => { await page.goto(BASE); await page.getByText('Getting started').waitFor(); await page.screenshot({ path: OUT + '1-empty.png' }); });
   await step('link with many places', async () => {
     await page.fill('#qUrl', 'https://www.tiktok.com/@someone/video/7312345678901234567');
     await page.click('#quick button[type=submit]');
@@ -113,7 +116,7 @@ const act = async (pg, sel) => { const el = pg.locator(sel).first(); await el.wa
     await page.locator('.panel [data-y]').waitFor({ timeout: 20000 });
     if (!/\d+\.\d{4},-?\d+\.\d{4}/.test(be.calls.planPrompt || '')) throw new Error('no coordinates in the plan prompt');
     await page.click('.panel [data-y]'); await page.waitForFunction(n => document.querySelectorAll('.day.unsched .item').length === 0 && document.querySelectorAll('.item').length === n, pn);
-    await page.locator('.subtabs a', { hasText: 'Map' }).click(); await page.waitForFunction(n => document.querySelectorAll('.leaflet-marker-icon').length === n, pn, { timeout: 10000 });
+    await tabGo(page, 'Map'); await page.waitForFunction(n => document.querySelectorAll('.leaflet-marker-icon').length === n, pn, { timeout: 10000 });
     if (!(await page.locator('.leaflet-overlay-pane path').count())) throw new Error('no day route lines');
     await page.screenshot({ path: OUT + 'm-tripmap.png' });
     await page.goto(BASE + '#/plan'); await page.locator('.tripcard', { hasText: 'Portugal' }).first().waitFor();
@@ -135,7 +138,7 @@ const act = async (pg, sel) => { const el = pg.locator(sel).first(); await el.wa
     await page.click('#saveSel'); await page.waitForURL(/#\/$/); await page.locator('.tile', { hasText: 'Nepal' }).waitFor();
   });
   await step('Only find: food in Naples', async () => {
-    await page.goto(BASE + '#/'); if (await page.locator('.findkinds[hidden]').count() !== 1) throw new Error('chips should hide when ideas exist'); await page.focus('#qUrl'); await page.locator('[data-fkind="Food & drink"]').click(); await page.locator('[data-fkind="Food & drink"][aria-pressed="true"]').waitFor();
+    await page.goto(BASE + '#/'); if (await page.locator('.findkinds[hidden]').count() !== 1) throw new Error('chips should hide when ideas exist'); await page.fill('#qUrl', 'Lisbon'); await page.locator('[data-fkind="Food & drink"]').click(); await page.locator('[data-fkind="Food & drink"][aria-pressed="true"]').waitFor();
     if ((await page.locator('[data-kind="Food & drink"][aria-pressed="true"]').count())) throw new Error('saved-ideas filter should not change');
     await page.fill('#qUrl', 'Naples'); await page.click('#quick button[type=submit]'); await page.getByText('2 places found').waitFor({ timeout: 10000 });
     if (!be.calls.steer) throw new Error('prompt did not carry Food & drink');
@@ -154,7 +157,7 @@ const act = async (pg, sel) => { const el = pg.locator(sel).first(); await el.wa
     await page.click('#drop'); await page.waitForURL(/#\/$/);
   });
   await step('paste a message from a chat', async () => {
-    await page.goto(BASE + '#/'); await page.click('.qlinks summary'); await page.locator('.qlinks a', { hasText: 'Paste a message' }).click(); await page.locator('#mText').waitFor();
+    await page.goto(BASE + '#/'); await page.click('.qmore'); await page.click('[data-mode="msg"]'); await page.locator('#mText').waitFor();
     await page.fill('#mText', 'Giulia: ok Naples list!!\nyou HAVE to try da michele for pizza\nand walk spaccanapoli at sunset 🌅\nsorbillo if the line is short');
     await page.screenshot({ path: OUT + 'g1-message.png' });
     await page.click('#mGo'); await page.waitForURL(/#\/i\//); await page.getByText('3 places found').waitFor({ timeout: 10000 });
@@ -164,7 +167,7 @@ const act = async (pg, sel) => { const el = pg.locator(sel).first(); await el.wa
   });
   await step('long text in the box is a message; a link inside words is a link', async () => {
     be.calls.message = '';
-    await page.focus('#qUrl'); await page.locator('[data-fkind="Food & drink"]').click();
+    await page.fill('#qUrl', 'Lisbon'); await page.locator('[data-fkind="Food & drink"]').click();
     await page.fill('#qUrl', 'From the group chat: you have to try da michele for pizza, walk spaccanapoli at sunset, and sorbillo if the line is short. Trust me.');
     await page.click('#quick button[type=submit]'); await page.getByText('2 places found').waitFor({ timeout: 10000 });
     if (!/only want Food & drink/.test(be.calls.message)) throw new Error('Only find not applied to the message');
@@ -185,8 +188,7 @@ const act = async (pg, sel) => { const el = pg.locator(sel).first(); await el.wa
     await page.click('#shNo'); await page.waitForFunction(() => !document.querySelector('.sharedbox'));
   });
   await step('Share button help page and manifest', async () => {
-    if (!(await page.locator('.qlinks[open]').count())) await page.click('.qlinks summary');
-    await page.locator('.qlinks a', { hasText: 'Share button' }).click(); await page.getByText('Save to Next Stop').first().waitFor();
+    await page.goto(BASE + '#/add'); await page.locator('.editor a[href="#/share"]').click(); await page.getByText('Save to Next Stop').first().waitFor();
     const link = await page.locator('#shLink').textContent(); if (!/\/nextstop\/app\/\?text=$/.test(link)) throw new Error('bad shortcut link ' + link);
     await page.screenshot({ path: OUT + 'g4-help.png', fullPage: true });
     const m = await (await page.request.get(BASE + 'app.webmanifest')).json(); if (!m.share_target || m.share_target.params.url !== 'url') throw new Error('no share_target');
@@ -235,14 +237,14 @@ const act = async (pg, sel) => { const el = pg.locator(sel).first(); await el.wa
   await step('set a time', async () => { await page.locator('.day:not(.unsched) .item:not(.note-item) [data-time]').first().click(); await page.locator('#eiS').fill('09:15'); await page.click('.panel [type=submit]'); await page.getByText('09:15').first().waitFor(); });
   await step('move item to another day', async () => { await page.locator('.item [data-menu]').first().click(); await page.locator('.popmenu:not([hidden]) [data-moveto]').nth(1).click(); await page.waitForTimeout(500); });
   await step('hotel on trip map and on the day', async () => {
-    await page.locator('.subtabs a', { hasText: 'Map' }).click(); await page.locator('.hotelpin').waitFor({ timeout: 10000 });
+    await tabGo(page, 'Map'); await page.locator('.hotelpin').waitFor({ timeout: 10000 });
     await page.screenshot({ path: OUT + 'h2-map.png' });
     await page.locator('.subtabs a', { hasText: 'On the day' }).click(); await page.locator('.daypick a').nth(1).click(); await page.locator('.tl-stay', { hasText: 'Starts from Hotel Lisboa Plaza' }).waitFor();
     await page.locator('.subtabs a', { hasText: 'Plan' }).click(); await page.locator('.staybar').first().waitFor();
   });
   await step('trip plan screenshot', async () => { await page.screenshot({ path: OUT + '5-trip.png', fullPage: true }); });
   await step('packing', async () => {
-    await page.locator('.subtabs a', { hasText: 'Packing' }).click(); await page.click('#suggest'); await page.getByText('Type F plug adapter').waitFor();
+    await tabGo(page, 'Packing'); await page.click('#suggest'); await page.getByText('Type F plug adapter').waitFor();
     await page.fill('#pText', 'Camera'); await page.click('#addPack button'); await page.getByText('Camera').waitFor();
     await page.locator('[data-ck]').first().check(); await page.getByText('1 of 6 packed').waitFor();
     await page.screenshot({ path: OUT + '6-pack.png', fullPage: true });
@@ -581,7 +583,7 @@ const act = async (pg, sel) => { const el = pg.locator(sel).first(); await el.wa
   });
   await step('trip journal', async () => {
     const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAHgAAABaEAIAAACs8tn7AAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAGYktHRP///////wlY99wAAAAHdElNRQfqDAgWExeB2Ew9AAAB70lEQVR42u3dMaoVQRAFUOdRkZgZCN/M9zaomzCewcBIMPjbMhEDwUwEE6sMegsDA5dzVtDBcKmumu7eZp6fX0CImr0f24erlwHn2P69+/rr9v3qZcA5qvd53CQ0IWr2vm/vr14GnKN6bwlNjJqj7zaFpNj+/P385eXbq5cB51g1tIQmxPb76dOPV3P1MuAc1cfcb7ochDApJEr13hKaGDWHhCaHwQpRjL6Jsv18/fHbm6erlwHnqD7GYIUYq22n5CDEattJaEJIaKJUHxKaHEbfRKkx+iZItYQmSI3fRwkioYliU0iU1bZTchBCQhNlte180IRYm0IlByFW205CE0JCE0UNTRSDFaKs20eVHIRwjQFRXGNAlJrDGyvksCkkihMrRJHQRKlx6psgRt9E8WgQUWr2edgUkqLaw5sEqTH6Jki10TdBJDRRqr2CRRCjb6LU7COhibHadhKaEDaFRFltOx80IVZCKzkIYfRNFAlNFL+PEqV6d+qbHG5OIopDskQxWCGK0TdRJDRRXNZIFG07oqy2nQ+aEOvCcyUHIYy+ieJuO6K4fZQoRt9EqdnHNQbEqJHQBKk+jL7JYfRNFC/JEsWJFaJo2xFlte180IRYbTslByGqjb4JYrBClGo3+BNEQhNl1dASmhDeWCHKf5/1HNKSYXTdAAAAAElFTkSuQmCC', 'base64');
-    await page.goto(BASE + '#/t/tRoute'); await page.locator('.subtabs a', { hasText: 'Journal' }).click();
+    await page.goto(BASE + '#/t/tRoute'); await tabGo(page, 'Journal');
     await page.getByText('Your trip journal').waitFor(); await page.screenshot({ path: OUT + 'j1-empty.png' });
     await page.click('[data-jnew]'); await page.locator('#jText').waitFor();
     if (await page.locator('#jDay').inputValue() !== '2027-10-01') throw new Error('default day ' + await page.locator('#jDay').inputValue());
@@ -622,7 +624,7 @@ const act = async (pg, sel) => { const el = pg.locator(sel).first(); await el.wa
     await op.locator('[data-tab="plan"]').click(); await op.locator('#planView').waitFor();
     await o.close();
     await page.goto(url); await page.click('#copyTrip'); await page.locator('#cpy').waitFor(); await page.click('#cpy'); await page.waitForURL(/#\/t\/tcopy/);
-    await page.locator('.subtabs a', { hasText: 'Journal' }).click(); await page.getByText('Your trip journal').waitFor();   /* a copy is the plan, not their journal */
+    await tabGo(page, 'Journal'); await page.getByText('Your trip journal').waitFor();   /* a copy is the plan, not their journal */
     /* delete */
     await page.goto(BASE + '#/t/tRoute/journal');
     await page.locator('.jentry', { hasText: 'then sun' }).locator('[data-jedit]').click(); await page.click('#jDel');
@@ -760,7 +762,7 @@ const act = async (pg, sel) => { const el = pg.locator(sel).first(); await el.wa
     be.docs.set(B + 'trips/tPk', { data: { name: 'Pack test', destination: 'Faro, Portugal', start: P1, end: P2, nDays: 2, createdAt: Date.now(), items: { p1: { day: P2, order: 0, placeId: 'rP', time: '' } },
       packing: { k1: { text: 'Rain coat', cat: 'Clothes', checked: false, order: 1 } } }, deleted: false, updated_at: ts() });
     await page.goto(BASE + '#/t/tPk'); await page.locator('.subtabs .newdot').waitFor({ timeout: 15000 });
-    await page.click('.subtabs a[href$="/pack"]'); await page.locator('#phBox').waitFor();
+    await tabGo(page, 'Packing'); await page.locator('#phBox').waitFor();
     if (await page.locator('#phBox[open]').count()) throw new Error('suggestions should start folded when the list has items');
     await page.click('#phBox summary'); await page.locator('.packhint li').first().waitFor();
     const rows = async () => (await page.locator('.packhint li').allInnerTexts()).map(x => x.replace(/\s+/g, ' '));

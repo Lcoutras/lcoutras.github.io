@@ -29,3 +29,4 @@ take go to a temporary folder (`nextstop-tests` in your system's temp directory)
 | fares_srv | the server's flight-price code (`ns-claude/fares.ts`) against a fake Travelpayouts, and that `ns-fares` has the same copy |
 | video | “Add the video”: frames sampled on the phone, laid out four to a sheet, sent to Claude in place of the video; bad files, removing it, the try-again screen |
 | totrip | “Add to” on the places-found screen: you pick the trip (none chosen for you), saved places added without copies, a new plan, or just your ideas |
+| simple | a simpler first run: Getting started steps, kind filters only after typing, a 4-item bottom bar, at most four trip tabs with the rest under More, short empty days, votes hidden in a book only you use |

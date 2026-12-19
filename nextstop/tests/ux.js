@@ -13,7 +13,7 @@ const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if(!c) process.exitC
   const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   await install(ctx, be, {}); const p = await ctx.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.goto(BASE + '#/t/tL'); await p.locator('.triptop').waitFor({ timeout: 15000 });
-  const nav = await p.locator('.bottomnav > *').allInnerTexts(); ok(nav.length === 5 && !nav.some(x => /Planning/.test(x)), 'bottom bar: ' + nav.map(x => x.replace(/\s+/g, ' ').trim()).join(' | '));
+  const nav = await p.locator('.bottomnav > *').allInnerTexts(); ok(nav.length === 4 && !nav.some(x => /Planning/.test(x)), 'bottom bar: ' + nav.map(x => x.replace(/\s+/g, ' ').trim()).join(' | '));
   ok(await p.locator('.bottomnav [data-tab="trips"][aria-current="page"]').count() === 1, 'a trip sits under Trips');
   await p.tap('#bnAdd'); await p.waitForFunction(() => document.activeElement && document.activeElement.id === 'qUrl');
   ok(/#\/$/.test(p.url()), '＋ Save from a trip opens Ideas with the box focused');
