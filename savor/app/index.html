@@ -704,6 +704,8 @@ ol.method li::before{background:var(--accent);color:var(--accent-ink);font-famil
 .dn-form .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .dn-fs{border:1px solid var(--line);border-radius:14px;padding:12px;margin:0;display:grid;gap:10px}.dn-fs legend{padding:0 6px;font-weight:700;color:var(--ink)}.dn-hint{margin:0;font-size:.85rem;color:var(--muted)}
 .dn-chk{display:flex!important;grid-template-columns:none!important;flex-direction:row;gap:10px;align-items:flex-start;color:var(--ink)!important;font-size:.95rem!important}.dn-chk input{width:auto!important;margin-top:3px}.dn-chk small{display:block;color:var(--muted)}
+.dn-person{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:10px}.dn-person:first-child{border-top:0;padding-top:0}.dn-pk{display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:.9rem;color:var(--muted)}
+.dn-alt{margin-top:10px;border:1px solid var(--line);border-radius:12px;padding:8px 12px;background:color-mix(in srgb,var(--accent) 5%,var(--surface))}.dn-alt summary{cursor:pointer;font-weight:600;font-size:.92rem}.dn-alt p{margin:8px 0;font-size:.85rem;color:var(--muted)}.dn-altrow{display:flex;gap:8px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--surface)}.dn-altrow small{color:var(--muted)}
 .dn-warn{color:#b91c1c;font-weight:600}
 .dn-set summary{cursor:pointer;font-weight:600;padding:4px 0}
 .dn-home{display:flex;gap:10px;align-items:center;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--surface));color:var(--ink);text-decoration:none;border-radius:16px;padding:12px 14px;margin:0 0 14px}
@@ -1585,12 +1587,13 @@ function render(){
 }
 
 /* ---------- Dinners: settings for a book, and a This week screen where dinners are picked by hand ---------- */
-const DINNER_DEFAULTS = { enabled: false, dinnersPerWeek: 5, shoppingDay: 0, servings: 4, weeknightMaxMinutes: 45, staples: [], allergies: [], prefs: { diets: [], skip: [], highProtein: false } };
+const DINNER_DEFAULTS = { enabled: false, dinnersPerWeek: 5, shoppingDay: 0, servings: 4, weeknightMaxMinutes: 45, staples: [], allergies: [], people: [], prefs: { diets: [], skip: [], highProtein: false } };
 const DINNER_MIN_RECIPES = 10;
 const DAY_NAMES = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 const dinnerCfg = () => { const raw = state.dinnerCfg || {}, pr = raw.prefs || {};
   /* books set up before allergies and preferences were split kept both in "avoid": that was always treated as a hard rule, so it becomes allergies */
   return { ...DINNER_DEFAULTS, ...raw, allergies: termList(raw.allergies != null ? raw.allergies : raw.avoid),
+    people: (Array.isArray(raw.people) ? raw.people : []).map(x => ({ name: String(x.name || '').trim().slice(0, 30), avoid: (x.avoid || []).filter(a => MEAT_KINDS[a]), goal: Math.min(60, Math.max(10, Number(x.goal) || 25)) })).filter(x => x.name).slice(0, 4),
     prefs: { diets: (pr.diets || []).filter(d => DIETS[d]), skip: termList(pr.skip), highProtein: !!pr.highProtein } }; };
 const termList = v => [...new Set(String(Array.isArray(v) ? v.join('\n') : v || '').split(/[\n,;]+/).map(x => x.trim().replace(/\s+/g, ' ')).filter(x => x.length > 1))].slice(0, 60);
 const reEsc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -1637,6 +1640,10 @@ function dinnerForm(cfg, setup){
       ${Object.entries(DIETS).map(([k, d]) => `<label class="dn-chk"><input type="checkbox" data-diet="${k}"${cfg.prefs.diets.includes(k) ? ' checked' : ''}><span>${esc(d.label)} <small>${esc(d.hint)}</small></span></label>`).join('')}
       <label class="dn-chk"><input type="checkbox" id="dnHigh"${cfg.prefs.highProtein ? ' checked' : ''}><span>Favor high-protein dinners <small>uses each recipe’s protein per serving</small></span></label>
       <label>Foods we’d rather skip <small>Dislikes, separated by commas.</small><textarea id="dnSkip" rows="2" placeholder="olives, mushrooms">${esc(cfg.prefs.skip.join(', '))}</textarea></label></fieldset>
+    <fieldset class="dn-fs"><legend>People who skip the meat</legend>
+      <p class="dn-hint">For someone who eats the dish but not the meat in it. The dish stays on the plan, and Savor suggests a protein to cook on the side so they still get enough. Nothing is hidden.</p>
+      <div id="dnPeople">${(cfg.people.length ? cfg.people : []).map(personRowHTML).join('')}</div>
+      <button class="btn small ghost" type="button" id="dnAddPerson">＋ Add a person</button></fieldset>
     <label>Usual extras <small>Things you buy every week that aren’t in a recipe, like milk or coffee. Added to each week’s list.</small><textarea id="dnExtras" rows="2" placeholder="milk, coffee, eggs">${esc(termList(cfg.extras).join(', '))}</textarea></label>
     <label>Staples you always have <small>Kept off the grocery list.</small><textarea id="dnStaples" rows="2" placeholder="salt, olive oil, flour">${esc(termList(cfg.staples).join(', '))}</textarea></label>
     <div class="dn-acts"><button class="btn primary" type="submit" id="dnSave">${setup ? 'Turn on dinner planning' : 'Save settings'}</button>${!setup && cfg.enabled ? '<button class="btn ghost" type="button" id="dnOff">Turn off</button>' : ''}</div>
@@ -1644,13 +1651,14 @@ function dinnerForm(cfg, setup){
 }
 function bindDinnerForm(){
   const f = $('#dnForm'); if(!f) return;
+  const ap = $('#dnAddPerson'); if(ap) ap.onclick = () => { $('#dnPeople').insertAdjacentHTML('beforeend', personRowHTML({ name: '', avoid: ['red'], goal: 25 })); };
   f.onsubmit = async e => { e.preventDefault();
     const num = (id, lo, hi, d) => { const v = Math.round(Number($(id).value)); return Number.isFinite(v) && v >= lo && v <= hi ? v : d; };
     const cur = dinnerCfg();
     const { avoid: _old, ...base } = state.dinnerCfg || {};
     const next = { ...base, enabled: true, dinnersPerWeek: num('#dnPer', 1, 7, cur.dinnersPerWeek), servings: num('#dnServ', 1, 20, cur.servings),
       shoppingDay: num('#dnShop', 0, 6, cur.shoppingDay), weeknightMaxMinutes: num('#dnMax', 10, 240, cur.weeknightMaxMinutes),
-      allergies: termList($('#dnAllergy').value), prefs: { diets: [...f.querySelectorAll('[data-diet]:checked')].map(x => x.dataset.diet), skip: termList($('#dnSkip').value), highProtein: $('#dnHigh').checked }, extras: termList($('#dnExtras').value), staples: termList($('#dnStaples').value), timeZone: (Intl.DateTimeFormat().resolvedOptions().timeZone || ''), updatedAt: Date.now() };
+      allergies: termList($('#dnAllergy').value), prefs: { diets: [...f.querySelectorAll('[data-diet]:checked')].map(x => x.dataset.diet), skip: termList($('#dnSkip').value), highProtein: $('#dnHigh').checked }, extras: termList($('#dnExtras').value), people: [...f.querySelectorAll('.dn-person')].map(r => ({ name: r.querySelector('.pn').value.trim(), avoid: [...r.querySelectorAll('.pk:checked')].map(x => x.dataset.k), goal: Number(r.querySelector('.pg').value) || 25 })).filter(x => x.name && x.avoid.length), staples: termList($('#dnStaples').value), timeZone: (Intl.DateTimeFormat().resolvedOptions().timeZone || ''), updatedAt: Date.now() };
     $('#dnSave').disabled = true;
     try{ await bdoc('settings/dinner').set(next); state.dinnerCfg = next; dnWeek = null; toast('Dinner settings saved'); renderDinners(); }
     catch(err){ $('#dnSave').disabled = false; $('#dnMsg').textContent = 'Couldn’t save (' + (err.code || 'error') + '). Try again.'; } };
@@ -1685,7 +1693,7 @@ function renderDinners(){
     const t = r ? (Number(r.prepMinutes) || 0) + (Number(r.cookMinutes) || 0) : 0;
     let body;
     if(e && e.recipeId){
-      body = `<div class="dn-meal"><div class="dn-thumb">${thumbHTML(r)}</div><div class="dn-info">${r ? `<a href="#r-${esc(r.id)}">${esc(r.title)}</a><small>${t ? esc(mins(t)) : 'time not set'}${r.servings ? ' · serves ' + esc(r.servings) : ''}</small>` : '<b>This recipe was removed</b><small>Pick another dinner for this night.</small>'}${r && allergyHit(r, cfg) ? `<small class="dn-warn">⚠ Contains ${esc(allergyHit(r, cfg))}, which is on your allergy list</small>` : r && prefHit(r, cfg) ? `<small><em>Not in your preferences (${esc(prefHit(r, cfg))})</em></small>` : ''}${e.locked ? '<small>🔒 Locked</small>' : ''}${e.status === 'cooked' ? '<small class="dn-done">✓ Cooked</small>' : ''}</div></div>
+      body = `<div class="dn-meal"><div class="dn-thumb">${thumbHTML(r)}</div><div class="dn-info">${r ? `<a href="#r-${esc(r.id)}">${esc(r.title)}</a><small>${t ? esc(mins(t)) : 'time not set'}${r.servings ? ' · serves ' + esc(r.servings) : ''}</small>` : '<b>This recipe was removed</b><small>Pick another dinner for this night.</small>'}${r && allergyHit(r, cfg) ? `<small class="dn-warn">⚠ Contains ${esc(allergyHit(r, cfg))}, which is on your allergy list</small>` : r && prefHit(r, cfg) ? `<small><em>Not in your preferences (${esc(prefHit(r, cfg))})</em></small>` : ''}${e.locked ? '<small>🔒 Locked</small>' : ''}${e.status === 'cooked' ? '<small class="dn-done">✓ Cooked</small>' : ''}</div></div>${r ? altProteinHTML(r, cfg) : ''}
         ${write && e.status !== 'cooked' ? `<div class="dn-acts"><button class="btn small ghost" type="button" data-lock="${k}">${e.locked ? 'Unlock' : '🔒 Lock'}</button>
           <button class="btn small ghost" type="button" data-change="${k}"${e.locked ? ' disabled' : ''}>Change</button>
           <button class="btn small ghost" type="button" data-clear="${k}"${e.locked ? ' disabled' : ''}>Clear</button></div>` : ''}`;
@@ -1706,6 +1714,7 @@ function renderDinners(){
     <ul class="dn-nights">${nights.map(night).join('')}</ul>
     ${manage ? `<details class="dn-card dn-set" style="margin-top:16px"><summary>Dinner settings</summary>${dinnerForm(cfg, false)}</details>` : ''}</div>`;
   const write2 = (k, patch) => dnWrite(wsK, { [k]: patch });
+  bindAlt(view);
   const lb = $('#dnList'); if(lb) lb.onclick = () => dnBuildList(cfg, wsK, days, lb);
   view.querySelectorAll('[data-unhave]').forEach(b => b.onclick = async () => { try{ await bdoc('plans/' + wsK).update({ have: { [b.dataset.unhave]: { __delete__: true } } }); toast('Added back. Rebuild the list to include it.'); renderDinners(); }catch{ toast('Couldn’t add it back'); } });
   const au = $('#dnAuto'); if(au) au.onclick = async () => { au.disabled = true; au.textContent = 'Picking…';
@@ -1824,8 +1833,9 @@ function renderTonight(){
       <div class="dn-big">${r ? `<a class="btn primary" href="#r-${esc(r.id)}">Cook it</a>` : ''}
       ${write && !cooked && r ? '<button class="btn" type="button" id="tnDone">✓ We cooked it</button>' : ''}
       ${write && !cooked ? '<button class="btn" type="button" id="tnSwap">Swap</button><button class="btn" type="button" id="tnSkip">Not tonight</button>' : ''}</div>
-      <span id="tnMsg" class="status" role="status"></span></div>${swapHTML}
+      <span id="tnMsg" class="status" role="status"></span>${r ? altProteinHTML(r, cfg, true) : ''}</div>${swapHTML}
     <p><a href="#week">See the whole week →</a></p></div>`;
+  bindAlt(view);
   const busy = on => view.querySelectorAll('button').forEach(b => b.disabled = on);
   const d1 = $('#tnDone'); if(d1) d1.onclick = async () => { busy(true);
     if(await dnWrite(wsK, { [k]: { status: 'cooked' } })){ try{ if(!r.cooked) await bdoc('recipes/' + r.id).update({ cooked: true }); }catch{} dnLog('cooked', r.id, k); toast('Marked as cooked. Another delicious memory made.'); }
@@ -1926,6 +1936,34 @@ async function dnBuildList(cfg, wsK, days, btn){
   }catch(e){ fail = true; toast(e && e.code === 'quota_exceeded' ? 'The list is full. Clear checked items and try again.' : 'Couldn’t finish the list (' + ((e && e.code) || 'error') + ')'); }
   if(!fail) { toast(n + ' item' + (n === 1 ? '' : 's') + ' on your grocery list'); location.hash = '#grocery'; }
   else { btn.disabled = false; btn.textContent = '🛒 Make this week’s grocery list'; }
+}
+
+/* ---------- people who eat the dish but not the meat: a protein to add on the side ---------- */
+const MEAT_KINDS = { red: 'red meat', poultry: 'poultry', fish: 'fish' };
+const SIDE_PROTEINS = [
+  ['lentils', 'Lentils, 1 cup cooked', 18, /lentil/i], ['black beans', 'Black or pinto beans, 1 cup', 15, /\bbeans?\b/i], ['chickpeas', 'Chickpeas, 1 cup', 14, /chickpea|garbanzo/i],
+  ['tofu', 'Firm tofu, half a block', 20, /tofu/i], ['eggs', 'Eggs, 3', 19, /\beggs?\b/i], ['edamame', 'Edamame, 1 cup shelled', 17, /edamame/i],
+  ['greek yogurt', 'Greek yogurt, 1 cup (as a side or sauce)', 20, /yogh?urt/i], ['cottage cheese', 'Cottage cheese, ½ cup', 12, /cottage/i], ['quinoa', 'Quinoa, 1 cup cooked', 8, /quinoa/i]];
+const meatSkipped = (r, person) => { const text = recipeText(r), hit = (person.avoid || []).find(a => wordRe(DIET_WORDS[a]).test(text)); return hit ? MEAT_KINDS[hit] : ''; };
+function altProteinHTML(r, cfg, open){
+  const rows = (cfg.people || []).map(pe => ({ pe, kind: meatSkipped(r, pe) })).filter(x => x.kind); if(!rows.length) return '';
+  const text = recipeText(r);
+  return rows.map(({ pe, kind }) => { const opts = SIDE_PROTEINS.filter(o => !o[3].test(text));
+    return `<details class="dn-alt"${open ? ' open' : ''}><summary>🌱 ${esc(pe.name)}: protein to add (skips the ${esc(kind)})</summary>
+      <p>The dish has ${esc(kind)}, so ${esc(pe.name)} eats the rest. About ${pe.goal} g of protein is the goal. One of these, or two smaller ones, gets close. Amounts are rough.</p>
+      <ul class="dn-list">${opts.map(o => `<li class="dn-altrow"><span>${esc(o[1])} <small>about ${o[2]} g</small></span>${state.canWrite ? `<button class="btn small ghost" type="button" data-altadd="${esc(o[0])}" data-for="${esc(pe.name)}" data-rt="${esc(r.title)}">＋ Grocery list</button>` : ''}</li>`).join('')}</ul></details>`; }).join('');
+}
+function bindAlt(root){
+  root.querySelectorAll('[data-altadd]').forEach(b => b.onclick = async () => { b.disabled = true;
+    const name = b.dataset.altadd, forWho = b.dataset.for, key = name.toLowerCase();
+    if(state.grocery.some(g => !g.checked && g.key === key && g.src === 'protein')){ b.textContent = 'On the list ✓'; return; }
+    try{ await bdoc('grocery/' + newId('g')).set({ text: name, aisle: guessAisle(name), for: [forWho + '’s protein for ' + b.dataset.rt], checked: false, addedBy: state.me || '', createdAt: Date.now(), src: 'protein', key });
+      b.textContent = 'Added ✓'; toast('Added ' + name + ' to the grocery list'); }catch{ b.disabled = false; toast('Couldn’t add it'); } });
+}
+function personRowHTML(pe){
+  return `<div class="dn-person"><label>Name<input class="pn" type="text" maxlength="30" value="${esc(pe.name)}" placeholder="Loch"></label>
+    <div class="dn-pk"><span>Doesn’t eat:</span>${Object.entries(MEAT_KINDS).map(([k, l]) => `<label class="dn-chk"><input type="checkbox" class="pk" data-k="${k}"${(pe.avoid || []).includes(k) ? ' checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div>
+    <label>Protein goal per dinner (grams)<input class="pg" type="number" min="10" max="60" inputmode="numeric" value="${pe.goal || 25}"></label></div>`;
 }
 function gate(){
   if(state.error){ view.innerHTML = '<div class="empty"><h2>Recipe box unavailable</h2><p>'+esc(state.error)+'</p></div>'; return true; }
