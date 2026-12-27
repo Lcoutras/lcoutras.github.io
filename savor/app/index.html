@@ -1609,7 +1609,8 @@ function dinnerForm(cfg, setup){
     <div class="two"><label>Shopping day<select id="dnShop">${ds}</select></label>
     <label>Weeknight time limit (minutes)<input id="dnMax" type="number" min="10" max="240" step="5" inputmode="numeric" value="${cfg.weeknightMaxMinutes}"></label></div>
     <label>Foods to avoid <small>One per line or separated by commas. Recipes with these are never offered. Always check labels.</small><textarea id="dnAvoid" rows="2" placeholder="peanuts, shellfish">${esc(termList(cfg.avoid).join(', '))}</textarea></label>
-    <label>Staples you always have <small>Kept off the grocery list later.</small><textarea id="dnStaples" rows="2" placeholder="salt, olive oil, flour">${esc(termList(cfg.staples).join(', '))}</textarea></label>
+    <label>Usual extras <small>Things you buy every week that aren’t in a recipe, like milk or coffee. Added to each week’s list.</small><textarea id="dnExtras" rows="2" placeholder="milk, coffee, eggs">${esc(termList(cfg.extras).join(', '))}</textarea></label>
+    <label>Staples you always have <small>Kept off the grocery list.</small><textarea id="dnStaples" rows="2" placeholder="salt, olive oil, flour">${esc(termList(cfg.staples).join(', '))}</textarea></label>
     <div class="dn-acts"><button class="btn primary" type="submit" id="dnSave">${setup ? 'Turn on dinner planning' : 'Save settings'}</button>${!setup && cfg.enabled ? '<button class="btn ghost" type="button" id="dnOff">Turn off</button>' : ''}</div>
     <span id="dnMsg" class="status" role="status"></span></form>`;
 }
@@ -1620,7 +1621,7 @@ function bindDinnerForm(){
     const cur = dinnerCfg();
     const next = { ...(state.dinnerCfg || {}), enabled: true, dinnersPerWeek: num('#dnPer', 1, 7, cur.dinnersPerWeek), servings: num('#dnServ', 1, 20, cur.servings),
       shoppingDay: num('#dnShop', 0, 6, cur.shoppingDay), weeknightMaxMinutes: num('#dnMax', 10, 240, cur.weeknightMaxMinutes),
-      avoid: termList($('#dnAvoid').value), staples: termList($('#dnStaples').value), timeZone: (Intl.DateTimeFormat().resolvedOptions().timeZone || ''), updatedAt: Date.now() };
+      avoid: termList($('#dnAvoid').value), extras: termList($('#dnExtras').value), staples: termList($('#dnStaples').value), timeZone: (Intl.DateTimeFormat().resolvedOptions().timeZone || ''), updatedAt: Date.now() };
     $('#dnSave').disabled = true;
     try{ await bdoc('settings/dinner').set(next); state.dinnerCfg = next; dnWeek = null; toast('Dinner settings saved'); renderDinners(); }
     catch(err){ $('#dnSave').disabled = false; $('#dnMsg').textContent = 'Couldn’t save (' + (err.code || 'error') + '). Try again.'; } };
@@ -1671,10 +1672,13 @@ function renderDinners(){
       <span class="grow">${isThis ? 'This week' : 'Week of ' + esc(shortDate(ws))} · ${esc(shortDate(ws))} to ${esc(shortDate(addDays(ws, 6)))}</span>
       ${!isThis ? '<button class="btn small ghost" type="button" id="dnNow">This week</button>' : ''}<button class="btn small ghost" type="button" id="dnNext" aria-label="Next week">›</button></div>
     <p class="dn-count" id="dnCount">${picked} of ${cfg.dinnersPerWeek} dinners picked${!write ? ' · you can view this plan but not change it' : ''}</p>
-    <div class="dn-acts" style="margin:0 0 12px">${write && !full ? '<button class="btn primary small" type="button" id="dnAuto">✨ Pick the rest for me</button>' : ''}${days[todayK] && days[todayK].recipeId ? '<a class="btn small" href="#tonight">Open tonight →</a>' : ''}</div>
+    <div class="dn-acts" style="margin:0 0 12px">${write && !full ? '<button class="btn primary small" type="button" id="dnAuto">✨ Pick the rest for me</button>' : ''}${days[todayK] && days[todayK].recipeId ? '<a class="btn small" href="#tonight">Open tonight →</a>' : ''}${write && picked ? '<button class="btn small" type="button" id="dnList">🛒 Make this week’s grocery list</button>' : ''}</div>
+    ${planDoc && planDoc.have && Object.keys(planDoc.have).length ? `<p class="dn-count">Left off the list because you have it: ${Object.entries(planDoc.have).map(([k, n]) => `${esc(n)} <button class="svlink" type="button" data-unhave="${esc(k)}">add back</button>`).join(' · ')}</p>` : ''}
     <ul class="dn-nights">${nights.map(night).join('')}</ul>
     ${manage ? `<details class="dn-card dn-set" style="margin-top:16px"><summary>Dinner settings</summary>${dinnerForm(cfg, false)}</details>` : ''}</div>`;
   const write2 = (k, patch) => dnWrite(wsK, { [k]: patch });
+  const lb = $('#dnList'); if(lb) lb.onclick = () => dnBuildList(cfg, wsK, days, lb);
+  view.querySelectorAll('[data-unhave]').forEach(b => b.onclick = async () => { try{ await bdoc('plans/' + wsK).update({ have: { [b.dataset.unhave]: { __delete__: true } } }); toast('Added back. Rebuild the list to include it.'); renderDinners(); }catch{ toast('Couldn’t add it back'); } });
   const au = $('#dnAuto'); if(au) au.onclick = async () => { au.disabled = true; au.textContent = 'Picking…';
     const n = await dnAutoPick(cfg, wsK, days);
     toast(n > 0 ? 'Picked ' + n + ' dinner' + (n === 1 ? '' : 's') + '. Change any you don’t want.' : 'No more dinners fit the rules for the nights left. Try the manual pick.'); renderDinners(); };
@@ -1812,6 +1816,86 @@ function renderTonight(){
     const nx = await moveLater(); if(nx === false){ busy(false); return; }
     if(await dnWrite(wsK, { [k]: { recipeId: b.dataset.sugg, status: 'planned', locked: false, pickedBy: state.me || '' } })){ dnLog('swap', e.recipeId, k); toast('Swapped'); }
     tnSwap = false; renderTonight(); });
+}
+
+/* ---------- the week's grocery list, built from the planned dinners ---------- */
+const COUNT_UNITS = /^(cans?|cloves?|bunch(?:es)?|slices?|pinch(?:es)?|dash(?:es)?|packages?|pkgs?|sticks?|heads?|sprigs?|pieces?|jars?|bags?|boxes|box|bottles?|stalks?|ears?|fillets?|handfuls?)\b\.?/i;
+const unitPlural = (u, n) => n <= 1 ? u : /(ch|sh|s|x)$/.test(u) ? u + 'es' : (u === 'cup' || u === 'pint' || u === 'quart') ? u + 's' : /^(tbsp|tsp|oz|lb|g|kg|ml|l|fl oz)$/.test(u) ? u : u + 's';
+const singular = w => w.length > 3 && /ies$/.test(w) ? w.slice(0, -3) + 'y' : w.length > 3 && /(ches|shes|xes|oes)$/.test(w) ? w.slice(0, -2) : w.length > 3 && /s$/.test(w) && !/(ss|us)$/.test(w) ? w.slice(0, -1) : w;
+function parseIngredient(line){
+  let text = String(line || '').replace(/\s+/g, ' ').trim(); if(!text) return null;
+  const m = text.match(QRE); let qty = null, rest = text;
+  if(m){ const a = val(m[1]), b = m[2] ? val(m[2]) : null; qty = Math.max(a, b || 0); rest = text.slice(m[0].length).trim(); }
+  rest = rest.replace(/^\(([^)]*)\)\s*/, '').replace(/\s*\([^)]*\)/g, '');   /* drop "(14 oz)" size notes */
+  let unit = '', cls = '', base = 0, metric = false;
+  const body = rest, u = UNITS.find(x => x[0].test(body));
+  if(qty != null && u){ unit = u[1]; cls = u[2]; base = u[3]; metric = !!u[4]; rest = rest.slice(rest.match(u[0])[0].length).trim(); }
+  else if(qty != null){ const c = rest.match(COUNT_UNITS); if(c){ unit = singular(c[1].toLowerCase()); cls = 'count'; rest = rest.slice(c[0].length).trim(); } }
+  rest = rest.replace(/^of\s+/i, '').replace(/,.*$/, '');
+  if(qty != null && !unit){ const t = rest.match(/^(.+?)\s+(cloves?|sprigs?|stalks?|heads?)$/i); if(t){ rest = t[1]; unit = singular(t[2].toLowerCase()); cls = 'count'; } }
+  rest = rest.replace(/\s+(to taste|as needed|for serving|for garnish|optional)\b.*$/i, '').trim();
+  if(!rest) return null;
+  const name = rest.toLowerCase().replace(/[^a-z0-9&' -]/g, '').trim(); if(!name) return null;
+  const words = name.split(' '); words[words.length - 1] = singular(words[words.length - 1]);
+  return { qty, unit, cls, base, metric, name: rest, key: words.join(' ') };
+}
+function fmtAmount(qty, g){
+  if(g.cls === 'vol' || g.cls === 'wt'){
+    const baseQ = qty * g.base;
+    if(g.metric){ if(g.cls === 'wt') return baseQ >= 1000 ? [Math.round(baseQ / 100) / 10, 'kg'] : [Math.round(baseQ), 'g']; return baseQ >= 1000 ? [Math.round(baseQ / 100) / 10, 'l'] : [Math.round(baseQ), 'ml']; }
+    if(g.cls === 'wt') return baseQ >= 454 ? [Math.round(baseQ / 453.6 * 4) / 4, 'lb'] : [Math.round(baseQ / 28.35 * 4) / 4 || .25, 'oz'];
+    if(baseQ >= 60) return [Math.round(baseQ / 240 * 4) / 4, 'cup']; if(baseQ >= 14) return [Math.round(baseQ / 15 * 2) / 2, 'tbsp']; return [Math.round(baseQ / 5 * 4) / 4 || .25, 'tsp'];
+  }
+  return [qty, g.unit];
+}
+/* One line per ingredient: amounts added when the units match, both shown when they don't. Staples and "have it" items left off. */
+function buildWeekItems(cfg, entries, have){
+  const staples = termList(cfg.staples).map(t => new RegExp('\\b' + reEsc(t.toLowerCase()) + '(e?s)?\\b', 'i'));
+  const map = new Map(), left = [];
+  for(const e of entries){ const r = byId(e.recipeId); if(!r) continue;
+    const sv = parseFloat(r.servings), k = sv > 0 && cfg.servings > 0 ? cfg.servings / sv : 1;
+    for(const line of (r.ingredients || [])){
+      const p = parseIngredient(line); if(!p) continue;
+      if(staples.some(re => re.test(p.name))) continue;
+      if(have && have[p.key]) continue;
+      let it = map.get(p.key); if(!it){ it = { key: p.key, name: p.name, groups: new Map(), plain: false, recipes: new Set() }; map.set(p.key, it); }
+      it.recipes.add(r.title);
+      if(p.qty == null){ it.plain = true; continue; }
+      const gk = p.cls === 'count' ? 'c:' + p.unit : p.cls ? p.cls + (p.metric ? ':m' : ':us') : 'n:';
+      const g = it.groups.get(gk) || { cls: p.cls, unit: p.unit, base: p.cls === 'count' || !p.cls ? 1 : 1, metric: p.metric, total: 0 };
+      g.total += p.qty * k * ((p.cls === 'vol' || p.cls === 'wt') ? p.base : 1); it.groups.set(gk, g);
+    } }
+  const items = [];
+  for(const it of map.values()){
+    const parts = [...it.groups.values()].map(g => { const gg = (g.cls === 'vol' || g.cls === 'wt') ? { ...g, base: 1 } : g;
+      const [q, u] = fmtAmount(g.total, gg); const qs = (u === g.unit || !u) ? fmt(q) : String(Number.isInteger(q) ? q : fmt(q)); return qs + (u ? ' ' + unitPlural(u, q) : ''); });
+    const text = parts.length ? parts.join(' + ') + ' ' + it.name : it.name;
+    items.push({ key: it.key, text: text.replace(/\s+/g, ' ').trim(), aisle: guessAisle(it.name), for: [...it.recipes].slice(0, 6) });
+  }
+  return items;
+}
+async function dnWrite2(wsK, patch){ const ex = state.weekPlans.find(w => w.id === wsK);
+  if(ex) await bdoc('plans/' + wsK).update({ ...patch, updatedAt: Date.now() }); else await bdoc('plans/' + wsK).set({ weekStart: wsK, days: {}, ...patch, createdAt: Date.now(), updatedAt: Date.now() }); }
+async function dnBuildList(cfg, wsK, days, btn){
+  const entries = Object.values(days).filter(e => e && e.recipeId && e.status !== 'cooked');
+  if(!entries.length){ toast('Pick some dinners first'); return; }
+  const pd = state.weekPlans.find(w => w.id === wsK), have = (pd && pd.have) || {};
+  btn.disabled = true; btn.textContent = 'Building…';
+  const items = buildWeekItems(cfg, entries, have);
+  const mine = state.grocery.filter(g => g.week === wsK && g.src === 'dinners');
+  const inCart = new Set(mine.filter(g => g.checked).map(g => g.key));
+  let n = 0, fail = false;
+  try{
+    for(const g of mine) if(!g.checked) await bdoc('grocery/' + g.id).delete();
+    for(const it of items){ if(inCart.has(it.key)) continue;
+      await bdoc('grocery/' + newId('g')).set({ text: it.text, aisle: it.aisle, for: it.for, checked: false, addedBy: state.me || '', createdAt: Date.now() + n, src: 'dinners', week: wsK, key: it.key }); n++; }
+    const have2 = new Set([...state.grocery.filter(g => !g.checked && g.src === 'extras').map(g => g.key), ...items.map(i => i.key)]);
+    for(const x of termList(cfg.extras)){ const key = x.toLowerCase(); if(have2.has(key)) continue;
+      await bdoc('grocery/' + newId('g')).set({ text: x, aisle: guessAisle(x), for: ['usual extras'], checked: false, addedBy: state.me || '', createdAt: Date.now() + n++, src: 'extras', key }); }
+    await dnWrite2(wsK, { groceryBuiltAt: Date.now(), groceryCount: n });
+  }catch(e){ fail = true; toast(e && e.code === 'quota_exceeded' ? 'The list is full. Clear checked items and try again.' : 'Couldn’t finish the list (' + ((e && e.code) || 'error') + ')'); }
+  if(!fail) { toast(n + ' item' + (n === 1 ? '' : 's') + ' on your grocery list'); location.hash = '#grocery'; }
+  else { btn.disabled = false; btn.textContent = '🛒 Make this week’s grocery list'; }
 }
 function gate(){
   if(state.error){ view.innerHTML = '<div class="empty"><h2>Recipe box unavailable</h2><p>'+esc(state.error)+'</p></div>'; return true; }
@@ -2428,7 +2512,7 @@ function renderGrocery(){
   const items = state.grocery;
   const open = items.filter(g=>!g.checked), done = items.filter(g=>g.checked);
   const groups = AISLES.map(a => [a, open.filter(g => (AISLES.includes(g.aisle)?g.aisle:'Other')===a).sort((x,y)=>x.createdAt-y.createdAt)]).filter(([,l])=>l.length);
-  const li = g => `<li class="${g.checked?'done':''}"><label><input type="checkbox" data-ck="${esc(g.id)}" ${g.checked?'checked':''} ${state.canWrite?'':'disabled'}><span><span class="t">${esc(g.text)}</span>${(g.for||[]).length?`<span class="for">for ${esc(g.for.join(', '))}</span>`:''}</span></label>${state.canWrite?`<button class="x" type="button" data-del="${esc(g.id)}" aria-label="Remove ${esc(g.text)}">×</button>`:''}</li>`;
+  const li = g => `<li class="${g.checked?'done':''}"><label><input type="checkbox" data-ck="${esc(g.id)}" ${g.checked?'checked':''} ${state.canWrite?'':'disabled'}><span><span class="t">${esc(g.text)}</span>${(g.for||[]).length?`<span class="for">for ${esc(g.for.join(', '))}</span>`:''}</span></label>${state.canWrite?`<button class="x" type="button" data-del="${esc(g.id)}" aria-label="Remove ${esc(g.text)}">×</button>`:''}${state.canWrite && g.src === 'dinners' && g.key ? `<button class="x" type="button" data-have="${esc(g.id)}" aria-label="I already have ${esc(g.text)}" title="Already have it, leave it off">🏠</button>` : ''}</li>`;
   view.innerHTML = `<div class="gtop"><h2>Grocery list</h2>
       ${open.length ? `<button class="btn small" type="button" id="copyList">Copy list</button>${navigator.share ? '<button class="btn small" type="button" id="shareList">Send…</button>' : ''}` : ''}
       ${state.canWrite && done.length ? `<button class="btn small" type="button" id="clrDone">Clear ${done.length} checked</button>` : ''}
@@ -2441,6 +2525,8 @@ function renderGrocery(){
     </div>`;
   view.querySelectorAll('[data-ck]').forEach(c => c.onchange = async () => { try{ await bdoc('grocery/'+c.dataset.ck).update({ checked: c.checked }); }catch{ c.checked = !c.checked; toast('Couldn’t update that item'); } });
   view.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { b.disabled=true; try{ await bdoc('grocery/'+b.dataset.del).delete(); }catch{ b.disabled=false; } });
+  view.querySelectorAll('[data-have]').forEach(b => b.onclick = async () => { const g = state.grocery.find(x => x.id === b.dataset.have); if(!g) return; b.disabled = true;
+    try{ if(g.week) await dnWrite2(g.week, { have: { [g.key]: g.key } }); await bdoc('grocery/'+g.id).delete(); toast('Left off. You can add it back on the Dinners screen.'); }catch{ b.disabled = false; toast('Couldn’t update that item'); } });
   const cl = $('#copyList'); if(cl) cl.onclick = async () => { try{ await navigator.clipboard.writeText(groceryAsText()); cl.textContent = 'Copied ✓'; setTimeout(() => { if(cl.isConnected) cl.textContent = 'Copy list'; }, 2000); }catch{ toast('Couldn’t copy. Try Send instead.'); } };
   const sl = $('#shareList'); if(sl) sl.onclick = () => { navigator.share({ title: 'Grocery list', text: groceryAsText() }).catch(() => {}); };
   const f = $('#addItem'); if(f) f.onsubmit = async e => { e.preventDefault(); const inp = $('#newItem'); const t = inp.value.trim(); if(!t) return;
