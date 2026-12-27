@@ -678,6 +678,31 @@ ol.method li::before{background:var(--accent);color:var(--accent-ink);font-famil
 .region .rname{position:relative;font-family:'Playfair Display',Georgia,serif;font-weight:800;font-size:1.45rem;line-height:1.1;padding:0 14px;text-shadow:0 1px 8px rgba(0,0,0,.55)}
 .region .rcount{position:relative;padding:3px 14px 13px;font-size:.8rem;opacity:.95;text-shadow:0 1px 6px rgba(0,0,0,.5)}
 .folder{position:relative;display:block;width:100%;height:96px;border:0;border-radius:18px;overflow:hidden;margin:0 0 14px;padding:0;text-align:left;color:#fff;cursor:pointer;background:linear-gradient(135deg,#c2410c,#9d174d)}.folder .rimg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.folder .rshade{position:absolute;inset:0;background:linear-gradient(90deg,rgba(0,0,0,.65),rgba(0,0,0,.1))}.folder .rname{position:absolute;left:18px;top:20px;font-family:var(--serif,inherit);font-size:1.5rem;font-weight:700}.folder .rcount{position:absolute;left:18px;bottom:16px;font-size:.9rem;opacity:.95}
+.dn{max-width:760px;margin:0 auto}
+.dn h1{font-size:1.9rem;margin:6px 0 4px}.dn .sub{color:var(--muted);margin:0 0 16px}
+.dn-card{border:1px solid var(--line);background:var(--surface);border-radius:16px;padding:16px;margin:0 0 14px}
+.dn-card h2{margin:0 0 6px;font-size:1.15rem}.dn-card p{margin:6px 0;color:var(--muted)}
+.dn-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px}.dn-bar .grow{flex:1 1 auto;font-weight:600}
+.dn-count{font-size:.9rem;color:var(--muted);margin:0 0 12px}
+.dn-nights{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.dn-night{border:1px solid var(--line);background:var(--surface);border-radius:16px;padding:12px}
+.dn-night.today{border-color:var(--accent)}
+.dn-head{display:flex;align-items:baseline;gap:8px;margin:0 0 8px;font-weight:700}.dn-head small{font-weight:400;color:var(--muted)}.dn-head .tag{margin-left:auto;font-size:.72rem;border:1px solid var(--accent);color:var(--accent);border-radius:999px;padding:1px 8px;font-weight:600}
+.dn-meal{display:flex;gap:12px;align-items:center}
+.dn-thumb{width:64px;height:64px;border-radius:12px;overflow:hidden;flex:0 0 auto;background:var(--sunk)}.dn-thumb img,.dn-thumb>*{width:100%;height:100%;object-fit:cover;display:block}
+.dn-info{flex:1;min-width:0}.dn-info a{font-weight:700;color:var(--ink);text-decoration:none;overflow-wrap:anywhere}.dn-info small{display:block;color:var(--muted);margin-top:2px}
+.dn-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.dn-pickbtn{width:100%;border:1.5px dashed var(--line);background:transparent;color:var(--accent);border-radius:12px;padding:14px;font:inherit;font-weight:600;cursor:pointer}
+.dn-pickbtn:disabled{opacity:.5;cursor:default;color:var(--muted)}
+.dn-picker{margin-top:10px;border-top:1px solid var(--line);padding-top:10px}
+.dn-picker input{width:100%;box-sizing:border-box;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:12px;padding:11px 14px;font:inherit;margin:0 0 8px}
+.dn-list{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:320px;overflow:auto}
+.dn-opt{width:100%;display:flex;gap:10px;align-items:center;text-align:left;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:12px;padding:8px;font:inherit;cursor:pointer;min-height:48px}
+.dn-opt .dn-thumb{width:44px;height:44px}.dn-opt span{flex:1;min-width:0;overflow-wrap:anywhere}.dn-opt small{display:block;color:var(--muted)}.dn-opt em{font-style:normal;font-size:.72rem;color:#b45309}
+.dn-form{display:grid;gap:12px}.dn-form label{display:grid;gap:4px;font-size:.85rem;color:var(--muted)}
+.dn-form input,.dn-form select,.dn-form textarea{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:12px;padding:11px 14px;font:inherit;font-size:1rem;min-width:0;width:100%;box-sizing:border-box}
+.dn-form .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.dn-set summary{cursor:pointer;font-weight:600;padding:4px 0}
 .coursebar{margin:2px 0 18px}.coursebar .lbl{display:block;font-family:var(--mono);font-size:.7rem;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin:0 0 8px}.coursebar .moodchips{margin:0}.coursebar .chip.hot{border-color:var(--accent);color:var(--accent)}
 .homeall{text-align:center;margin:14px 0 22px}
 .backhome{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;padding:8px 14px;font:inherit;font-size:.9rem;font-weight:600;cursor:pointer;margin:0 0 12px}
@@ -698,6 +723,7 @@ ol.method li::before{background:var(--accent);color:var(--accent-ink);font-famil
     <a class="tab" href="#" data-tab="list"><span class="ico" aria-hidden="true">▦</span>My recipe library <b id="count"></b></a>
     <a class="tab" href="#favorites" data-tab="favorites"><span class="ico" aria-hidden="true">♡</span>Favorites</a>
     <a class="tab" href="#tocook" data-tab="tocook"><span class="ico" aria-hidden="true">◷</span>Want to cook</a>
+    <a class="tab" href="#week" data-tab="week"><span class="ico" aria-hidden="true">🍽</span>Dinners</a>
     <a class="tab" href="#plan" data-tab="plan"><span class="ico" aria-hidden="true">▤</span>Meal plan</a>
     <a class="tab" href="#grocery" data-tab="grocery"><span class="ico" aria-hidden="true">✓</span>Grocery list <b class="badge" id="gbadge" hidden></b></a>
     <a class="tab" href="#inbox" data-tab="inbox"><span class="ico" aria-hidden="true">✉</span>Inbox <b class="badge" id="ibadge" hidden></b></a>
@@ -737,6 +763,7 @@ ol.method li::before{background:var(--accent);color:var(--accent-ink);font-famil
     <div class="ms-who"><span class="avatar" id="msAvatar" aria-hidden="true">✳</span><div><b id="msName">Your kitchen</b><small id="msBook"></small></div><button class="ms-x" type="button" data-close aria-label="Close">×</button></div>
     <div id="msBooks"></div>
     <div class="ms-list">
+      <a class="ms-item" href="#week" data-close>🍽 <span>This week’s dinners</span></a>
       <a class="ms-item" href="#tocook" data-close>◷ <span>Want to cook</span></a>
       <a class="ms-item" href="#inbox" data-close>✉ <span>Inbox</span><b class="bbadge" id="ib3" hidden></b></a>
       <button class="ms-item" type="button" data-proxy="#shareBtn">⇪ <span>Share cookbook</span></button>
@@ -1035,7 +1062,7 @@ const remember = (books, current) => store.set(cacheKey(), { books, current: cur
 async function saveProfile(books, current){ books = books.filter((b,i,a) => b && a.findIndex(x => x.id===b.id)===i); remember(books, current); await profRef().set({ books, current: current||'' , updatedAt: Date.now() }); }
 function openBook(id){
   unsubs.forEach(u => { try{ u(); }catch{} }); unsubs = []; if(reqUnsub){ try{ reqUnsub(); }catch{} reqUnsub = null; } reqDir = ''; state.requests = [];
-  state.bookId = id; state.recipes = []; state.plan = []; state.grocery = []; state.inbox = []; state.members = []; state.bookName = '';
+  state.bookId = id; state.recipes = []; state.dinnerCfg = null; state.weekPlans = []; state.plan = []; state.grocery = []; state.inbox = []; state.members = []; state.bookName = '';
   state.tag = ''; state.book = ''; draft = null; clearTimeout(loadTimer); state.bookMeta = {}; state.invites = []; state.memberInfo = {}; state.wasMember = false; state.canWrite = state.appWrite; state.myRole = 'contributor';
   if(!id){ state.loaded = true; softRender(); return; }
   state.loaded = false; state.slow = false;
@@ -1047,6 +1074,8 @@ function openBook(id){
     if(!snap.metadata.fromCache){ state.loaded = true; state.slow = false; clearTimeout(loadTimer); }
     resolveNames(); softRender(); setTimeout(maybeFill, 1500); }, fail));
   unsubs.push(db.collection(base+'plan').onSnapshot(snap => { state.plan = snap.docs.map(d => ({ id: d.id, ...d.data() })); softRender(); }, ()=>{}));
+  unsubs.push(db.doc(base+'settings/dinner').onSnapshot(s => { state.dinnerCfg = (s.exists && s.data()) || null; softRender(); }, ()=>{}));
+  unsubs.push(db.collection(base+'plans').onSnapshot(snap => { state.weekPlans = snap.docs.map(d => ({ id: d.id, ...d.data() })); softRender(); }, ()=>{}));
   unsubs.push(db.collection(base+'inbox').onSnapshot(snap => { state.inbox = snap.docs.map(d => ({ id: d.id, ...d.data() })); softRender(); }, ()=>{}));
   unsubs.push(db.collection(base+'grocery').onSnapshot(snap => { state.grocery = snap.docs.map(d => ({ id: d.id, ...d.data() })); softRender(); }, ()=>{}));
   unsubs.push(db.doc(base+'meta/info').onSnapshot(s => { state.bookMeta = (s.exists && s.data()) || {}; state.bookName = state.bookMeta.name || ''; applyRole();
@@ -1363,6 +1392,7 @@ function route(){ const h = location.hash.slice(1);
   if(h==='favorites') return {name:'list', mode:'favorites'};
   if(h==='tocook') return {name:'list', mode:'tocook'};
   if(h==='plan') return {name:'plan'};
+  if(h==='week') return {name:'week'};
   if(h==='grocery') return {name:'grocery'};
   if(h==='inbox') return {name:'inbox'};
   if(h==='books') return {name:'books'};
@@ -1467,12 +1497,12 @@ function header(){
   const rt = route(), r = rt.name;
   const bb = $('#bookBtn'); $('#bookWrap').hidden = !state.bookId || SINGLE_BOOK; bb.textContent = '▤ ' + (state.bookName || (state.books.find(b=>b.id===state.bookId)||{}).name || 'Recipe book') + ' ▾';
   document.querySelector('.tabs').hidden = !state.bookId || r==='start';
-  const tab = r==='plan' ? 'plan' : r==='grocery' ? 'grocery' : r==='inbox' ? 'inbox' : (r==='books'||r==='start') ? '' : r==='list' ? (rt.mode || (state.book ? '' : 'list')) : '';
+  const tab = r==='plan' ? 'plan' : r==='week' ? 'week' : r==='grocery' ? 'grocery' : r==='inbox' ? 'inbox' : (r==='books'||r==='start') ? '' : r==='list' ? (rt.mode || (state.book ? '' : 'list')) : '';
   document.querySelectorAll('.tab').forEach(t => { if(t.dataset.tab===tab) t.setAttribute('aria-current','page'); else t.removeAttribute('aria-current'); });
   $('#addBtn').hidden = !state.canWrite || r==='edit' || r==='books' || r==='start' || !state.bookId;
   /* phone layout: bottom tabs, floating add button, and the book chip */
   document.body.dataset.route = r;
-  document.querySelectorAll('[data-bt]').forEach(t => { const on = t.dataset.bt === tab || (t.dataset.bt === 'more' && (tab === 'tocook' || tab === 'inbox')); if(on) t.setAttribute('aria-current','page'); else t.removeAttribute('aria-current'); });
+  document.querySelectorAll('[data-bt]').forEach(t => { const on = t.dataset.bt === tab || (t.dataset.bt === 'more' && (tab === 'tocook' || tab === 'inbox' || tab === 'week')); if(on) t.setAttribute('aria-current','page'); else t.removeAttribute('aria-current'); });
   $('#fab').hidden = !(state.canWrite && state.bookId && r === 'list');   /* library, favorites, want to cook, a collection */
   const pb = $('#phoneBook'); pb.hidden = !state.bookId; pb.textContent = (state.bookName || 'My recipes') + ' ▾';
   $('#count').textContent = state.loaded && !state.error ? state.recipes.length : '';
@@ -1536,10 +1566,123 @@ function render(){
   if(r.name==='edit') return renderEditor(r.id);
   if(r.name==='cook') return renderCook(r.id);
   if(r.name==='plan') return renderPlan();
+  if(r.name==='week') return renderDinners();
   if(r.name==='grocery') return renderGrocery();
   if(r.name==='inbox') return renderInbox();
   draft = null;
   renderList();
+}
+
+/* ---------- Dinners: settings for a book, and a This week screen where dinners are picked by hand ---------- */
+const DINNER_DEFAULTS = { enabled: false, dinnersPerWeek: 5, shoppingDay: 0, servings: 4, weeknightMaxMinutes: 45, staples: [], avoid: [] };
+const DINNER_MIN_RECIPES = 10;
+const DAY_NAMES = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const dinnerCfg = () => ({ ...DINNER_DEFAULTS, ...(state.dinnerCfg || {}) });
+const termList = v => [...new Set(String(Array.isArray(v) ? v.join('\n') : v || '').split(/[\n,;]+/).map(x => x.trim().replace(/\s+/g, ' ')).filter(x => x.length > 1))].slice(0, 60);
+const reEsc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function mentionsAvoided(r, avoid){
+  if(!avoid.length) return false;
+  const text = (r.ingredients || []).join('\n');
+  return avoid.some(t => new RegExp('\\b' + reEsc(t) + '(e?s)?\\b', 'i').test(text));
+}
+/* in the book, tagged Dinner or with no meal-type tag, not waiting for review, and free of the foods to avoid */
+function dinnerPool(all, cfg){
+  const avoid = termList(cfg.avoid);
+  return all.filter(r => { const ts = canonList(r.tags); const course = ts.some(t => groupOf(t) === 'Course');
+    return (r.ingredients || []).length && !r.needsReview && (ts.includes('Dinner') || !course) && !mentionsAvoided(r, avoid); });
+}
+const weekStartFor = (d, shopDay) => addDays(new Date(d.getFullYear(), d.getMonth(), d.getDate()), -((d.getDay() - shopDay + 7) % 7));
+let dnWeek = null, dnPick = '';
+function dinnerForm(cfg, setup){
+  const ds = DAY_NAMES.map((n, i) => `<option value="${i}"${cfg.shoppingDay === i ? ' selected' : ''}>${n}</option>`).join('');
+  return `<form class="dn-form" id="dnForm" novalidate>
+    <div class="two"><label>Dinners per week<input id="dnPer" type="number" min="1" max="7" inputmode="numeric" value="${cfg.dinnersPerWeek}"></label>
+    <label>People eating<input id="dnServ" type="number" min="1" max="20" inputmode="numeric" value="${cfg.servings}"></label></div>
+    <div class="two"><label>Shopping day<select id="dnShop">${ds}</select></label>
+    <label>Weeknight time limit (minutes)<input id="dnMax" type="number" min="10" max="240" step="5" inputmode="numeric" value="${cfg.weeknightMaxMinutes}"></label></div>
+    <label>Foods to avoid <small>One per line or separated by commas. Recipes with these are never offered. Always check labels.</small><textarea id="dnAvoid" rows="2" placeholder="peanuts, shellfish">${esc(termList(cfg.avoid).join(', '))}</textarea></label>
+    <label>Staples you always have <small>Kept off the grocery list later.</small><textarea id="dnStaples" rows="2" placeholder="salt, olive oil, flour">${esc(termList(cfg.staples).join(', '))}</textarea></label>
+    <div class="dn-acts"><button class="btn primary" type="submit" id="dnSave">${setup ? 'Turn on dinner planning' : 'Save settings'}</button>${!setup && cfg.enabled ? '<button class="btn ghost" type="button" id="dnOff">Turn off</button>' : ''}</div>
+    <span id="dnMsg" class="status" role="status"></span></form>`;
+}
+function bindDinnerForm(){
+  const f = $('#dnForm'); if(!f) return;
+  f.onsubmit = async e => { e.preventDefault();
+    const num = (id, lo, hi, d) => { const v = Math.round(Number($(id).value)); return Number.isFinite(v) && v >= lo && v <= hi ? v : d; };
+    const cur = dinnerCfg();
+    const next = { ...(state.dinnerCfg || {}), enabled: true, dinnersPerWeek: num('#dnPer', 1, 7, cur.dinnersPerWeek), servings: num('#dnServ', 1, 20, cur.servings),
+      shoppingDay: num('#dnShop', 0, 6, cur.shoppingDay), weeknightMaxMinutes: num('#dnMax', 10, 240, cur.weeknightMaxMinutes),
+      avoid: termList($('#dnAvoid').value), staples: termList($('#dnStaples').value), timeZone: (Intl.DateTimeFormat().resolvedOptions().timeZone || ''), updatedAt: Date.now() };
+    $('#dnSave').disabled = true;
+    try{ await bdoc('settings/dinner').set(next); state.dinnerCfg = next; dnWeek = null; toast('Dinner settings saved'); renderDinners(); }
+    catch(err){ $('#dnSave').disabled = false; $('#dnMsg').textContent = 'Couldn’t save (' + (err.code || 'error') + '). Try again.'; } };
+  const off = $('#dnOff'); if(off) off.onclick = async () => { try{ await bdoc('settings/dinner').set({ ...(state.dinnerCfg || {}), enabled: false, updatedAt: Date.now() }); toast('Dinner planning is off'); }catch{ toast('Couldn’t turn it off'); } };
+}
+function renderDinners(){
+  if(gate()) return;
+  const cfg = dinnerCfg(), manage = canManage(), pool = dinnerPool(state.recipes, cfg);
+  const intro = `<div class="dn"><h1>This week’s dinners</h1>`;
+  if(!cfg.enabled){
+    view.innerHTML = intro + `<p class="sub">Pick the week’s dinners from your own recipes, in one place.</p>
+      <div class="dn-card"><h2>Set up dinner planning</h2>${manage ? '<p>A few choices for this book. You can change them any time.</p>' + dinnerForm(cfg, true)
+      : '<p>The owner or an admin of this book turns this on. Ask them to open <b>Dinners</b> and set it up.</p>'}</div></div>`;
+    bindDinnerForm(); return;
+  }
+  if(pool.length < DINNER_MIN_RECIPES){
+    const need = DINNER_MIN_RECIPES - pool.length;
+    view.innerHTML = intro + `<div class="dn-card"><h2>Add ${need} more dinner${need === 1 ? '' : 's'} to turn this on</h2>
+      <p>Planning five dinners a week with no repeats needs at least ${DINNER_MIN_RECIPES} dinner recipes. This book has ${pool.length}.</p>
+      <p>Recipes count when they are tagged <b>Dinner</b> (or have no meal type), are filled in, and don’t contain a food on your avoid list.</p></div>
+      ${manage ? `<details class="dn-card dn-set"><summary>Dinner settings</summary>${dinnerForm(cfg, false)}</details>` : ''}</div>`;
+    bindDinnerForm(); return;
+  }
+  const today = new Date(), todayK = iso(today), thisWs = weekStartFor(today, cfg.shoppingDay);
+  const ws = dnWeek ? weekStartFor(dnWeek, cfg.shoppingDay) : thisWs, wsK = iso(ws), isThis = wsK === iso(thisWs);
+  const planDoc = state.weekPlans.find(w => w.id === wsK), days = (planDoc && planDoc.days) || {};
+  const picked = Object.values(days).filter(d => d && d.recipeId).length, full = picked >= cfg.dinnersPerWeek;
+  const usedIds = new Set(Object.values(days).map(d => d && d.recipeId).filter(Boolean));
+  const nights = Array.from({ length: 7 }, (_, i) => addDays(ws, i));
+  const write = state.canWrite;
+  const night = d => { const k = iso(d), e = days[k], r = e && e.recipeId ? byId(e.recipeId) : null, isToday = k === todayK;
+    const t = r ? (Number(r.prepMinutes) || 0) + (Number(r.cookMinutes) || 0) : 0;
+    let body;
+    if(e && e.recipeId){
+      body = `<div class="dn-meal"><div class="dn-thumb">${thumbHTML(r)}</div><div class="dn-info">${r ? `<a href="#r-${esc(r.id)}">${esc(r.title)}</a><small>${t ? esc(mins(t)) : 'time not set'}${r.servings ? ' · serves ' + esc(r.servings) : ''}</small>` : '<b>This recipe was removed</b><small>Pick another dinner for this night.</small>'}${e.locked ? '<small>🔒 Locked</small>' : ''}</div></div>
+        ${write ? `<div class="dn-acts"><button class="btn small ghost" type="button" data-lock="${k}">${e.locked ? 'Unlock' : '🔒 Lock'}</button>
+          <button class="btn small ghost" type="button" data-change="${k}"${e.locked ? ' disabled' : ''}>Change</button>
+          <button class="btn small ghost" type="button" data-clear="${k}"${e.locked ? ' disabled' : ''}>Clear</button></div>` : ''}`;
+    } else body = write ? `<button class="dn-pickbtn" type="button" data-open="${k}"${full ? ' disabled' : ''}>＋ Pick a dinner</button>${full ? '<small class="status">All ' + cfg.dinnersPerWeek + ' dinners are picked. Clear one to pick another night.</small>' : ''}` : '<small class="status">Nothing picked yet.</small>';
+    const weekend = d.getDay() === 0 || d.getDay() === 6;
+    const picker = dnPick === k && write ? `<div class="dn-picker"><input id="dnQ" type="search" placeholder="Search your dinners" autocomplete="off" aria-label="Search your dinners">
+      <ul class="dn-list">${pool.filter(x => !usedIds.has(x.id) || (e && e.recipeId === x.id)).sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0) || String(a.title).localeCompare(String(b.title))).map(x => {
+        const tm = (Number(x.prepMinutes) || 0) + (Number(x.cookMinutes) || 0), long = !weekend && tm > cfg.weeknightMaxMinutes;
+        return `<li><button class="dn-opt" type="button" data-use="${esc(x.id)}" data-text="${esc((x.title + ' ' + (x.ingredients || []).join(' ')).toLowerCase())}"><span class="dn-thumb">${thumbHTML(x)}</span><span>${esc(x.title)}<small>${tm ? esc(mins(tm)) : 'time not set'}${long ? ' <em>over your weeknight limit</em>' : ''}</small></span></button></li>`; }).join('')}</ul>
+      <div class="dn-acts"><button class="btn small ghost" type="button" id="dnCancel">Cancel</button></div></div>` : '';
+    return `<li class="dn-night${isToday ? ' today' : ''}" data-night="${k}"><div class="dn-head">${esc(dayName(d))} <small>${esc(shortDate(d))}</small>${isToday ? '<span class="tag">Tonight</span>' : ''}</div>${body}${picker}</li>`; };
+  view.innerHTML = intro + `<div class="dn-bar"><button class="btn small ghost" type="button" id="dnPrev" aria-label="Previous week">‹</button>
+      <span class="grow">${isThis ? 'This week' : 'Week of ' + esc(shortDate(ws))} · ${esc(shortDate(ws))} to ${esc(shortDate(addDays(ws, 6)))}</span>
+      ${!isThis ? '<button class="btn small ghost" type="button" id="dnNow">This week</button>' : ''}<button class="btn small ghost" type="button" id="dnNext" aria-label="Next week">›</button></div>
+    <p class="dn-count" id="dnCount">${picked} of ${cfg.dinnersPerWeek} dinners picked${!write ? ' · you can view this plan but not change it' : ''}</p>
+    <ul class="dn-nights">${nights.map(night).join('')}</ul>
+    ${manage ? `<details class="dn-card dn-set" style="margin-top:16px"><summary>Dinner settings</summary>${dinnerForm(cfg, false)}</details>` : ''}</div>`;
+  const write2 = async (k, patch) => { const ex = state.weekPlans.find(w => w.id === wsK);
+    try{ if(ex) await bdoc('plans/' + wsK).update({ days: { [k]: patch }, updatedAt: Date.now() });
+      else await bdoc('plans/' + wsK).set({ weekStart: wsK, days: { [k]: patch }, createdAt: Date.now(), updatedAt: Date.now() }); return true; }
+    catch(err){ toast('Couldn’t save that (' + (err.code || 'error') + ')'); return false; } };
+  $('#dnPrev').onclick = () => { dnWeek = addDays(ws, -7); dnPick = ''; renderDinners(); };
+  $('#dnNext').onclick = () => { dnWeek = addDays(ws, 7); dnPick = ''; renderDinners(); };
+  const nw = $('#dnNow'); if(nw) nw.onclick = () => { dnWeek = null; dnPick = ''; renderDinners(); };
+  view.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { dnPick = b.dataset.open; renderDinners(); const q = $('#dnQ'); if(q) q.focus(); });
+  view.querySelectorAll('[data-change]').forEach(b => b.onclick = () => { dnPick = b.dataset.change; renderDinners(); const q = $('#dnQ'); if(q) q.focus(); });
+  const cn = $('#dnCancel'); if(cn) cn.onclick = () => { dnPick = ''; renderDinners(); };
+  const q = $('#dnQ'); if(q) q.oninput = () => { const v = q.value.trim().toLowerCase(); view.querySelectorAll('.dn-opt').forEach(o => { o.parentElement.hidden = !!v && !o.dataset.text.includes(v); }); };
+  view.querySelectorAll('[data-use]').forEach(b => b.onclick = async () => { const k = dnPick; if(!k) return;
+    const was = days[k] && days[k].recipeId;
+    if(!was && Object.values(days).filter(d => d && d.recipeId).length >= cfg.dinnersPerWeek){ toast('All ' + cfg.dinnersPerWeek + ' dinners are picked'); return; }
+    dnPick = ''; await write2(k, { date: k, recipeId: b.dataset.use, status: 'planned', locked: false, prepNote: '', pickedBy: state.me || '' }); renderDinners(); });
+  view.querySelectorAll('[data-lock]').forEach(b => b.onclick = async () => { const k = b.dataset.lock, e = days[k]; if(!e) return; await write2(k, { locked: !e.locked }); renderDinners(); });
+  view.querySelectorAll('[data-clear]').forEach(b => b.onclick = async () => { const k = b.dataset.clear; await write2(k, { __delete__: true }); renderDinners(); });
+  bindDinnerForm();
 }
 function gate(){
   if(state.error){ view.innerHTML = '<div class="empty"><h2>Recipe box unavailable</h2><p>'+esc(state.error)+'</p></div>'; return true; }
