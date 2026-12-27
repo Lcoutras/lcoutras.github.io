@@ -703,6 +703,11 @@ ol.method li::before{background:var(--accent);color:var(--accent-ink);font-famil
 .dn-form input,.dn-form select,.dn-form textarea{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:12px;padding:11px 14px;font:inherit;font-size:1rem;min-width:0;width:100%;box-sizing:border-box}
 .dn-form .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .dn-set summary{cursor:pointer;font-weight:600;padding:4px 0}
+.dn-home{display:flex;gap:10px;align-items:center;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--surface));color:var(--ink);text-decoration:none;border-radius:16px;padding:12px 14px;margin:0 0 14px}
+.dn-home b{display:block}.dn-home small{color:var(--muted)}.dn-home .go{margin-left:auto;color:var(--accent);font-weight:700}
+.dn-tonight .dn-thumb{width:96px;height:96px}.dn-tonight h2{font-size:1.4rem;margin:0}
+.dn-big{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.dn-big .btn{flex:1 1 140px;justify-content:center;padding:12px 14px}
+.dn-done{color:#15803d;font-weight:700}
 .coursebar{margin:2px 0 18px}.coursebar .lbl{display:block;font-family:var(--mono);font-size:.7rem;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin:0 0 8px}.coursebar .moodchips{margin:0}.coursebar .chip.hot{border-color:var(--accent);color:var(--accent)}
 .homeall{text-align:center;margin:14px 0 22px}
 .backhome{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;padding:8px 14px;font:inherit;font-size:.9rem;font-weight:600;cursor:pointer;margin:0 0 12px}
@@ -1062,7 +1067,7 @@ const remember = (books, current) => store.set(cacheKey(), { books, current: cur
 async function saveProfile(books, current){ books = books.filter((b,i,a) => b && a.findIndex(x => x.id===b.id)===i); remember(books, current); await profRef().set({ books, current: current||'' , updatedAt: Date.now() }); }
 function openBook(id){
   unsubs.forEach(u => { try{ u(); }catch{} }); unsubs = []; if(reqUnsub){ try{ reqUnsub(); }catch{} reqUnsub = null; } reqDir = ''; state.requests = [];
-  state.bookId = id; state.recipes = []; state.dinnerCfg = null; state.weekPlans = []; state.plan = []; state.grocery = []; state.inbox = []; state.members = []; state.bookName = '';
+  state.bookId = id; state.recipes = []; state.dinnerCfg = null; state.weekPlans = []; state.dinnerLog = []; state.plan = []; state.grocery = []; state.inbox = []; state.members = []; state.bookName = '';
   state.tag = ''; state.book = ''; draft = null; clearTimeout(loadTimer); state.bookMeta = {}; state.invites = []; state.memberInfo = {}; state.wasMember = false; state.canWrite = state.appWrite; state.myRole = 'contributor';
   if(!id){ state.loaded = true; softRender(); return; }
   state.loaded = false; state.slow = false;
@@ -1076,6 +1081,7 @@ function openBook(id){
   unsubs.push(db.collection(base+'plan').onSnapshot(snap => { state.plan = snap.docs.map(d => ({ id: d.id, ...d.data() })); softRender(); }, ()=>{}));
   unsubs.push(db.doc(base+'settings/dinner').onSnapshot(s => { state.dinnerCfg = (s.exists && s.data()) || null; softRender(); }, ()=>{}));
   unsubs.push(db.collection(base+'plans').onSnapshot(snap => { state.weekPlans = snap.docs.map(d => ({ id: d.id, ...d.data() })); softRender(); }, ()=>{}));
+  unsubs.push(db.collection(base+'dinnerLog').onSnapshot(snap => { state.dinnerLog = snap.docs.map(d => ({ id: d.id, ...d.data() })); softRender(); }, ()=>{}));
   unsubs.push(db.collection(base+'inbox').onSnapshot(snap => { state.inbox = snap.docs.map(d => ({ id: d.id, ...d.data() })); softRender(); }, ()=>{}));
   unsubs.push(db.collection(base+'grocery').onSnapshot(snap => { state.grocery = snap.docs.map(d => ({ id: d.id, ...d.data() })); softRender(); }, ()=>{}));
   unsubs.push(db.doc(base+'meta/info').onSnapshot(s => { state.bookMeta = (s.exists && s.data()) || {}; state.bookName = state.bookMeta.name || ''; applyRole();
@@ -1393,6 +1399,7 @@ function route(){ const h = location.hash.slice(1);
   if(h==='tocook') return {name:'list', mode:'tocook'};
   if(h==='plan') return {name:'plan'};
   if(h==='week') return {name:'week'};
+  if(h==='tonight') return {name:'tonight'};
   if(h==='grocery') return {name:'grocery'};
   if(h==='inbox') return {name:'inbox'};
   if(h==='books') return {name:'books'};
@@ -1497,7 +1504,7 @@ function header(){
   const rt = route(), r = rt.name;
   const bb = $('#bookBtn'); $('#bookWrap').hidden = !state.bookId || SINGLE_BOOK; bb.textContent = '▤ ' + (state.bookName || (state.books.find(b=>b.id===state.bookId)||{}).name || 'Recipe book') + ' ▾';
   document.querySelector('.tabs').hidden = !state.bookId || r==='start';
-  const tab = r==='plan' ? 'plan' : r==='week' ? 'week' : r==='grocery' ? 'grocery' : r==='inbox' ? 'inbox' : (r==='books'||r==='start') ? '' : r==='list' ? (rt.mode || (state.book ? '' : 'list')) : '';
+  const tab = r==='plan' ? 'plan' : (r==='week' || r==='tonight') ? 'week' : r==='grocery' ? 'grocery' : r==='inbox' ? 'inbox' : (r==='books'||r==='start') ? '' : r==='list' ? (rt.mode || (state.book ? '' : 'list')) : '';
   document.querySelectorAll('.tab').forEach(t => { if(t.dataset.tab===tab) t.setAttribute('aria-current','page'); else t.removeAttribute('aria-current'); });
   $('#addBtn').hidden = !state.canWrite || r==='edit' || r==='books' || r==='start' || !state.bookId;
   /* phone layout: bottom tabs, floating add button, and the book chip */
@@ -1567,6 +1574,7 @@ function render(){
   if(r.name==='cook') return renderCook(r.id);
   if(r.name==='plan') return renderPlan();
   if(r.name==='week') return renderDinners();
+  if(r.name==='tonight') return renderTonight();
   if(r.name==='grocery') return renderGrocery();
   if(r.name==='inbox') return renderInbox();
   draft = null;
@@ -1647,8 +1655,8 @@ function renderDinners(){
     const t = r ? (Number(r.prepMinutes) || 0) + (Number(r.cookMinutes) || 0) : 0;
     let body;
     if(e && e.recipeId){
-      body = `<div class="dn-meal"><div class="dn-thumb">${thumbHTML(r)}</div><div class="dn-info">${r ? `<a href="#r-${esc(r.id)}">${esc(r.title)}</a><small>${t ? esc(mins(t)) : 'time not set'}${r.servings ? ' · serves ' + esc(r.servings) : ''}</small>` : '<b>This recipe was removed</b><small>Pick another dinner for this night.</small>'}${e.locked ? '<small>🔒 Locked</small>' : ''}</div></div>
-        ${write ? `<div class="dn-acts"><button class="btn small ghost" type="button" data-lock="${k}">${e.locked ? 'Unlock' : '🔒 Lock'}</button>
+      body = `<div class="dn-meal"><div class="dn-thumb">${thumbHTML(r)}</div><div class="dn-info">${r ? `<a href="#r-${esc(r.id)}">${esc(r.title)}</a><small>${t ? esc(mins(t)) : 'time not set'}${r.servings ? ' · serves ' + esc(r.servings) : ''}</small>` : '<b>This recipe was removed</b><small>Pick another dinner for this night.</small>'}${e.locked ? '<small>🔒 Locked</small>' : ''}${e.status === 'cooked' ? '<small class="dn-done">✓ Cooked</small>' : ''}</div></div>
+        ${write && e.status !== 'cooked' ? `<div class="dn-acts"><button class="btn small ghost" type="button" data-lock="${k}">${e.locked ? 'Unlock' : '🔒 Lock'}</button>
           <button class="btn small ghost" type="button" data-change="${k}"${e.locked ? ' disabled' : ''}>Change</button>
           <button class="btn small ghost" type="button" data-clear="${k}"${e.locked ? ' disabled' : ''}>Clear</button></div>` : ''}`;
     } else body = write ? `<button class="dn-pickbtn" type="button" data-open="${k}"${full ? ' disabled' : ''}>＋ Pick a dinner</button>${full ? '<small class="status">All ' + cfg.dinnersPerWeek + ' dinners are picked. Clear one to pick another night.</small>' : ''}` : '<small class="status">Nothing picked yet.</small>';
@@ -1663,12 +1671,13 @@ function renderDinners(){
       <span class="grow">${isThis ? 'This week' : 'Week of ' + esc(shortDate(ws))} · ${esc(shortDate(ws))} to ${esc(shortDate(addDays(ws, 6)))}</span>
       ${!isThis ? '<button class="btn small ghost" type="button" id="dnNow">This week</button>' : ''}<button class="btn small ghost" type="button" id="dnNext" aria-label="Next week">›</button></div>
     <p class="dn-count" id="dnCount">${picked} of ${cfg.dinnersPerWeek} dinners picked${!write ? ' · you can view this plan but not change it' : ''}</p>
+    <div class="dn-acts" style="margin:0 0 12px">${write && !full ? '<button class="btn primary small" type="button" id="dnAuto">✨ Pick the rest for me</button>' : ''}${days[todayK] && days[todayK].recipeId ? '<a class="btn small" href="#tonight">Open tonight →</a>' : ''}</div>
     <ul class="dn-nights">${nights.map(night).join('')}</ul>
     ${manage ? `<details class="dn-card dn-set" style="margin-top:16px"><summary>Dinner settings</summary>${dinnerForm(cfg, false)}</details>` : ''}</div>`;
-  const write2 = async (k, patch) => { const ex = state.weekPlans.find(w => w.id === wsK);
-    try{ if(ex) await bdoc('plans/' + wsK).update({ days: { [k]: patch }, updatedAt: Date.now() });
-      else await bdoc('plans/' + wsK).set({ weekStart: wsK, days: { [k]: patch }, createdAt: Date.now(), updatedAt: Date.now() }); return true; }
-    catch(err){ toast('Couldn’t save that (' + (err.code || 'error') + ')'); return false; } };
+  const write2 = (k, patch) => dnWrite(wsK, { [k]: patch });
+  const au = $('#dnAuto'); if(au) au.onclick = async () => { au.disabled = true; au.textContent = 'Picking…';
+    const n = await dnAutoPick(cfg, wsK, days);
+    toast(n > 0 ? 'Picked ' + n + ' dinner' + (n === 1 ? '' : 's') + '. Change any you don’t want.' : 'No more dinners fit the rules for the nights left. Try the manual pick.'); renderDinners(); };
   $('#dnPrev').onclick = () => { dnWeek = addDays(ws, -7); dnPick = ''; renderDinners(); };
   $('#dnNext').onclick = () => { dnWeek = addDays(ws, 7); dnPick = ''; renderDinners(); };
   const nw = $('#dnNow'); if(nw) nw.onclick = () => { dnWeek = null; dnPick = ''; renderDinners(); };
@@ -1683,6 +1692,126 @@ function renderDinners(){
   view.querySelectorAll('[data-lock]').forEach(b => b.onclick = async () => { const k = b.dataset.lock, e = days[k]; if(!e) return; await write2(k, { locked: !e.locked }); renderDinners(); });
   view.querySelectorAll('[data-clear]').forEach(b => b.onclick = async () => { const k = b.dataset.clear; await write2(k, { __delete__: true }); renderDinners(); });
   bindDinnerForm();
+}
+
+/* ---------- picking, the dinner log, and the Tonight screen ---------- */
+const PROTEIN_WORDS = [['chicken', /\bchicken\b/i], ['beef', /\b(beef|steak|brisket|sirloin)\b/i], ['pork', /\b(pork|bacon|sausage|ham|prosciutto)\b/i],
+  ['seafood', /\b(salmon|tuna|cod|tilapia|halibut|trout|fish|shrimp|prawns?|scallops?|crab|mussels)\b/i], ['turkey', /\bturkey\b/i], ['lamb', /\blamb\b/i], ['tofu', /\b(tofu|tempeh)\b/i]];
+const mainProtein = r => { for(const line of (r.ingredients || [])) for(const [n, re] of PROTEIN_WORDS) if(re.test(line)) return n; return ''; };
+const mealMinutes = r => (Number(r.prepMinutes) || 0) + (Number(r.cookMinutes) || 0);
+const dayDiff = (a, b) => Math.round((new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / 864e5);
+const isWeekendK = k => { const g = new Date(k + 'T12:00:00').getDay(); return g === 0 || g === 6; };
+function dinnerHistory(){
+  const out = [];
+  for(const w of (state.weekPlans || [])) for(const [k, e] of Object.entries(w.days || {})) if(e && e.recipeId) out.push({ id: e.recipeId, date: k });
+  for(const l of (state.dinnerLog || [])) if(l.action === 'cooked' && l.recipeId && l.date) out.push({ id: l.recipeId, date: l.date });
+  return out;
+}
+/* Rules in order: not cooked or planned within 14 days, fits the night, no more than two with one main protein,
+   not swapped away three times in 60 days. Then favorites and recipes cooked before rank higher. */
+function rankDinners(cfg, k, extra, weekRecipes){
+  const hist = dinnerHistory().concat(extra || []), now = Date.now(), wk = isWeekendK(k), pc = {};
+  (weekRecipes || []).forEach(r => { const q = mainProtein(r); if(q) pc[q] = (pc[q] || 0) + 1; });
+  const swaps = {}; for(const l of (state.dinnerLog || [])) if(l.action === 'swap' && l.recipeId && now - (l.at || 0) < 60 * 864e5) swaps[l.recipeId] = (swaps[l.recipeId] || 0) + 1;
+  return dinnerPool(state.recipes, cfg).filter(r => {
+    if(hist.some(h => h.id === r.id && Math.abs(dayDiff(h.date, k)) < 14)) return false;
+    if((swaps[r.id] || 0) >= 3) return false;
+    if(!wk && mealMinutes(r) > cfg.weeknightMaxMinutes) return false;
+    const q = mainProtein(r); if(q && pc[q] >= 2) return false;
+    return true; })
+    .map(r => ({ r, s: (r.favorite ? 2 : 0) + (r.cooked ? 1 : 0) + Math.random() * 1.5 + (wk && mealMinutes(r) > cfg.weeknightMaxMinutes ? 1.5 : 0) }))
+    .sort((a, b) => b.s - a.s).map(x => x.r);
+}
+async function dnWrite(wsK, patch){
+  const ex = state.weekPlans.find(w => w.id === wsK);
+  try{
+    if(ex) await bdoc('plans/' + wsK).update({ days: patch, updatedAt: Date.now() });
+    else { const days = {}; for(const [k, v] of Object.entries(patch)) if(!(v && v.__delete__)) days[k] = v;
+      await bdoc('plans/' + wsK).set({ weekStart: wsK, days, createdAt: Date.now(), updatedAt: Date.now() }); }
+    return true;
+  }catch(err){ toast('Couldn’t save that (' + (err.code || 'error') + ')'); return false; }
+}
+const dnLog = (action, recipeId, date) => { const id = 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  return bdoc('dinnerLog/' + id).set({ date, recipeId, action, by: state.me || '', at: Date.now() }).catch(() => {}); };
+async function dnAutoPick(cfg, wsK, days){
+  const ws = new Date(wsK + 'T12:00:00'), todayK = iso(new Date());
+  const have = Object.values(days).filter(e => e && e.recipeId);
+  let need = cfg.dinnersPerWeek - have.length; if(need <= 0) return 0;
+  const nights = Array.from({ length: 7 }, (_, i) => iso(addDays(ws, i))).filter(k => k >= todayK && !(days[k] && days[k].recipeId));
+  const extra = [], week = have.map(e => byId(e.recipeId)).filter(Boolean), patch = {};
+  let anyNew = week.some(r => !r.cooked);
+  for(const k of nights){
+    if(need <= 0) break;
+    const c = rankDinners(cfg, k, extra, week); if(!c.length) continue;
+    const r = (!anyNew && need === 1) ? (c.find(x => !x.cooked) || c[0]) : c[0];
+    patch[k] = { date: k, recipeId: r.id, status: 'planned', locked: false, prepNote: '', pickedBy: 'auto' };
+    extra.push({ id: r.id, date: k }); week.push(r); if(!r.cooked) anyNew = true; need--;
+  }
+  const n = Object.keys(patch).length; if(!n) return 0;
+  return (await dnWrite(wsK, patch)) ? n : 0;
+}
+/* the next night with no dinner: later this week, else the first free night of next week */
+function nextOpenNight(cfg, fromK){
+  const ws = weekStartFor(new Date(fromK + 'T12:00:00'), cfg.shoppingDay);
+  for(let w = 0; w < 3; w++){
+    const wk = addDays(ws, 7 * w), wsK = iso(wk), pd = state.weekPlans.find(x => x.id === wsK), days = (pd && pd.days) || {};
+    for(let i = 0; i < 7; i++){ const k = iso(addDays(wk, i)); if(k > fromK && !(days[k] && days[k].recipeId)) return { wsK, k }; }
+  }
+  return null;
+}
+const todaysDinner = cfg => { const t = new Date(), k = iso(t), wsK = iso(weekStartFor(t, cfg.shoppingDay));
+  const pd = state.weekPlans.find(w => w.id === wsK), e = pd && pd.days && pd.days[k]; return e && e.recipeId ? { k, wsK, e } : null; };
+function tonightCardHTML(){
+  const cfg = dinnerCfg(); if(!cfg.enabled || !state.weekPlans) return '';
+  const t = todaysDinner(cfg); if(!t) return ''; const r = byId(t.e.recipeId); if(!r) return '';
+  return `<a class="dn-home" href="#tonight"><span aria-hidden="true">🍽</span><span><small>${t.e.status === 'cooked' ? 'Tonight · cooked' : 'Tonight'}</small><b>${esc(r.title)}</b></span><span class="go">Open →</span></a>`;
+}
+let tnSwap = false;
+function renderTonight(){
+  if(gate()) return;
+  const cfg = dinnerCfg(), t = cfg.enabled ? todaysDinner(cfg) : null, write = state.canWrite;
+  if(!t){
+    view.innerHTML = `<div class="dn"><h1>Tonight</h1><div class="dn-card"><h2>${cfg.enabled ? 'Nothing planned for tonight' : 'Dinner planning is off'}</h2>
+      <p>${cfg.enabled ? 'Pick a dinner for tonight on the week screen.' : 'Turn it on from the Dinners tab to plan the week.'}</p><div class="dn-acts"><a class="btn primary" href="#week">Open this week’s dinners</a></div></div></div>`; return; }
+  const { k, wsK, e } = t, r = byId(e.recipeId), cooked = e.status === 'cooked', mm = r ? mealMinutes(r) : 0;
+  let swapHTML = '';
+  if(tnSwap && write && !cooked){
+    const pd = state.weekPlans.find(w => w.id === wsK), days = (pd && pd.days) || {};
+    const trades = Object.entries(days).filter(([d, x]) => d > k && x && x.recipeId && !x.locked && x.status !== 'cooked' && byId(x.recipeId));
+    const week = Object.values(days).map(x => x && byId(x.recipeId)).filter(Boolean);
+    const sugg = rankDinners(cfg, k, [], week).slice(0, 3);
+    swapHTML = `<div class="dn-card"><h2>Swap tonight’s dinner</h2>
+      ${trades.length ? '<p>Trade places with another night:</p><ul class="dn-list">' + trades.map(([d, x]) => { const o = byId(x.recipeId); return `<li><button class="dn-opt" type="button" data-trade="${d}"><span class="dn-thumb">${thumbHTML(o)}</span><span>${esc(o.title)}<small>${esc(dayName(new Date(d + 'T12:00:00')))}</small></span></button></li>`; }).join('') + '</ul>' : ''}
+      ${sugg.length ? '<p>Or cook one of these instead (tonight’s dinner moves to a later night):</p><ul class="dn-list">' + sugg.map(o => `<li><button class="dn-opt" type="button" data-sugg="${esc(o.id)}"><span class="dn-thumb">${thumbHTML(o)}</span><span>${esc(o.title)}<small>${mealMinutes(o) ? esc(mins(mealMinutes(o))) : 'time not set'}</small></span></button></li>`).join('') + '</ul>' : '<p>No other dinner fits the rules tonight.</p>'}
+      <div class="dn-acts"><button class="btn small ghost" type="button" id="tnCancel">Cancel</button></div></div>`;
+  }
+  view.innerHTML = `<div class="dn dn-tonight"><h1>Tonight</h1><p class="sub">${esc(dayName(new Date(k + 'T12:00:00')))}, ${esc(shortDate(new Date(k + 'T12:00:00')))}</p>
+    <div class="dn-card"><div class="dn-meal"><div class="dn-thumb">${thumbHTML(r)}</div><div class="dn-info">${r ? `<h2>${esc(r.title)}</h2><small>${mm ? esc(mins(mm)) + ' total' : 'time not set'}${r.servings ? ' · serves ' + esc(r.servings) : ''}</small>` : '<h2>This recipe was removed</h2><small>Pick another dinner on the week screen.</small>'}${cooked ? '<small class="dn-done">✓ Cooked tonight</small>' : ''}</div></div>
+      <div class="dn-big">${r ? `<a class="btn primary" href="#r-${esc(r.id)}">Cook it</a>` : ''}
+      ${write && !cooked && r ? '<button class="btn" type="button" id="tnDone">✓ We cooked it</button>' : ''}
+      ${write && !cooked ? '<button class="btn" type="button" id="tnSwap">Swap</button><button class="btn" type="button" id="tnSkip">Not tonight</button>' : ''}</div>
+      <span id="tnMsg" class="status" role="status"></span></div>${swapHTML}
+    <p><a href="#week">See the whole week →</a></p></div>`;
+  const busy = on => view.querySelectorAll('button').forEach(b => b.disabled = on);
+  const d1 = $('#tnDone'); if(d1) d1.onclick = async () => { busy(true);
+    if(await dnWrite(wsK, { [k]: { status: 'cooked' } })){ try{ if(!r.cooked) await bdoc('recipes/' + r.id).update({ cooked: true }); }catch{} dnLog('cooked', r.id, k); toast('Marked as cooked. Another delicious memory made.'); }
+    renderTonight(); };
+  const sw = $('#tnSwap'); if(sw) sw.onclick = () => { tnSwap = true; renderTonight(); };
+  const cn = $('#tnCancel'); if(cn) cn.onclick = () => { tnSwap = false; renderTonight(); };
+  /* tonight's dinner goes to the next open night; if the week is full it carries into next week's plan */
+  const moveLater = async () => { const nx = nextOpenNight(cfg, k); if(!nx) return null;
+    const ok = await dnWrite(nx.wsK, { [nx.k]: { date: nx.k, recipeId: e.recipeId, status: 'planned', locked: !!e.locked, prepNote: e.prepNote || '', pickedBy: e.pickedBy || '' } }); return ok ? nx : false; };
+  const sk = $('#tnSkip'); if(sk) sk.onclick = async () => { busy(true);
+    const nx = await moveLater(); if(nx === false){ busy(false); return; }
+    if(await dnWrite(wsK, { [k]: { __delete__: true } })){ dnLog('skip', e.recipeId, k); toast(nx ? 'Moved to ' + dayName(new Date(nx.k + 'T12:00:00')) : 'Taken off the plan. No open night left in the next weeks.'); }
+    tnSwap = false; renderTonight(); };
+  view.querySelectorAll('[data-trade]').forEach(b => b.onclick = async () => { busy(true); const d = b.dataset.trade, pd = state.weekPlans.find(w => w.id === wsK), o = pd.days[d];
+    if(await dnWrite(wsK, { [k]: { recipeId: o.recipeId, status: 'planned', locked: false }, [d]: { recipeId: e.recipeId, status: 'planned' } })){ dnLog('swap', e.recipeId, k); toast('Swapped'); }
+    tnSwap = false; renderTonight(); });
+  view.querySelectorAll('[data-sugg]').forEach(b => b.onclick = async () => { busy(true);
+    const nx = await moveLater(); if(nx === false){ busy(false); return; }
+    if(await dnWrite(wsK, { [k]: { recipeId: b.dataset.sugg, status: 'planned', locked: false, pickedBy: state.me || '' } })){ dnLog('swap', e.recipeId, k); toast('Swapped'); }
+    tnSwap = false; renderTonight(); });
 }
 function gate(){
   if(state.error){ view.innerHTML = '<div class="empty"><h2>Recipe box unavailable</h2><p>'+esc(state.error)+'</p></div>'; return true; }
@@ -1775,6 +1904,7 @@ function renderHome(all, books, quick){
     <div class="shelves">${books.map((c, i) => `<button class="shelf" type="button" data-shelf="${esc(c)}"><span class="emoji" aria-hidden="true">${['🍋','🌿','🥐','🍅','🫒','🍰'][i % 6]}</span><div><strong>${esc(c)}</strong><small>${(k => k + (k === 1 ? ' recipe' : ' recipes'))(all.filter(r => (r.cookbooks || []).includes(c)).length)}</small></div></button>`).join('')}</div>`
     : (state.canWrite ? '<div class="section collsec nocoll"><h2>Your collections</h2><button class="textbtn" type="button" id="mkColl">＋ Create collection</button></div>' : '');
   view.innerHTML = `
+    ${tonightCardHTML()}
     <div class="mood"><h1>What are you in the mood for?</h1><p>${n > 1 ? 'Pick a cuisine to see your recipes.' : 'Your recipes, ready when you are.'}</p></div>
     <div class="homesearch"><input id="homeQ" class="search" type="search" placeholder="⌕  Search all ${all.length} recipe${all.length === 1 ? '' : 's'}…" aria-label="Search recipes" autocomplete="off"></div>
     <div class="moodchips"><button class="chip" type="button" id="allFilters">☷ All filters</button>${picks.map(([l, v]) => `<button class="chip" type="button" data-pick="${v}">${l}</button>`).join('')}</div>
