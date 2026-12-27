@@ -702,6 +702,9 @@ ol.method li::before{background:var(--accent);color:var(--accent-ink);font-famil
 .dn-form{display:grid;gap:12px}.dn-form label{display:grid;gap:4px;font-size:.85rem;color:var(--muted)}
 .dn-form input,.dn-form select,.dn-form textarea{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:12px;padding:11px 14px;font:inherit;font-size:1rem;min-width:0;width:100%;box-sizing:border-box}
 .dn-form .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.dn-fs{border:1px solid var(--line);border-radius:14px;padding:12px;margin:0;display:grid;gap:10px}.dn-fs legend{padding:0 6px;font-weight:700;color:var(--ink)}.dn-hint{margin:0;font-size:.85rem;color:var(--muted)}
+.dn-chk{display:flex!important;grid-template-columns:none!important;flex-direction:row;gap:10px;align-items:flex-start;color:var(--ink)!important;font-size:.95rem!important}.dn-chk input{width:auto!important;margin-top:3px}.dn-chk small{display:block;color:var(--muted)}
+.dn-warn{color:#b91c1c;font-weight:600}
 .dn-set summary{cursor:pointer;font-weight:600;padding:4px 0}
 .dn-home{display:flex;gap:10px;align-items:center;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--surface));color:var(--ink);text-decoration:none;border-radius:16px;padding:12px 14px;margin:0 0 14px}
 .dn-home b{display:block}.dn-home small{color:var(--muted)}.dn-home .go{margin-left:auto;color:var(--accent);font-weight:700}
@@ -1582,22 +1585,41 @@ function render(){
 }
 
 /* ---------- Dinners: settings for a book, and a This week screen where dinners are picked by hand ---------- */
-const DINNER_DEFAULTS = { enabled: false, dinnersPerWeek: 5, shoppingDay: 0, servings: 4, weeknightMaxMinutes: 45, staples: [], avoid: [] };
+const DINNER_DEFAULTS = { enabled: false, dinnersPerWeek: 5, shoppingDay: 0, servings: 4, weeknightMaxMinutes: 45, staples: [], allergies: [], prefs: { diets: [], skip: [], highProtein: false } };
 const DINNER_MIN_RECIPES = 10;
 const DAY_NAMES = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-const dinnerCfg = () => ({ ...DINNER_DEFAULTS, ...(state.dinnerCfg || {}) });
+const dinnerCfg = () => { const raw = state.dinnerCfg || {}, pr = raw.prefs || {};
+  /* books set up before allergies and preferences were split kept both in "avoid": that was always treated as a hard rule, so it becomes allergies */
+  return { ...DINNER_DEFAULTS, ...raw, allergies: termList(raw.allergies != null ? raw.allergies : raw.avoid),
+    prefs: { diets: (pr.diets || []).filter(d => DIETS[d]), skip: termList(pr.skip), highProtein: !!pr.highProtein } }; };
 const termList = v => [...new Set(String(Array.isArray(v) ? v.join('\n') : v || '').split(/[\n,;]+/).map(x => x.trim().replace(/\s+/g, ' ')).filter(x => x.length > 1))].slice(0, 60);
 const reEsc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-function mentionsAvoided(r, avoid){
-  if(!avoid.length) return false;
-  const text = (r.ingredients || []).join('\n');
-  return avoid.some(t => new RegExp('\\b' + reEsc(t) + '(e?s)?\\b', 'i').test(text));
+const DIET_WORDS = {
+  red: 'beef|steak|brisket|sirloin|veal|lamb|mutton|pork|bacon|ham|hamburger|sausage|prosciutto|pepperoni|salami|chorizo|venison|bison|ribs?|meatballs?|hot dogs?|bratwurst|kielbasa|pancetta|oxtail|short rib',
+  poultry: 'chicken|turkey|duck|goose|cornish hen',
+  fish: 'fish|salmon|tuna|cod|tilapia|halibut|trout|mahi|snapper|sea bass|haddock|shrimp|prawns?|scallops?|crab|lobster|mussels?|clams?|oysters?|anchov(?:y|ies)|sardines?|calamari|squid|octopus' };
+const DIETS = {
+  noRedMeat: { label: 'No red meat', hint: 'beef, pork, lamb, bacon, sausage and similar', words: [DIET_WORDS.red] },
+  noPork: { label: 'No pork', hint: 'pork, bacon, ham, sausage', words: ['pork|bacon|ham|hamburger|sausage|prosciutto|pepperoni|salami|chorizo|pancetta|bratwurst|kielbasa'] },
+  vegetarian: { label: 'Vegetarian', hint: 'no meat, poultry or fish', words: [DIET_WORDS.red, DIET_WORDS.poultry, DIET_WORDS.fish] },
+  noFish: { label: 'No fish or shellfish', hint: 'fish and shellfish', words: [DIET_WORDS.fish] } };
+const wordRe = t => new RegExp('\\b(?:' + t + ')(?:e?s)?\\b', 'i');
+const recipeText = r => (r.title || '') + '\n' + (r.ingredients || []).join('\n');
+/* a word list that applies to a recipe: its title and ingredient lines */
+const termHit = (r, terms) => { const text = recipeText(r); return terms.find(t => wordRe(reEsc(t)).test(text)) || ''; };
+/* allergies: a hard rule, always checked */
+const allergyHit = (r, cfg) => termHit(r, cfg.allergies);
+/* preferences: diets and foods the household would rather skip */
+function prefHit(r, cfg){
+  const text = recipeText(r);
+  for(const d of cfg.prefs.diets) if(DIETS[d].words.some(w => wordRe(w).test(text))) return DIETS[d].label;
+  return termHit(r, cfg.prefs.skip);
 }
-/* in the book, tagged Dinner or with no meal-type tag, not waiting for review, and free of the foods to avoid */
+/* in the book, tagged Dinner or with no meal-type tag, not waiting for review, and free of allergens.
+   Preferences are applied by the picker, so a dinner can still be chosen by hand with a note. */
 function dinnerPool(all, cfg){
-  const avoid = termList(cfg.avoid);
   return all.filter(r => { const ts = canonList(r.tags); const course = ts.some(t => groupOf(t) === 'Course');
-    return (r.ingredients || []).length && !r.needsReview && (ts.includes('Dinner') || !course) && !mentionsAvoided(r, avoid); });
+    return (r.ingredients || []).length && !r.needsReview && (ts.includes('Dinner') || !course) && !allergyHit(r, cfg); });
 }
 const weekStartFor = (d, shopDay) => addDays(new Date(d.getFullYear(), d.getMonth(), d.getDate()), -((d.getDay() - shopDay + 7) % 7));
 let dnWeek = null, dnPick = '';
@@ -1608,7 +1630,13 @@ function dinnerForm(cfg, setup){
     <label>People eating<input id="dnServ" type="number" min="1" max="20" inputmode="numeric" value="${cfg.servings}"></label></div>
     <div class="two"><label>Shopping day<select id="dnShop">${ds}</select></label>
     <label>Weeknight time limit (minutes)<input id="dnMax" type="number" min="10" max="240" step="5" inputmode="numeric" value="${cfg.weeknightMaxMinutes}"></label></div>
-    <label>Foods to avoid <small>One per line or separated by commas. Recipes with these are never offered. Always check labels.</small><textarea id="dnAvoid" rows="2" placeholder="peanuts, shellfish">${esc(termList(cfg.avoid).join(', '))}</textarea></label>
+    <fieldset class="dn-fs"><legend>Allergies</legend>
+      <label>Never offer dinners with these <small>One per line or separated by commas. Always enforced: these dinners are hidden everywhere and flagged if already planned. Always check labels.</small><textarea id="dnAllergy" rows="2" placeholder="peanuts, shellfish">${esc(cfg.allergies.join(', '))}</textarea></label></fieldset>
+    <fieldset class="dn-fs"><legend>Preferences</legend>
+      <p class="dn-hint">Preferences steer the picks. Auto-pick and swaps follow them. A dinner you choose by hand is still allowed, with a note.</p>
+      ${Object.entries(DIETS).map(([k, d]) => `<label class="dn-chk"><input type="checkbox" data-diet="${k}"${cfg.prefs.diets.includes(k) ? ' checked' : ''}><span>${esc(d.label)} <small>${esc(d.hint)}</small></span></label>`).join('')}
+      <label class="dn-chk"><input type="checkbox" id="dnHigh"${cfg.prefs.highProtein ? ' checked' : ''}><span>Favor high-protein dinners <small>uses each recipe’s protein per serving</small></span></label>
+      <label>Foods we’d rather skip <small>Dislikes, separated by commas.</small><textarea id="dnSkip" rows="2" placeholder="olives, mushrooms">${esc(cfg.prefs.skip.join(', '))}</textarea></label></fieldset>
     <label>Usual extras <small>Things you buy every week that aren’t in a recipe, like milk or coffee. Added to each week’s list.</small><textarea id="dnExtras" rows="2" placeholder="milk, coffee, eggs">${esc(termList(cfg.extras).join(', '))}</textarea></label>
     <label>Staples you always have <small>Kept off the grocery list.</small><textarea id="dnStaples" rows="2" placeholder="salt, olive oil, flour">${esc(termList(cfg.staples).join(', '))}</textarea></label>
     <div class="dn-acts"><button class="btn primary" type="submit" id="dnSave">${setup ? 'Turn on dinner planning' : 'Save settings'}</button>${!setup && cfg.enabled ? '<button class="btn ghost" type="button" id="dnOff">Turn off</button>' : ''}</div>
@@ -1619,9 +1647,10 @@ function bindDinnerForm(){
   f.onsubmit = async e => { e.preventDefault();
     const num = (id, lo, hi, d) => { const v = Math.round(Number($(id).value)); return Number.isFinite(v) && v >= lo && v <= hi ? v : d; };
     const cur = dinnerCfg();
-    const next = { ...(state.dinnerCfg || {}), enabled: true, dinnersPerWeek: num('#dnPer', 1, 7, cur.dinnersPerWeek), servings: num('#dnServ', 1, 20, cur.servings),
+    const { avoid: _old, ...base } = state.dinnerCfg || {};
+    const next = { ...base, enabled: true, dinnersPerWeek: num('#dnPer', 1, 7, cur.dinnersPerWeek), servings: num('#dnServ', 1, 20, cur.servings),
       shoppingDay: num('#dnShop', 0, 6, cur.shoppingDay), weeknightMaxMinutes: num('#dnMax', 10, 240, cur.weeknightMaxMinutes),
-      avoid: termList($('#dnAvoid').value), extras: termList($('#dnExtras').value), staples: termList($('#dnStaples').value), timeZone: (Intl.DateTimeFormat().resolvedOptions().timeZone || ''), updatedAt: Date.now() };
+      allergies: termList($('#dnAllergy').value), prefs: { diets: [...f.querySelectorAll('[data-diet]:checked')].map(x => x.dataset.diet), skip: termList($('#dnSkip').value), highProtein: $('#dnHigh').checked }, extras: termList($('#dnExtras').value), staples: termList($('#dnStaples').value), timeZone: (Intl.DateTimeFormat().resolvedOptions().timeZone || ''), updatedAt: Date.now() };
     $('#dnSave').disabled = true;
     try{ await bdoc('settings/dinner').set(next); state.dinnerCfg = next; dnWeek = null; toast('Dinner settings saved'); renderDinners(); }
     catch(err){ $('#dnSave').disabled = false; $('#dnMsg').textContent = 'Couldn’t save (' + (err.code || 'error') + '). Try again.'; } };
@@ -1641,7 +1670,7 @@ function renderDinners(){
     const need = DINNER_MIN_RECIPES - pool.length;
     view.innerHTML = intro + `<div class="dn-card"><h2>Add ${need} more dinner${need === 1 ? '' : 's'} to turn this on</h2>
       <p>Planning five dinners a week with no repeats needs at least ${DINNER_MIN_RECIPES} dinner recipes. This book has ${pool.length}.</p>
-      <p>Recipes count when they are tagged <b>Dinner</b> (or have no meal type), are filled in, and don’t contain a food on your avoid list.</p></div>
+      <p>Recipes count when they are tagged <b>Dinner</b> (or have no meal type), are filled in, and don’t contain a food on your allergy list.</p></div>
       ${manage ? `<details class="dn-card dn-set"><summary>Dinner settings</summary>${dinnerForm(cfg, false)}</details>` : ''}</div>`;
     bindDinnerForm(); return;
   }
@@ -1656,7 +1685,7 @@ function renderDinners(){
     const t = r ? (Number(r.prepMinutes) || 0) + (Number(r.cookMinutes) || 0) : 0;
     let body;
     if(e && e.recipeId){
-      body = `<div class="dn-meal"><div class="dn-thumb">${thumbHTML(r)}</div><div class="dn-info">${r ? `<a href="#r-${esc(r.id)}">${esc(r.title)}</a><small>${t ? esc(mins(t)) : 'time not set'}${r.servings ? ' · serves ' + esc(r.servings) : ''}</small>` : '<b>This recipe was removed</b><small>Pick another dinner for this night.</small>'}${e.locked ? '<small>🔒 Locked</small>' : ''}${e.status === 'cooked' ? '<small class="dn-done">✓ Cooked</small>' : ''}</div></div>
+      body = `<div class="dn-meal"><div class="dn-thumb">${thumbHTML(r)}</div><div class="dn-info">${r ? `<a href="#r-${esc(r.id)}">${esc(r.title)}</a><small>${t ? esc(mins(t)) : 'time not set'}${r.servings ? ' · serves ' + esc(r.servings) : ''}</small>` : '<b>This recipe was removed</b><small>Pick another dinner for this night.</small>'}${r && allergyHit(r, cfg) ? `<small class="dn-warn">⚠ Contains ${esc(allergyHit(r, cfg))}, which is on your allergy list</small>` : r && prefHit(r, cfg) ? `<small><em>Not in your preferences (${esc(prefHit(r, cfg))})</em></small>` : ''}${e.locked ? '<small>🔒 Locked</small>' : ''}${e.status === 'cooked' ? '<small class="dn-done">✓ Cooked</small>' : ''}</div></div>
         ${write && e.status !== 'cooked' ? `<div class="dn-acts"><button class="btn small ghost" type="button" data-lock="${k}">${e.locked ? 'Unlock' : '🔒 Lock'}</button>
           <button class="btn small ghost" type="button" data-change="${k}"${e.locked ? ' disabled' : ''}>Change</button>
           <button class="btn small ghost" type="button" data-clear="${k}"${e.locked ? ' disabled' : ''}>Clear</button></div>` : ''}`;
@@ -1665,7 +1694,7 @@ function renderDinners(){
     const picker = dnPick === k && write ? `<div class="dn-picker"><input id="dnQ" type="search" placeholder="Search your dinners" autocomplete="off" aria-label="Search your dinners">
       <ul class="dn-list">${pool.filter(x => !usedIds.has(x.id) || (e && e.recipeId === x.id)).sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0) || String(a.title).localeCompare(String(b.title))).map(x => {
         const tm = (Number(x.prepMinutes) || 0) + (Number(x.cookMinutes) || 0), long = !weekend && tm > cfg.weeknightMaxMinutes;
-        return `<li><button class="dn-opt" type="button" data-use="${esc(x.id)}" data-text="${esc((x.title + ' ' + (x.ingredients || []).join(' ')).toLowerCase())}"><span class="dn-thumb">${thumbHTML(x)}</span><span>${esc(x.title)}<small>${tm ? esc(mins(tm)) : 'time not set'}${long ? ' <em>over your weeknight limit</em>' : ''}</small></span></button></li>`; }).join('')}</ul>
+        return `<li><button class="dn-opt" type="button" data-use="${esc(x.id)}" data-text="${esc((x.title + ' ' + (x.ingredients || []).join(' ')).toLowerCase())}"><span class="dn-thumb">${thumbHTML(x)}</span><span>${esc(x.title)}<small>${tm ? esc(mins(tm)) : 'time not set'}${long ? ' <em>over your weeknight limit</em>' : ''}${prefHit(x, cfg) ? ' <em>not in your preferences</em>' : ''}</small></span></button></li>`; }).join('')}</ul>
       <div class="dn-acts"><button class="btn small ghost" type="button" id="dnCancel">Cancel</button></div></div>` : '';
     return `<li class="dn-night${isToday ? ' today' : ''}" data-night="${k}"><div class="dn-head">${esc(dayName(d))} <small>${esc(shortDate(d))}</small>${isToday ? '<span class="tag">Tonight</span>' : ''}</div>${body}${picker}</li>`; };
   view.innerHTML = intro + `<div class="dn-bar"><button class="btn small ghost" type="button" id="dnPrev" aria-label="Previous week">‹</button>
@@ -1718,12 +1747,13 @@ function rankDinners(cfg, k, extra, weekRecipes){
   (weekRecipes || []).forEach(r => { const q = mainProtein(r); if(q) pc[q] = (pc[q] || 0) + 1; });
   const swaps = {}; for(const l of (state.dinnerLog || [])) if(l.action === 'swap' && l.recipeId && now - (l.at || 0) < 60 * 864e5) swaps[l.recipeId] = (swaps[l.recipeId] || 0) + 1;
   return dinnerPool(state.recipes, cfg).filter(r => {
+    if(prefHit(r, cfg)) return false;
     if(hist.some(h => h.id === r.id && Math.abs(dayDiff(h.date, k)) < 14)) return false;
     if((swaps[r.id] || 0) >= 3) return false;
     if(!wk && mealMinutes(r) > cfg.weeknightMaxMinutes) return false;
     const q = mainProtein(r); if(q && pc[q] >= 2) return false;
     return true; })
-    .map(r => ({ r, s: (r.favorite ? 2 : 0) + (r.cooked ? 1 : 0) + Math.random() * 1.5 + (wk && mealMinutes(r) > cfg.weeknightMaxMinutes ? 1.5 : 0) }))
+    .map(r => ({ r, s: (cfg.prefs.highProtein ? Math.min(proteinInfo(r).g || 0, 40) / 20 : 0) + (r.favorite ? 2 : 0) + (r.cooked ? 1 : 0) + Math.random() * 1.5 + (wk && mealMinutes(r) > cfg.weeknightMaxMinutes ? 1.5 : 0) }))
     .sort((a, b) => b.s - a.s).map(x => x.r);
 }
 async function dnWrite(wsK, patch){
